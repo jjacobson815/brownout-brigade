@@ -5,7 +5,8 @@ namespace Rts.GodotApp;
 
 /// <summary>
 /// Fixed right-hand RA2-style sidebar (~240px wide): Credits, vertical Power bar,
-/// Buildings/Vehicles tabs, build progress/READY tiles, and right-click cancel.
+/// Buildings/Infantry/Vehicles tabs, build progress/READY tiles, right-click cancel,
+/// and Repair / Sell / Primary building tools.
 /// </summary>
 public partial class SidebarUI : PanelContainer
 {
@@ -23,8 +24,10 @@ public partial class SidebarUI : PanelContainer
     private Label _creditsLabel = null!;
     private Label _powerLabel = null!;
     private ColorRect _powerFill = null!;
-    private Button _buildingsTabBtn = null!;
-    private Button _vehiclesTabBtn = null!;
+    private readonly Dictionary<ProductionTab, Button> _tabButtons = new();
+    private Button _repairBtn = null!;
+    private Button _sellBtn = null!;
+    private Button _primaryBtn = null!;
     private GridContainer _grid = null!;
     private Label _hintLabel = null!;
 
@@ -102,28 +105,34 @@ public partial class SidebarUI : PanelContainer
         tabRow.AddThemeConstantOverride("separation", 4);
         mainCol.AddChild(tabRow);
 
-        _buildingsTabBtn = new Button
+        foreach (var tab in new[] { ProductionTab.Buildings, ProductionTab.Infantry, ProductionTab.Vehicles })
         {
-            Text = "Buildings",
-            ToggleMode = true,
-            ButtonPressed = true,
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
-        };
-        _buildingsTabBtn.Pressed += () => SwitchTab(ProductionTab.Buildings);
-        tabRow.AddChild(_buildingsTabBtn);
+            var tabBtn = CreateRowButton(tab.ToString(), toggle: true);
+            tabBtn.Pressed += () => SwitchTab(tab);
+            tabRow.AddChild(tabBtn);
+            _tabButtons[tab] = tabBtn;
+        }
+        SwitchTab(_activeTab);
 
-        _vehiclesTabBtn = new Button
-        {
-            Text = "Vehicles",
-            ToggleMode = true,
-            ButtonPressed = false,
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
-        };
-        _vehiclesTabBtn.Pressed += () => SwitchTab(ProductionTab.Vehicles);
-        tabRow.AddChild(_vehiclesTabBtn);
+        var toolRow = new HBoxContainer();
+        toolRow.AddThemeConstantOverride("separation", 4);
+        mainCol.AddChild(toolRow);
+
+        _repairBtn = CreateRowButton("Repair", toggle: true);
+        _repairBtn.Pressed += () => ToggleCursorMode(CursorMode.Repair);
+        toolRow.AddChild(_repairBtn);
+
+        _sellBtn = CreateRowButton("Sell", toggle: true);
+        _sellBtn.Pressed += () => ToggleCursorMode(CursorMode.Sell);
+        toolRow.AddChild(_sellBtn);
+
+        _primaryBtn = CreateRowButton("Primary", toggle: false);
+        _primaryBtn.Pressed += SetSelectedBuildingPrimary;
+        toolRow.AddChild(_primaryBtn);
 
         var scroll = new ScrollContainer
         {
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
             SizeFlagsVertical = SizeFlags.ExpandFill,
             SizeFlagsHorizontal = SizeFlags.ExpandFill
         };
@@ -140,7 +149,7 @@ public partial class SidebarUI : PanelContainer
 
         _hintLabel = new Label
         {
-            Text = "L-Click: Build/Place | R-Click: Cancel",
+            CustomMinimumSize = new Vector2(0, 48),
             AutowrapMode = TextServer.AutowrapMode.WordSmart
         };
         _hintLabel.AddThemeFontSizeOverride("font_size", 11);
@@ -150,10 +159,74 @@ public partial class SidebarUI : PanelContainer
     private void SwitchTab(ProductionTab tab)
     {
         _activeTab = tab;
-        _buildingsTabBtn.ButtonPressed = tab == ProductionTab.Buildings;
-        _vehiclesTabBtn.ButtonPressed = tab == ProductionTab.Vehicles;
+        foreach (var (buttonTab, button) in _tabButtons)
+        {
+            button.SetPressedNoSignal(buttonTab == tab);
+        }
         _lastCatalogKey = string.Empty;
     }
+
+    /// <summary>Small equal-width button that never takes keyboard focus, so Space and arrows stay camera keys.</summary>
+    private static Button CreateRowButton(string text, bool toggle)
+    {
+        var button = new Button
+        {
+            Text = text,
+            ToggleMode = toggle,
+            FocusMode = FocusModeEnum.None,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
+        };
+        button.AddThemeFontSizeOverride("font_size", 11);
+        return button;
+    }
+
+    private void ToggleCursorMode(CursorMode mode) =>
+        _sim.SetCursorMode(_sim.CursorMode == mode ? CursorMode.Select : mode);
+
+    private void SetSelectedBuildingPrimary()
+    {
+        if (_sim.SelectedBuilding is { IsProducer: true } building)
+        {
+            _sim.SubmitCommand(new SetPrimaryBuildingCommand(SimDriver.LocalPlayerId, building.Id));
+        }
+    }
+
+    private void UpdateTools()
+    {
+        _repairBtn.SetPressedNoSignal(_sim.CursorMode == CursorMode.Repair);
+        _sellBtn.SetPressedNoSignal(_sim.CursorMode == CursorMode.Sell);
+        _primaryBtn.Disabled = _sim.SelectedBuilding is not { IsProducer: true, IsPrimary: false };
+        _hintLabel.Text = DescribeHint();
+    }
+
+    private string DescribeHint()
+    {
+        if (_sim.PlacingBuildingDefId is not null) return "L-Click: Place | R-Click: Cancel";
+
+        switch (_sim.CursorMode)
+        {
+            case CursorMode.AttackMove: return "ATTACK-MOVE: L-Click a destination | R-Click: Cancel";
+            case CursorMode.Repair: return "REPAIR: L-Click your buildings | R-Click: Done";
+            case CursorMode.Sell: return "SELL: L-Click your buildings | R-Click: Done";
+        }
+
+        if (_sim.SelectedBuilding is { } building)
+        {
+            string name = _sim.Rules.GetBuilding(building.DefId).DisplayName;
+            return building.IsProducer ? $"{name} | R-Click: Set rally point" : name;
+        }
+
+        return _sim.SelectedUnitIds.Count > 0
+            ? $"{_sim.SelectedUnitIds.Count} selected | A: Attack-move | S: Stop"
+            : "L-Click: Build/Place | R-Click: Cancel";
+    }
+
+    private static ProductionQueueSnapshot GetQueue(PlayerSnapshot player, ProductionTab tab) => tab switch
+    {
+        ProductionTab.Buildings => player.BuildingQueue,
+        ProductionTab.Infantry => player.InfantryQueue,
+        _ => player.VehicleQueue
+    };
 
     public override void _Process(double delta)
     {
@@ -163,10 +236,12 @@ public partial class SidebarUI : PanelContainer
 
         _creditsLabel.Text = $"$ {player.Credits}";
         UpdatePowerBar(player);
+        UpdateTools();
 
-        IReadOnlyList<TechItemSnapshot> items = _activeTab == ProductionTab.Buildings
-            ? player.AvailableBuildings
-            : player.AvailableUnits;
+        TechItemSnapshot[] items = player.AvailableBuildings
+            .Concat(player.AvailableUnits)
+            .Where(i => i.Tab == _activeTab)
+            .ToArray();
 
         string catalogKey = $"{_activeTab}:{string.Join(",", items.Where(i => i.IsUnlocked).Select(i => i.DefId))}";
         if (catalogKey != _lastCatalogKey)
@@ -175,9 +250,7 @@ public partial class SidebarUI : PanelContainer
             _lastCatalogKey = catalogKey;
         }
 
-        ProductionQueueSnapshot queue = _activeTab == ProductionTab.Buildings
-            ? player.BuildingQueue
-            : player.VehicleQueue;
+        ProductionQueueSnapshot queue = GetQueue(player, _activeTab);
 
         foreach (var slot in _slots)
         {
@@ -257,8 +330,10 @@ public partial class SidebarUI : PanelContainer
 
             var btn = new Button
             {
-                CustomMinimumSize = new Vector2(88, 72),
+                CustomMinimumSize = new Vector2(80, 72),
                 SizeFlagsHorizontal = SizeFlags.ExpandFill,
+                AutowrapMode = TextServer.AutowrapMode.WordSmart,
+                FocusMode = FocusModeEnum.None,
                 Text = $"{item.DisplayName}\n${item.Cost}"
             };
 
@@ -275,6 +350,7 @@ public partial class SidebarUI : PanelContainer
                 AnchorBottom = 1f
             };
             btn.AddChild(progress);
+            btn.AddThemeFontSizeOverride("font_size", 12);
 
             var statusLabel = new Label
             {
@@ -283,8 +359,8 @@ public partial class SidebarUI : PanelContainer
                 MouseFilter = MouseFilterEnum.Ignore,
                 AnchorLeft = 0f,
                 AnchorRight = 1f,
-                AnchorTop = 0.04f,
-                AnchorBottom = 0.35f
+                AnchorTop = 0f,
+                AnchorBottom = 0.25f
             };
             statusLabel.AddThemeFontSizeOverride("font_size", 11);
             btn.AddChild(statusLabel);

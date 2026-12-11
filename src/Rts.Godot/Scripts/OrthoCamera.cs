@@ -3,7 +3,7 @@ using Godot;
 namespace Rts.GodotApp;
 
 /// <summary>
-/// 45-degree isometric orthographic camera with WASD/edge pan, middle-mouse drag,
+/// 45-degree isometric orthographic camera with arrow/WASD/edge pan, middle-mouse drag,
 /// smooth cursor-centered zoom, and Space/Home snap-to-base.
 /// </summary>
 public partial class OrthoCamera : Camera3D
@@ -29,9 +29,11 @@ public partial class OrthoCamera : Camera3D
     private bool _hasZoomAnchor;
     private bool _isMiddleDragging;
     private float _rightEdgeHoverTimer;
+    private SimDriver _sim = null!;
 
     public override void _Ready()
     {
+        _sim = GetParent<SimDriver>();
         Projection = ProjectionType.Orthogonal;
         Size = DefaultZoom;
         _targetSize = DefaultZoom;
@@ -146,10 +148,12 @@ public partial class OrthoCamera : Camera3D
 
         Vector2 input = Vector2.Zero;
 
-        if (Input.IsKeyPressed(Key.W) || Input.IsKeyPressed(Key.Up)) input.Y += 1f;
-        if (Input.IsKeyPressed(Key.S) || Input.IsKeyPressed(Key.Down)) input.Y -= 1f;
-        if (Input.IsKeyPressed(Key.D) || Input.IsKeyPressed(Key.Right)) input.X += 1f;
-        if (Input.IsKeyPressed(Key.A) || Input.IsKeyPressed(Key.Left)) input.X -= 1f;
+        // With units selected, A and S are orders (see BoxSelector), so the letter keys stop panning.
+        bool lettersPan = _sim.SelectedUnitIds.Count == 0;
+        if ((lettersPan && Input.IsKeyPressed(Key.W)) || Input.IsKeyPressed(Key.Up)) input.Y += 1f;
+        if ((lettersPan && Input.IsKeyPressed(Key.S)) || Input.IsKeyPressed(Key.Down)) input.Y -= 1f;
+        if ((lettersPan && Input.IsKeyPressed(Key.D)) || Input.IsKeyPressed(Key.Right)) input.X += 1f;
+        if ((lettersPan && Input.IsKeyPressed(Key.A)) || Input.IsKeyPressed(Key.Left)) input.X -= 1f;
 
         Viewport viewport = GetViewport();
         Vector2 viewSize = viewport.GetVisibleRect().Size;

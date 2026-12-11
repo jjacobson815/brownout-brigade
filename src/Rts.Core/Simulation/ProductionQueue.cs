@@ -7,7 +7,8 @@ namespace Rts.Core.Simulation;
 public enum ProductionTab
 {
     Buildings = 0,
-    Vehicles = 1
+    Vehicles = 1,
+    Infantry = 2
 }
 
 public sealed class ActiveProductionItem
@@ -71,7 +72,7 @@ public sealed class ProductionQueue
 
     public bool TryCancel(string defId, PlayerState owner, RulesDatabase rules)
     {
-        if (Tab == ProductionTab.Vehicles)
+        if (Tab != ProductionTab.Buildings)
         {
             for (int i = _queuedDefIds.Count - 1; i >= 0; i--)
             {
@@ -238,12 +239,22 @@ public sealed class ProductionQueue
             {
                 Active = new ActiveProductionItem(nextId, bDef.Cost, bDef.BuildTicks);
             }
-            else if (Tab == ProductionTab.Vehicles && rules.TryGetUnit(nextId, out var uDef) && uDef is not null)
+            else if (Tab != ProductionTab.Buildings && rules.TryGetUnit(nextId, out var uDef) && uDef is not null)
             {
                 Active = new ActiveProductionItem(nextId, uDef.Cost, uDef.BuildTicks);
             }
         }
     }
+
+    /// <summary>
+    /// The queue that builds units of the given category.
+    /// </summary>
+    public static ProductionTab TabForUnitCategory(string category) => category switch
+    {
+        UnitCategories.Infantry => ProductionTab.Infantry,
+        UnitCategories.Vehicle => ProductionTab.Vehicles,
+        _ => throw new ArgumentOutOfRangeException(nameof(category), category, "Unknown unit category.")
+    };
 
     public static bool HasBuildRadiusProvider(int playerId, IReadOnlyList<BuildingEntity> buildings)
     {
@@ -258,6 +269,9 @@ public sealed class ProductionQueue
         return false;
     }
 
+    /// <summary>
+    /// The building that spawns completed units of a category: the primary one if designated, else the lowest ID.
+    /// </summary>
     public static BuildingEntity? FindProducerBuilding(int playerId, string category, IReadOnlyList<BuildingEntity> buildings)
     {
         BuildingEntity? best = null;
@@ -266,6 +280,10 @@ public sealed class ProductionQueue
             var b = buildings[i];
             if (!b.IsDestroyed && b.OwnerId == playerId && b.Def.ProducesCategory == category)
             {
+                if (b.IsPrimary)
+                {
+                    return b;
+                }
                 if (best is null || b.Id < best.Id)
                 {
                     best = b;

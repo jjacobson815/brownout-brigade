@@ -11,12 +11,30 @@
     "creditsPerUnit": 1,
     "harvestRatePerTick": 25
   },
+  "base": {
+    "sellRefundPct": 50,
+    "repairCostPct": 30,
+    "repairHpPerTick": 2
+  },
+  "match": {
+    // "all_buildings": a player is out once their last building is gone (remaining units are removed).
+    // "all_buildings_and_units": a player is out only when they own nothing at all.
+    "defeatCondition": "all_buildings"
+  },
+  "armorTypes": ["infantry", "light", "heavy", "structure"],
+  "warheads": {
+    // Percentage of base damage dealt to each armor type. Every armor type must be listed.
+    "small_arms": { "infantry": 100, "light": 40, "heavy": 20, "structure": 25 },
+    "ap_shell": { "infantry": 40, "light": 100, "heavy": 85, "structure": 60 },
+    "rocket": { "infantry": 25, "light": 120, "heavy": 110, "structure": 75 }
+  },
   "buildings": {
     "conyard": {
       "displayName": "Construction Yard",
       "cost": 2500,
       "buildTicks": 200,
       "maxHp": 1000,
+      "armorType": "structure",
       "footprint": [3, 3],
       "power": 0,
       "providesBuildRadius": true,
@@ -27,6 +45,7 @@
       "cost": 600,
       "buildTicks": 100,
       "maxHp": 500,
+      "armorType": "structure",
       "footprint": [2, 2],
       "power": 100,
       "prerequisites": ["conyard"]
@@ -36,10 +55,23 @@
       "cost": 2000,
       "buildTicks": 180,
       "maxHp": 900,
+      "armorType": "structure",
       "footprint": [3, 2],
       "power": -50,
       "spawnsUnitOnPlace": "harvester",
       "dockOffset": [1, 2],
+      "prerequisites": ["power_plant"]
+    },
+    "barracks": {
+      "displayName": "Barracks",
+      "cost": 500,
+      "buildTicks": 100,
+      "maxHp": 600,
+      "armorType": "structure",
+      "footprint": [2, 2],
+      "power": -10,
+      "producesCategory": "infantry",
+      "rallyOffset": [0, 2],
       "prerequisites": ["power_plant"]
     },
     "war_factory": {
@@ -47,11 +79,42 @@
       "cost": 2000,
       "buildTicks": 180,
       "maxHp": 1000,
+      "armorType": "structure",
       "footprint": [3, 3],
       "power": -50,
       "producesCategory": "vehicle",
       "rallyOffset": [1, 3],
       "prerequisites": ["refinery"]
+    },
+    "pillbox": {
+      "displayName": "Pillbox",
+      "cost": 500,
+      "buildTicks": 80,
+      "maxHp": 400,
+      "armorType": "structure",
+      "footprint": [1, 1],
+      "power": 0,
+      "attackRangeMilli": 5000,
+      "attackDamage": 20,
+      "reloadTicks": 10,
+      "warhead": "small_arms",
+      "requiresPower": false,
+      "prerequisites": ["barracks"]
+    },
+    "gun_turret": {
+      "displayName": "Gun Turret",
+      "cost": 800,
+      "buildTicks": 120,
+      "maxHp": 450,
+      "armorType": "structure",
+      "footprint": [1, 1],
+      "power": -25,
+      "attackRangeMilli": 6500,
+      "attackDamage": 45,
+      "reloadTicks": 35,
+      "warhead": "ap_shell",
+      "requiresPower": true,
+      "prerequisites": ["barracks"]
     }
   },
   "units": {
@@ -61,6 +124,7 @@
       "cost": 1400,
       "buildTicks": 160,
       "maxHp": 600,
+      "armorType": "heavy",
       "speedMilliPerTick": 75,
       "radiusMilli": 420,
       "carryCapacity": 1000,
@@ -73,12 +137,44 @@
       "cost": 700,
       "buildTicks": 100,
       "maxHp": 300,
+      "armorType": "light",
       "speedMilliPerTick": 110,
       "radiusMilli": 380,
       "attackRangeMilli": 5000,
       "attackDamage": 35,
       "reloadTicks": 30,
+      "warhead": "ap_shell",
       "prerequisites": ["war_factory"]
+    },
+    "infantry": {
+      "displayName": "Rifle Infantry",
+      "category": "infantry",
+      "cost": 200,
+      "buildTicks": 50,
+      "maxHp": 125,
+      "armorType": "infantry",
+      "speedMilliPerTick": 60,
+      "radiusMilli": 200,
+      "attackRangeMilli": 4000,
+      "attackDamage": 15,
+      "reloadTicks": 15,
+      "warhead": "small_arms",
+      "prerequisites": ["barracks"]
+    },
+    "rocket_infantry": {
+      "displayName": "Rocket Infantry",
+      "category": "infantry",
+      "cost": 300,
+      "buildTicks": 70,
+      "maxHp": 100,
+      "armorType": "infantry",
+      "speedMilliPerTick": 50,
+      "radiusMilli": 200,
+      "attackRangeMilli": 5500,
+      "attackDamage": 40,
+      "reloadTicks": 50,
+      "warhead": "rocket",
+      "prerequisites": ["barracks"]
     }
   }
 }

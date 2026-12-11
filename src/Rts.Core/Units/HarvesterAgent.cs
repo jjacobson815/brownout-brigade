@@ -62,7 +62,7 @@ public static class HarvesterAgent
         int milliPerTile,
         List<Int2> scratchWaypoints)
     {
-        if (unit.HasPath)
+        if (unit.HasPath || h.IsHalted)
         {
             return;
         }

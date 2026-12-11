@@ -1,4 +1,5 @@
 using Rts.Core.Math;
+using Rts.Core.Progression;
 using Rts.Core.Rules;
 
 namespace Rts.Core.World;
@@ -6,7 +7,7 @@ namespace Rts.Core.World;
 /// <summary>
 /// Authoritative simulation state for a placed building.
 /// </summary>
-public sealed class BuildingEntity
+public sealed class BuildingEntity : ITierable
 {
     public int Id { get; }
     public int OwnerId { get; }
@@ -17,7 +18,23 @@ public sealed class BuildingEntity
     public int MaxHp => Def.MaxHp;
     public bool IsDestroyed => Hp <= 0;
 
+    public int Tier { get; internal set; } = TierSystem.BaseTier;
+
+    public bool IsRepairing { get; internal set; }
+    public bool IsRepairPausedNoCredits { get; internal set; }
+    internal int RepairHpRestored { get; set; }
+    internal int RepairCreditsSpent { get; set; }
+
+    /// <summary>Player-chosen destination for completed units. Null means they stay at <see cref="RallyTile"/>.</summary>
+    public Int2? RallyPoint { get; internal set; }
+    public bool IsPrimary { get; internal set; }
+
+    public int ReloadCooldownTicks { get; internal set; }
+    public int? TargetEntityId { get; internal set; }
+
     public Int2 DockTile => Def.DockOffset is { } d ? OriginTile + d : OriginTile;
+
+    /// <summary>Exit tile where completed units spawn.</summary>
     public Int2 RallyTile => Def.RallyOffset is { } r ? OriginTile + r : OriginTile;
 
     public BuildingEntity(int id, int ownerId, string defId, BuildingDef def, Int2 originTile)

@@ -1,4 +1,5 @@
 using Rts.Core.Math;
+using Rts.Core.Progression;
 using Rts.Core.Rules;
 using Rts.Core.Units;
 using Rts.Core.World;
@@ -27,6 +28,7 @@ public sealed class SimWorld
     public AStarPathfinder Pathfinder => _pathfinder;
     public CommandQueue CommandQueue { get; } = new();
     public int CurrentTick { get; private set; }
+    public MatchState Match { get; } = new();
     public IReadOnlyList<PlayerState> Players => _orderedPlayers;
     public IReadOnlyList<BuildingEntity> Buildings => _buildings;
     public IReadOnlyList<UnitEntity> Units => _units;
@@ -97,6 +99,7 @@ public sealed class SimWorld
         int id = AllocateEntityId();
         var building = new BuildingEntity(id, player.PlayerId, defId, def, originTile);
         _buildings.Add(building);
+        player.HasOwnedBuilding = true;
         Map.SetBuildingOccupancy(id, originTile, def.Footprint);
         PowerGrid.Recalculate(player, _buildings);
 
@@ -122,6 +125,7 @@ public sealed class SimWorld
         int id = AllocateEntityId();
         var unit = new UnitEntity(id, player.PlayerId, defId, def, pos);
         _units.Add(unit);
+        player.HasOwnedUnit = true;
         return unit;
     }
 
@@ -208,8 +212,11 @@ public sealed class SimWorld
         for (int i = 0; i < _orderedPlayers.Count; i++)
         {
             var player = _orderedPlayers[i];
-            player.BuildingQueue.Step(player, Rules, _buildings, SpawnCompletedUnit);
-            player.VehicleQueue.Step(player, Rules, _buildings, SpawnCompletedUnit);
+            for (int q = 0; q < player.Queues.Count; q++)
+            {
+                player.Queues[q].Step(player, Rules, _buildings, SpawnCompletedUnit);
+            }
+            BaseManagement.StepRepairs(player, _buildings, Rules);
         }
 
         for (int i = 0; i < _units.Count; i++)
@@ -226,6 +233,11 @@ public sealed class SimWorld
         CombatSystem.StepCombat(_units, _buildings, Map, _pathfinder, Rules, _scratchWaypoints, _lastTickAttacks);
 
         int milliPerTile = Rules.Sim.MilliPerTile;
+        for (int i = 0; i < _orderedPlayers.Count; i++)
+        {
+            TurretSystem.StepTurrets(_orderedPlayers[i], _buildings, _units, milliPerTile, _lastTickAttacks);
+        }
+
         for (int i = 0; i < _units.Count; i++)
         {
             UnitMover.StepUnit(_units[i], Map, _pathfinder, milliPerTile, _scratchWaypoints, _units);
@@ -235,13 +247,25 @@ public sealed class SimWorld
 
         SweepDestroyedEntities();
 
+        if (MatchSystem.Evaluate(Match, _orderedPlayers, _buildings, _units, Rules.Match.DefeatCondition, CurrentTick))
+        {
+            // Defeat destroys the loser's leftover units.
+            SweepDestroyedEntities();
+        }
+
         CurrentTick++;
     }
 
     private void SpawnCompletedUnit(int playerId, string unitDefId, BuildingEntity producer)
     {
         Int2 spawnTile = Map.FindNearestPassableTile(producer.RallyTile) ?? producer.RallyTile;
-        SpawnUnitDirect(playerId, unitDefId, spawnTile);
+        var unit = SpawnUnitDirect(playerId, unitDefId, spawnTile);
+
+        if (producer.RallyPoint is { } rallyPoint)
+        {
+            CombatSystem.SendToRallyPoint(
+                unit, rallyPoint, _units, Map, _pathfinder, Rules.Sim.MilliPerTile, _scratchWaypoints);
+        }
     }
 
     private void SweepDestroyedEntities()
@@ -272,15 +296,17 @@ public sealed class SimWorld
             {
                 var p = _orderedPlayers[i];
                 PowerGrid.Recalculate(p, _buildings);
-                p.BuildingQueue.ValidateAfterLoss(p, Rules, _buildings);
-                p.VehicleQueue.ValidateAfterLoss(p, Rules, _buildings);
+                for (int q = 0; q < p.Queues.Count; q++)
+                {
+                    p.Queues[q].ValidateAfterLoss(p, Rules, _buildings);
+                }
             }
         }
     }
 
     private void ExecuteCommand(ISimCommand command)
     {
-        if (!TryGetPlayer(command.PlayerId, out var player) || player is null)
+        if (!TryGetPlayer(command.PlayerId, out var player) || player is null || player.IsDefeated)
         {
             return;
         }
@@ -300,13 +326,68 @@ public sealed class SimWorld
                 break;
 
             case MoveUnitsCommand m:
-                CombatSystem.IssueMoveCommand(m, _units, Map, _pathfinder, Rules.Sim.MilliPerTile, _scratchWaypoints);
+                CombatSystem.IssueMoveOrder(
+                    m.PlayerId, m.UnitIds, m.TargetTile, attackMove: false,
+                    _units, Map, _pathfinder, Rules.Sim.MilliPerTile, _scratchWaypoints);
+                break;
+
+            case AttackMoveCommand am:
+                CombatSystem.IssueMoveOrder(
+                    am.PlayerId, am.UnitIds, am.TargetTile, attackMove: true,
+                    _units, Map, _pathfinder, Rules.Sim.MilliPerTile, _scratchWaypoints);
+                break;
+
+            case StopCommand s:
+                CombatSystem.IssueStopCommand(s, _units);
+                break;
+
+            case SellBuildingCommand sell:
+                if (FindOwnedBuilding(player, sell.BuildingId) is { } toSell)
+                {
+                    BaseManagement.Sell(player, toSell, Rules);
+                }
+                break;
+
+            case RepairBuildingCommand repair:
+                if (FindOwnedBuilding(player, repair.BuildingId) is { } toRepair)
+                {
+                    BaseManagement.ToggleRepair(toRepair);
+                }
+                break;
+
+            case SetRallyPointCommand rally:
+                if (FindOwnedBuilding(player, rally.BuildingId) is { } rallyBuilding)
+                {
+                    BaseManagement.SetRallyPoint(rallyBuilding, rally.TargetTile, Map);
+                }
+                break;
+
+            case SetPrimaryBuildingCommand primary:
+                if (FindOwnedBuilding(player, primary.BuildingId) is { } newPrimary)
+                {
+                    BaseManagement.SetPrimary(newPrimary, _buildings);
+                }
+                break;
+
+            case UpgradeTierCommand upgrade:
+                ITierable? entity = GetUnit(upgrade.EntityId);
+                entity ??= GetBuilding(upgrade.EntityId);
+                if (entity is not null && entity.OwnerId == player.PlayerId)
+                {
+                    TierSystem.TryBeginUpgrade(player, entity);
+                }
                 break;
 
             case AttackTargetCommand a:
                 CombatSystem.IssueAttackCommand(a, _units, _buildings);
                 break;
         }
+    }
+
+    private BuildingEntity? FindOwnedBuilding(PlayerState player, int buildingId)
+    {
+        var building = GetBuilding(buildingId);
+        return building is not null && !building.IsDestroyed && building.OwnerId == player.PlayerId ? building : null;
     }
 
     private void HandleQueueBuild(PlayerState player, QueueBuildCommand cmd)
@@ -331,7 +412,7 @@ public sealed class SimWorld
                 return;
             }
 
-            player.VehicleQueue.TryEnqueue(cmd.DefId, uDef.Cost, uDef.BuildTicks);
+            player.GetQueue(ProductionQueue.TabForUnitCategory(uDef.Category)).TryEnqueue(cmd.DefId, uDef.Cost, uDef.BuildTicks);
         }
     }
 
@@ -341,9 +422,9 @@ public sealed class SimWorld
         {
             player.BuildingQueue.TryCancel(cmd.DefId, player, Rules);
         }
-        else if (Rules.TryGetUnit(cmd.DefId, out _))
+        else if (Rules.TryGetUnit(cmd.DefId, out var uDef) && uDef is not null)
         {
-            player.VehicleQueue.TryCancel(cmd.DefId, player, Rules);
+            player.GetQueue(ProductionQueue.TabForUnitCategory(uDef.Category)).TryCancel(cmd.DefId, player, Rules);
         }
     }
 
@@ -354,20 +435,8 @@ public sealed class SimWorld
             return;
         }
 
-        var def = Rules.GetBuilding(cmd.DefId);
         player.BuildingQueue.ConsumeReadyBuilding(Rules);
-
-        int id = AllocateEntityId();
-        var building = new BuildingEntity(id, player.PlayerId, cmd.DefId, def, cmd.OriginTile);
-        _buildings.Add(building);
-        Map.SetBuildingOccupancy(id, cmd.OriginTile, def.Footprint);
-        PowerGrid.Recalculate(player, _buildings);
-
-        if (def.SpawnsUnitOnPlace is not null)
-        {
-            Int2 spawnTile = Map.FindNearestPassableTile(building.DockTile) ?? building.DockTile;
-            SpawnUnitDirect(player.PlayerId, def.SpawnsUnitOnPlace, spawnTile);
-        }
+        SpawnBuildingDirect(player.PlayerId, cmd.DefId, cmd.OriginTile);
     }
 
     /// <summary>
@@ -386,7 +455,7 @@ public sealed class SimWorld
                 var def = Rules.GetBuilding(id);
                 if (def.ProvidesBuildRadius) continue;
                 bool unlocked = hasBuildRadius && ProductionQueue.HasPrerequisites(p.PlayerId, def.Prerequisites, _buildings);
-                availableBuildings.Add(new TechItemSnapshot(id, def.DisplayName, def.Cost, def.Power, unlocked));
+                availableBuildings.Add(new TechItemSnapshot(id, def.DisplayName, def.Cost, def.Power, unlocked, ProductionTab.Buildings));
             }
 
             var availableUnits = new List<TechItemSnapshot>();
@@ -395,7 +464,8 @@ public sealed class SimWorld
                 var def = Rules.GetUnit(id);
                 bool hasProducer = ProductionQueue.FindProducerBuilding(p.PlayerId, def.Category, _buildings) is not null;
                 bool unlocked = hasProducer && ProductionQueue.HasPrerequisites(p.PlayerId, def.Prerequisites, _buildings);
-                availableUnits.Add(new TechItemSnapshot(id, def.DisplayName, def.Cost, 0, unlocked));
+                availableUnits.Add(new TechItemSnapshot(id, def.DisplayName, def.Cost, 0, unlocked,
+                    ProductionQueue.TabForUnitCategory(def.Category)));
             }
 
             playerSnapshots.Add(new PlayerSnapshot(
@@ -407,7 +477,9 @@ public sealed class SimWorld
                 SnapshotQueue(p.BuildingQueue),
                 SnapshotQueue(p.VehicleQueue),
                 availableBuildings,
-                availableUnits));
+                availableUnits,
+                SnapshotQueue(p.InfantryQueue),
+                p.IsDefeated));
         }
 
         var buildingSnapshots = new List<BuildingSnapshot>(_buildings.Count);
@@ -422,7 +494,15 @@ public sealed class SimWorld
                 b.Def.Footprint,
                 b.Hp,
                 b.MaxHp,
-                b.Def.ProvidesBuildRadius));
+                b.Def.ProvidesBuildRadius,
+                b.IsRepairing,
+                b.IsRepairPausedNoCredits,
+                b.Def.ProducesCategory is not null,
+                b.IsPrimary,
+                b.RallyPoint,
+                b.Def.IsArmed,
+                b.Def.IsArmed && TurretSystem.IsOnline(b, GetPlayer(b.OwnerId)),
+                b.TargetEntityId));
         }
 
         var unitSnapshots = new List<UnitSnapshot>(_units.Count);
@@ -440,7 +520,8 @@ public sealed class SimWorld
                 u.Harvester?.State,
                 u.Harvester?.Cargo ?? 0,
                 u.Def.CarryCapacity,
-                u.Combat?.TargetEntityId));
+                u.Combat?.TargetEntityId,
+                u.Combat?.AttackMoveGoal));
         }
 
         var oreTiles = new List<OreTileSnapshot>();
@@ -467,7 +548,8 @@ public sealed class SimWorld
             buildingSnapshots,
             unitSnapshots,
             oreTiles,
-            _lastTickAttacks.ToArray());
+            _lastTickAttacks.ToArray(),
+            new MatchSnapshot(Match.Phase, Match.WinnerPlayerId, Match.EndedAtTick));
     }
 
     private static ProductionQueueSnapshot SnapshotQueue(ProductionQueue q)
@@ -529,6 +611,12 @@ public sealed class SimWorld
             return h;
         }
 
+        static ulong MixTile(ulong h, Int2? tile)
+        {
+            h = MixInt(h, tile.HasValue ? 1 : 0);
+            return tile is { } t ? MixInt(MixInt(h, t.X), t.Y) : h;
+        }
+
         static ulong MixQueue(ulong h, ProductionQueue q)
         {
             if (q.Active is null)
@@ -563,9 +651,18 @@ public sealed class SimWorld
             hash = MixInt(hash, player.Credits);
             hash = MixInt(hash, player.PowerProduced);
             hash = MixInt(hash, player.PowerConsumed);
-            hash = MixQueue(hash, player.BuildingQueue);
-            hash = MixQueue(hash, player.VehicleQueue);
+            for (int q = 0; q < player.Queues.Count; q++)
+            {
+                hash = MixQueue(hash, player.Queues[q]);
+            }
+            hash = MixInt(hash, player.IsDefeated ? 1 : 0);
+            hash = MixInt(hash, player.HasOwnedBuilding ? 1 : 0);
+            hash = MixInt(hash, player.HasOwnedUnit ? 1 : 0);
         }
+
+        hash = MixInt(hash, (int)Match.Phase);
+        hash = MixInt(hash, Match.WinnerPlayerId ?? -1);
+        hash = MixInt(hash, Match.EndedAtTick ?? -1);
 
         foreach (var b in _buildings)
         {
@@ -575,6 +672,15 @@ public sealed class SimWorld
             hash = MixInt(hash, b.OriginTile.X);
             hash = MixInt(hash, b.OriginTile.Y);
             hash = MixInt(hash, b.Hp);
+            hash = MixInt(hash, b.Tier);
+            hash = MixInt(hash, b.IsRepairing ? 1 : 0);
+            hash = MixInt(hash, b.IsRepairPausedNoCredits ? 1 : 0);
+            hash = MixInt(hash, b.RepairHpRestored);
+            hash = MixInt(hash, b.RepairCreditsSpent);
+            hash = MixTile(hash, b.RallyPoint);
+            hash = MixInt(hash, b.IsPrimary ? 1 : 0);
+            hash = MixInt(hash, b.ReloadCooldownTicks);
+            hash = MixInt(hash, b.TargetEntityId ?? -1);
         }
 
         foreach (var u in _units)
@@ -585,16 +691,20 @@ public sealed class SimWorld
             hash = MixInt(hash, u.Pos.X);
             hash = MixInt(hash, u.Pos.Y);
             hash = MixInt(hash, u.Hp);
+            hash = MixInt(hash, u.Tier);
             if (u.Harvester is { } h)
             {
                 hash = MixInt(h: hash, (int)h.State);
                 hash = MixInt(h: hash, h.Cargo);
                 hash = MixInt(h: hash, h.CompletedCycles);
+                hash = MixInt(h: hash, h.IsHalted ? 1 : 0);
             }
             if (u.Combat is { } c)
             {
                 hash = MixInt(hash, c.TargetEntityId ?? -1);
                 hash = MixInt(hash, c.ReloadCooldownTicks);
+                hash = MixTile(hash, c.AttackMoveGoal);
+                hash = MixInt(hash, c.IsAttackMovePaused ? 1 : 0);
             }
         }
 

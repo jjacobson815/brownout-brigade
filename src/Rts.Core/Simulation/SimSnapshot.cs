@@ -17,7 +17,8 @@ public sealed record TechItemSnapshot(
     string DisplayName,
     int Cost,
     int Power,
-    bool IsUnlocked);
+    bool IsUnlocked,
+    ProductionTab Tab);
 
 public sealed record PlayerSnapshot(
     int PlayerId,
@@ -28,7 +29,14 @@ public sealed record PlayerSnapshot(
     ProductionQueueSnapshot BuildingQueue,
     ProductionQueueSnapshot VehicleQueue,
     IReadOnlyList<TechItemSnapshot> AvailableBuildings,
-    IReadOnlyList<TechItemSnapshot> AvailableUnits);
+    IReadOnlyList<TechItemSnapshot> AvailableUnits,
+    ProductionQueueSnapshot InfantryQueue,
+    bool IsDefeated);
+
+public sealed record MatchSnapshot(
+    MatchPhase Phase,
+    int? WinnerPlayerId,
+    int? EndedAtTick);
 
 public sealed record BuildingSnapshot(
     int Id,
@@ -38,7 +46,15 @@ public sealed record BuildingSnapshot(
     Int2 Footprint,
     int Hp,
     int MaxHp,
-    bool ProvidesBuildRadius);
+    bool ProvidesBuildRadius,
+    bool IsRepairing,
+    bool IsRepairPausedNoCredits,
+    bool IsProducer,
+    bool IsPrimary,
+    Int2? RallyPoint,
+    bool IsArmed,
+    bool IsWeaponOnline,
+    int? TargetEntityId);
 
 public sealed record UnitSnapshot(
     int Id,
@@ -51,7 +67,8 @@ public sealed record UnitSnapshot(
     HarvesterFsmState? HarvesterState,
     int Cargo,
     int CarryCapacity,
-    int? TargetEntityId);
+    int? TargetEntityId,
+    Int2? AttackMoveGoal);
 
 public sealed record OreTileSnapshot(
     Int2 Tile,
@@ -71,7 +88,8 @@ public sealed record SimSnapshot(
     IReadOnlyList<BuildingSnapshot> Buildings,
     IReadOnlyList<UnitSnapshot> Units,
     IReadOnlyList<OreTileSnapshot> OreTiles,
-    IReadOnlyList<AttackEventSnapshot> RecentAttacks)
+    IReadOnlyList<AttackEventSnapshot> RecentAttacks,
+    MatchSnapshot Match)
 {
     public PlayerSnapshot? GetPlayer(int playerId)
     {

@@ -1,4 +1,5 @@
 using Rts.Core.Math;
+using Rts.Core.Progression;
 using Rts.Core.Rules;
 
 namespace Rts.Core.Units;
@@ -20,18 +21,34 @@ public sealed class HarvesterState
     public int? TargetRefineryId { get; internal set; }
     public int UnloadTicksRemaining { get; internal set; }
     public int CompletedCycles { get; internal set; }
+
+    /// <summary>Set by a Stop order: the harvester stays put until it is ordered to move.</summary>
+    public bool IsHalted { get; internal set; }
 }
 
 public sealed class CombatState
 {
     public int? TargetEntityId { get; internal set; }
     public int ReloadCooldownTicks { get; internal set; }
+
+    /// <summary>Destination of an attack-move in progress, or null.</summary>
+    public Int2? AttackMoveGoal { get; internal set; }
+
+    /// <summary>True while an attack-move is paused to fight; the unit resumes toward the goal afterwards.</summary>
+    public bool IsAttackMovePaused { get; internal set; }
+
+    internal void ClearOrders()
+    {
+        TargetEntityId = null;
+        AttackMoveGoal = null;
+        IsAttackMovePaused = false;
+    }
 }
 
 /// <summary>
 /// Authoritative simulation state for a unit, composing movement, harvester, and combat state.
 /// </summary>
-public sealed class UnitEntity
+public sealed class UnitEntity : ITierable
 {
     public int Id { get; }
     public int OwnerId { get; }
@@ -42,6 +59,7 @@ public sealed class UnitEntity
     public int Hp { get; internal set; }
     public int MaxHp => Def.MaxHp;
     public bool IsDestroyed => Hp <= 0;
+    public int Tier { get; internal set; } = TierSystem.BaseTier;
 
     public List<Int2> Waypoints { get; } = new();
     public int WaypointIndex { get; internal set; }

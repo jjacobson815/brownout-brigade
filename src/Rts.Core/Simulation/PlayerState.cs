@@ -11,6 +11,16 @@ public sealed class PlayerState
     public int PowerConsumed { get; internal set; }
     public ProductionQueue BuildingQueue { get; } = new(ProductionTab.Buildings);
     public ProductionQueue VehicleQueue { get; } = new(ProductionTab.Vehicles);
+    public ProductionQueue InfantryQueue { get; } = new(ProductionTab.Infantry);
+
+    /// <summary>All production queues in the order they are stepped (and so draw on credits) each tick.</summary>
+    public IReadOnlyList<ProductionQueue> Queues { get; }
+
+    /// <summary>True once eliminated. Commands from a defeated player are ignored.</summary>
+    public bool IsDefeated { get; internal set; }
+
+    internal bool HasOwnedBuilding { get; set; }
+    internal bool HasOwnedUnit { get; set; }
 
     public bool IsLowPower => PowerConsumed > PowerProduced;
 
@@ -18,8 +28,14 @@ public sealed class PlayerState
     {
         PlayerId = playerId;
         Credits = startingCredits;
+        Queues = [BuildingQueue, VehicleQueue, InfantryQueue];
     }
 
-    public ProductionQueue GetQueue(ProductionTab tab) =>
-        tab == ProductionTab.Buildings ? BuildingQueue : VehicleQueue;
+    public ProductionQueue GetQueue(ProductionTab tab) => tab switch
+    {
+        ProductionTab.Buildings => BuildingQueue,
+        ProductionTab.Vehicles => VehicleQueue,
+        ProductionTab.Infantry => InfantryQueue,
+        _ => throw new ArgumentOutOfRangeException(nameof(tab), tab, "Unknown production tab.")
+    };
 }

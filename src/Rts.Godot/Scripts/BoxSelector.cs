@@ -5,7 +5,8 @@ using Rts.Core.Simulation;
 namespace Rts.GodotApp;
 
 /// <summary>
-/// Handles left-click/drag green selection box, building placement clicks, and right-click move/attack orders.
+/// Handles the green selection box, building placement, attack-move/repair/sell clicks, order hotkeys,
+/// and right-click move/attack/rally orders.
 /// </summary>
 public partial class BoxSelector : Control
 {
@@ -55,6 +56,15 @@ public partial class BoxSelector : Control
             return;
         }
 
+        if (@event is InputEventKey { Pressed: true, Echo: false } key)
+        {
+            if (TryHandleHotkey(key.Keycode))
+            {
+                GetViewport().SetInputAsHandled();
+            }
+            return;
+        }
+
         if (@event is not InputEventMouseButton mb)
         {
             return;
@@ -73,13 +83,19 @@ public partial class BoxSelector : Control
                 {
                     if (RaycastGround(mb.Position, out Vector3 hit))
                     {
-                        var originTile = new Int2(Mathf.FloorToInt(hit.X), Mathf.FloorToInt(hit.Z));
+                        Int2 originTile = ToTile(hit);
                         if (_sim.CanPlaceBuilding(defId, originTile))
                         {
                             _sim.SubmitCommand(new PlaceBuildingCommand(SimDriver.LocalPlayerId, defId, originTile));
                             _sim.CancelPlacementMode();
                         }
                     }
+                    return;
+                }
+
+                if (_sim.CursorMode != CursorMode.Select)
+                {
+                    HandleCursorModeClick(mb.Position);
                     return;
                 }
 
@@ -104,7 +120,24 @@ public partial class BoxSelector : Control
                 return;
             }
 
-            if (_sim.SelectedUnitIds.Count == 0 || !RaycastGround(mb.Position, out Vector3 hit))
+            if (_sim.CursorMode != CursorMode.Select)
+            {
+                _sim.SetCursorMode(CursorMode.Select);
+                return;
+            }
+
+            if (!RaycastGround(mb.Position, out Vector3 hit))
+            {
+                return;
+            }
+
+            if (_sim.SelectedBuilding is { IsProducer: true } producer)
+            {
+                _sim.SubmitCommand(new SetRallyPointCommand(SimDriver.LocalPlayerId, producer.Id, ToTile(hit)));
+                return;
+            }
+
+            if (_sim.SelectedUnitIds.Count == 0)
             {
                 return;
             }
@@ -116,11 +149,62 @@ public partial class BoxSelector : Control
             }
             else
             {
-                var targetTile = new Int2(Mathf.FloorToInt(hit.X), Mathf.FloorToInt(hit.Z));
-                _sim.SubmitCommand(new MoveUnitsCommand(SimDriver.LocalPlayerId, unitIds, targetTile));
+                _sim.SubmitCommand(new MoveUnitsCommand(SimDriver.LocalPlayerId, unitIds, ToTile(hit)));
             }
         }
     }
+
+    private bool TryHandleHotkey(Key keycode)
+    {
+        switch (keycode)
+        {
+            case Key.A when _sim.SelectedUnitIds.Count > 0:
+                _sim.SetCursorMode(CursorMode.AttackMove);
+                return true;
+
+            case Key.S when _sim.SelectedUnitIds.Count > 0:
+                _sim.SubmitCommand(new StopCommand(SimDriver.LocalPlayerId, _sim.SelectedUnitIds.ToArray()));
+                _sim.SetCursorMode(CursorMode.Select);
+                return true;
+
+            case Key.Escape when _sim.CursorMode != CursorMode.Select || _sim.PlacingBuildingDefId is not null:
+                _sim.SetCursorMode(CursorMode.Select);
+                _sim.CancelPlacementMode();
+                return true;
+
+            default:
+                return false;
+        }
+    }
+
+    private void HandleCursorModeClick(Vector2 screenPos)
+    {
+        if (!RaycastGround(screenPos, out Vector3 hit))
+        {
+            return;
+        }
+
+        if (_sim.CursorMode == CursorMode.AttackMove)
+        {
+            int[] unitIds = _sim.SelectedUnitIds.ToArray();
+            _sim.SubmitCommand(_sim.TryPickEnemyEntityAtWorldPoint(hit, out int targetEntityId)
+                ? new AttackTargetCommand(SimDriver.LocalPlayerId, unitIds, targetEntityId)
+                : new AttackMoveCommand(SimDriver.LocalPlayerId, unitIds, ToTile(hit)));
+            _sim.SetCursorMode(CursorMode.Select);
+            return;
+        }
+
+        // Repair and Sell stay active so several buildings can be clicked in a row.
+        if (_sim.TryPickOwnBuildingAtWorldPoint(hit, out int buildingId))
+        {
+            _sim.SubmitCommand(_sim.CursorMode == CursorMode.Sell
+                ? new SellBuildingCommand(SimDriver.LocalPlayerId, buildingId)
+                : new RepairBuildingCommand(SimDriver.LocalPlayerId, buildingId));
+        }
+    }
+
+    private static Int2 ToTile(Vector3 worldPoint) =>
+        new(Mathf.FloorToInt(worldPoint.X), Mathf.FloorToInt(worldPoint.Z));
 
     public override void _Draw()
     {
@@ -141,6 +225,11 @@ public partial class BoxSelector : Control
             if (hits.Count > 0)
             {
                 _sim.SetSelectedUnits([hits[0]]);
+            }
+            else if (RaycastGround(_dragEnd, out Vector3 hit) &&
+                     _sim.TryPickOwnBuildingAtWorldPoint(hit, out int buildingId))
+            {
+                _sim.SelectBuilding(buildingId);
             }
             else
             {

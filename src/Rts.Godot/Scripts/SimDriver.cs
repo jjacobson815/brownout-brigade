@@ -6,6 +6,17 @@ using Rts.Core.Simulation;
 namespace Rts.GodotApp;
 
 /// <summary>
+/// What the next left-click on the playfield does. Building placement is tracked separately.
+/// </summary>
+public enum CursorMode
+{
+    Select,
+    AttackMove,
+    Repair,
+    Sell
+}
+
+/// <summary>
 /// Thin Godot view/input adapter that drives SimWorld at a fixed 20 Hz tick,
 /// interpolates unit transforms, and renders graybox 3D visuals from SimSnapshot.
 /// </summary>
@@ -18,6 +29,9 @@ public partial class SimDriver : Node3D
         public required Node3D Root { get; init; }
         public required MeshInstance3D HpFill { get; init; }
         public required StandardMaterial3D HpMaterial { get; init; }
+        public required MeshInstance3D SelectionPlate { get; init; }
+        public required Label3D StatusLabel { get; init; }
+        public Node3D? TurretPivot { get; init; }
     }
 
     private sealed class UnitVisual
@@ -50,6 +64,7 @@ public partial class SimDriver : Node3D
     private Node3D _fxLayer = null!;
     private MeshInstance3D _placementGhost = null!;
     private StandardMaterial3D _ghostMaterial = null!;
+    private Node3D _rallyMarker = null!;
 
     private readonly Dictionary<int, BuildingVisual> _buildingVisuals = new();
     private readonly Dictionary<int, UnitVisual> _unitVisuals = new();
@@ -57,6 +72,8 @@ public partial class SimDriver : Node3D
     private readonly List<TracerVisual> _tracers = new();
     private readonly HashSet<int> _selectedUnitIds = new();
 
+    private int? _selectedBuildingId;
+    private CursorMode _cursorMode = CursorMode.Select;
     private string? _placingBuildingDefId;
     private Int2? _hoveredTile;
 
@@ -64,6 +81,10 @@ public partial class SimDriver : Node3D
     public RulesDatabase Rules => _rules;
     public string? PlacingBuildingDefId => _placingBuildingDefId;
     public IReadOnlyCollection<int> SelectedUnitIds => _selectedUnitIds;
+    public CursorMode CursorMode => _cursorMode;
+
+    public BuildingSnapshot? SelectedBuilding =>
+        _selectedBuildingId is { } id ? _snapshot.Buildings.FirstOrDefault(b => b.Id == id) : null;
 
     public override void _Ready()
     {
@@ -87,6 +108,8 @@ public partial class SimDriver : Node3D
         AddChild(_fxLayer);
 
         CreatePlacementGhost();
+        CreateRallyMarker();
+        AddChild(new MatchOverlay { Name = "MatchOverlay" });
         SyncStaticAndUnitVisuals(1.0f);
 
         if (GetNodeOrNull<OrthoCamera>("Camera3D") is { } cam)
@@ -161,6 +184,7 @@ public partial class SimDriver : Node3D
         SyncStaticAndUnitVisuals(alpha);
         UpdateTracers(delta);
         UpdatePlacementGhost();
+        UpdateRallyMarker();
     }
 
     public void SubmitCommand(ISimCommand command)
@@ -171,6 +195,16 @@ public partial class SimDriver : Node3D
     public void BeginPlacementMode(string buildingDefId)
     {
         _placingBuildingDefId = buildingDefId;
+        _cursorMode = CursorMode.Select;
+    }
+
+    public void SetCursorMode(CursorMode mode)
+    {
+        _cursorMode = mode;
+        if (mode != CursorMode.Select)
+        {
+            CancelPlacementMode();
+        }
     }
 
     public bool CanPlaceBuilding(string defId, Int2 originTile) =>
@@ -189,12 +223,38 @@ public partial class SimDriver : Node3D
 
     public void SetSelectedUnits(IEnumerable<int> unitIds)
     {
+        _selectedBuildingId = null;
         _selectedUnitIds.Clear();
         foreach (int id in unitIds)
         {
             _selectedUnitIds.Add(id);
         }
     }
+
+    public void SelectBuilding(int buildingId)
+    {
+        _selectedUnitIds.Clear();
+        _selectedBuildingId = buildingId;
+    }
+
+    public bool TryPickOwnBuildingAtWorldPoint(Vector3 worldPoint, out int buildingId)
+    {
+        foreach (var b in _snapshot.Buildings)
+        {
+            if (b.OwnerId == LocalPlayerId && ContainsWorldPoint(b, worldPoint))
+            {
+                buildingId = b.Id;
+                return true;
+            }
+        }
+
+        buildingId = 0;
+        return false;
+    }
+
+    private static bool ContainsWorldPoint(BuildingSnapshot b, Vector3 worldPoint) =>
+        worldPoint.X >= b.OriginTile.X && worldPoint.X <= b.OriginTile.X + b.Footprint.X &&
+        worldPoint.Z >= b.OriginTile.Y && worldPoint.Z <= b.OriginTile.Y + b.Footprint.Y;
 
     public bool TryPickEnemyEntityAtWorldPoint(Vector3 worldPoint, out int entityId)
     {
@@ -223,8 +283,7 @@ public partial class SimDriver : Node3D
         foreach (var b in _snapshot.Buildings)
         {
             if (b.OwnerId == LocalPlayerId) continue;
-            if (worldPoint.X >= b.OriginTile.X && worldPoint.X <= b.OriginTile.X + b.Footprint.X &&
-                worldPoint.Z >= b.OriginTile.Y && worldPoint.Z <= b.OriginTile.Y + b.Footprint.Y)
+            if (ContainsWorldPoint(b, worldPoint))
             {
                 entityId = b.Id;
                 return true;
@@ -256,7 +315,10 @@ public partial class SimDriver : Node3D
 
     private void PruneDeadSelections()
     {
-        if (_selectedUnitIds.Count == 0) return;
+        if (SelectedBuilding is null)
+        {
+            _selectedBuildingId = null;
+        }
 
         var alive = new HashSet<int>();
         foreach (var u in _snapshot.Units)
@@ -267,6 +329,11 @@ public partial class SimDriver : Node3D
             }
         }
         _selectedUnitIds.IntersectWith(alive);
+
+        if (_cursorMode == CursorMode.AttackMove && _selectedUnitIds.Count == 0)
+        {
+            _cursorMode = CursorMode.Select;
+        }
     }
 
     private void SyncStaticAndUnitVisuals(float alpha)
@@ -291,6 +358,9 @@ public partial class SimDriver : Node3D
 
             float ratio = b.MaxHp > 0 ? (float)b.Hp / b.MaxHp : 1f;
             UpdateHpBar(vis.HpFill, vis.HpMaterial, ratio, b.Footprint.X * 0.85f);
+            vis.SelectionPlate.Visible = b.Id == _selectedBuildingId;
+            vis.StatusLabel.Text = DescribeBuildingStatus(b);
+            AimTurret(b, vis.TurretPivot);
         }
 
         var toRemove = new List<int>();
@@ -303,6 +373,24 @@ public partial class SimDriver : Node3D
             _buildingVisuals[id].Root.QueueFree();
             _buildingVisuals.Remove(id);
         }
+    }
+
+    private static string DescribeBuildingStatus(BuildingSnapshot b)
+    {
+        if (b.IsRepairing) return b.IsRepairPausedNoCredits ? "REPAIR: NO $" : "REPAIRING";
+        if (b.IsArmed && !b.IsWeaponOnline) return "NO POWER";
+        return b.IsPrimary ? "PRIMARY" : string.Empty;
+    }
+
+    private void AimTurret(BuildingSnapshot b, Node3D? pivot)
+    {
+        if (pivot is null || b.TargetEntityId is not { } targetId) return;
+
+        var target = _snapshot.Units.FirstOrDefault(u => u.Id == targetId);
+        if (target is null) return;
+
+        Vector3 toTarget = MilliToWorld(target.Pos, _snapshot.MilliPerTile) - pivot.GlobalPosition;
+        pivot.Rotation = new Vector3(0f, Mathf.Atan2(toTarget.X, toTarget.Z), 0f);
     }
 
     private void SyncUnits(float alpha)
@@ -412,6 +500,9 @@ public partial class SimDriver : Node3D
             "power_plant" => 0.75f,
             "refinery" => 0.85f,
             "war_factory" => 1.0f,
+            "barracks" => 0.7f,
+            "pillbox" => 0.45f,
+            "gun_turret" => 0.5f,
             _ => 0.8f
         };
 
@@ -467,11 +558,84 @@ public partial class SimDriver : Node3D
             root.AddChild(roof);
         }
 
+        else if (b.DefId == "barracks")
+        {
+            var roof = new MeshInstance3D
+            {
+                Mesh = new PrismMesh { Size = new Vector3(w, 0.55f, d) },
+                MaterialOverride = accentMat,
+                Position = new Vector3(0f, baseH + 0.275f, 0f)
+            };
+            root.AddChild(roof);
+        }
+
+        Node3D? turretPivot = null;
+        if (b.IsArmed)
+        {
+            turretPivot = CreateTurretPivot(b.DefId, baseH, accentMat);
+            root.AddChild(turretPivot);
+        }
+
+        var selectionPlate = new MeshInstance3D
+        {
+            Mesh = new BoxMesh { Size = new Vector3(b.Footprint.X + 0.2f, 0.04f, b.Footprint.Y + 0.2f) },
+            MaterialOverride = new StandardMaterial3D
+            {
+                AlbedoColor = new Color(0.2f, 1f, 0.3f),
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
+            },
+            Position = new Vector3(0f, 0.02f, 0f),
+            Visible = false
+        };
+        root.AddChild(selectionPlate);
+
+        var statusLabel = new Label3D
+        {
+            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+            NoDepthTest = true,
+            FontSize = 48,
+            OutlineSize = 14,
+            PixelSize = 0.01f,
+            Modulate = new Color(1f, 0.9f, 0.35f),
+            Position = new Vector3(0f, baseH + 1.4f, 0f)
+        };
+        root.AddChild(statusLabel);
+
         var (hpBg, hpFill, hpMat) = CreateHpBarNodes(b.Footprint.X * 0.85f, baseH + 0.9f);
         root.AddChild(hpBg);
         root.AddChild(hpFill);
 
-        return new BuildingVisual { Root = root, HpFill = hpFill, HpMaterial = hpMat };
+        return new BuildingVisual
+        {
+            Root = root,
+            HpFill = hpFill,
+            HpMaterial = hpMat,
+            SelectionPlate = selectionPlate,
+            StatusLabel = statusLabel,
+            TurretPivot = turretPivot
+        };
+    }
+
+    /// <summary>Rotating gun whose barrel points along +Z at zero rotation.</summary>
+    private static Node3D CreateTurretPivot(string defId, float baseHeight, Material headMaterial)
+    {
+        bool isLight = defId == "pillbox";
+        float barrelLength = isLight ? 0.45f : 0.85f;
+        float barrelWidth = isLight ? 0.08f : 0.14f;
+
+        var pivot = new Node3D { Position = new Vector3(0f, baseHeight + 0.14f, 0f) };
+        pivot.AddChild(new MeshInstance3D
+        {
+            Mesh = new CylinderMesh { TopRadius = 0.24f, BottomRadius = 0.32f, Height = 0.28f },
+            MaterialOverride = headMaterial
+        });
+        pivot.AddChild(new MeshInstance3D
+        {
+            Mesh = new BoxMesh { Size = new Vector3(barrelWidth, barrelWidth, barrelLength) },
+            MaterialOverride = new StandardMaterial3D { AlbedoColor = new Color(0.16f, 0.17f, 0.2f) },
+            Position = new Vector3(0f, 0.02f, 0.2f + barrelLength * 0.5f)
+        });
+        return pivot;
     }
 
     private UnitVisual CreateUnitVisual(UnitSnapshot u)
@@ -515,6 +679,25 @@ public partial class SimDriver : Node3D
             turretMesh.Mesh = new BoxMesh { Size = new Vector3(0.54f, 0.36f, 0.54f) };
             turretMesh.Position = new Vector3(0f, 0.55f, -0.1f);
             turretMesh.MaterialOverride = new StandardMaterial3D { AlbedoColor = new Color(0.92f, 0.78f, 0.16f) };
+        }
+        else if (_rules.GetUnit(u.DefId).Category == UnitCategories.Infantry)
+        {
+            bodyMesh.Mesh = new CapsuleMesh { Radius = 0.14f, Height = 0.55f };
+            bodyMesh.Position = new Vector3(0f, 0.28f, 0f);
+            bodyMesh.MaterialOverride = new StandardMaterial3D { AlbedoColor = teamColor };
+
+            // The "turret" is the carried weapon: a slim rifle, or a bulky shoulder launcher.
+            bool isRocket = u.DefId == "rocket_infantry";
+            turretMesh.Mesh = new BoxMesh
+            {
+                Size = isRocket ? new Vector3(0.14f, 0.14f, 0.6f) : new Vector3(0.05f, 0.05f, 0.42f)
+            };
+            turretMesh.Position = new Vector3(0f, isRocket ? 0.56f : 0.36f, 0f);
+            turretMesh.MaterialOverride = new StandardMaterial3D
+            {
+                AlbedoColor = isRocket ? new Color(0.85f, 0.75f, 0.3f) : new Color(0.14f, 0.14f, 0.16f)
+            };
+            selectionRing.Scale = new Vector3(0.55f, 1f, 0.55f);
         }
         else
         {
@@ -624,6 +807,39 @@ public partial class SimDriver : Node3D
         _ghostMaterial.AlbedoColor = valid
             ? new Color(0.15f, 0.95f, 0.25f, 0.45f)
             : new Color(0.95f, 0.15f, 0.15f, 0.45f);
+    }
+
+    private void CreateRallyMarker()
+    {
+        var material = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.3f, 1f, 0.45f),
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
+        };
+        _rallyMarker = new Node3D { Name = "RallyMarker", Visible = false };
+        _rallyMarker.AddChild(new MeshInstance3D
+        {
+            Mesh = new CylinderMesh { TopRadius = 0.04f, BottomRadius = 0.04f, Height = 1.2f },
+            MaterialOverride = material,
+            Position = new Vector3(0f, 0.6f, 0f)
+        });
+        _rallyMarker.AddChild(new MeshInstance3D
+        {
+            Mesh = new BoxMesh { Size = new Vector3(0.5f, 0.3f, 0.04f) },
+            MaterialOverride = material,
+            Position = new Vector3(0.25f, 1.05f, 0f)
+        });
+        AddChild(_rallyMarker);
+    }
+
+    private void UpdateRallyMarker()
+    {
+        var rallyPoint = SelectedBuilding?.RallyPoint;
+        _rallyMarker.Visible = rallyPoint is not null;
+        if (rallyPoint is { } tile)
+        {
+            _rallyMarker.Position = new Vector3(tile.X + 0.5f, 0f, tile.Y + 0.5f);
+        }
     }
 
     private void SpawnAttackTracers(SimSnapshot snapshot)

@@ -17,55 +17,39 @@ public sealed record AttackEventSnapshot(
 /// </summary>
 public static class CombatSystem
 {
-    public static void IssueMoveCommand(
-        MoveUnitsCommand cmd,
+    /// <summary>
+    /// Sends units toward a tile, spreading their destinations. With <paramref name="attackMove"/>, combat units stop to
+    /// fight along the way; units without weapons just move.
+    /// </summary>
+    public static void IssueMoveOrder(
+        int playerId,
+        IReadOnlyList<int> unitIds,
+        Int2 targetTile,
+        bool attackMove,
         IReadOnlyList<UnitEntity> units,
         GridMap map,
         AStarPathfinder pathfinder,
         int milliPerTile,
         List<Int2> scratchWaypoints)
     {
-        var ownedUnits = new List<UnitEntity>(cmd.UnitIds.Count);
-        var seen = new HashSet<int>();
-
-        for (int i = 0; i < cmd.UnitIds.Count; i++)
-        {
-            int uid = cmd.UnitIds[i];
-            if (!seen.Add(uid)) continue;
-
-            for (int u = 0; u < units.Count; u++)
-            {
-                var unit = units[u];
-                if (!unit.IsDestroyed && unit.Id == uid && unit.OwnerId == cmd.PlayerId)
-                {
-                    ownedUnits.Add(unit);
-                    break;
-                }
-            }
-        }
-
-        ownedUnits.Sort((a, b) => a.Id.CompareTo(b.Id));
+        var ownedUnits = CollectOwnedUnits(playerId, unitIds, units);
         if (ownedUnits.Count == 0) return;
 
-        Int2 baseGoal = map.IsPassable(cmd.TargetTile)
-            ? cmd.TargetTile
-            : (map.FindNearestPassableTile(cmd.TargetTile) ?? cmd.TargetTile);
+        Int2 baseGoal = map.FindNearestPassableTile(targetTile) ?? targetTile;
 
         var assignedGoals = new HashSet<Int2>();
 
         for (int i = 0; i < ownedUnits.Count; i++)
         {
             var unit = ownedUnits[i];
-            if (unit.Combat is not null)
-            {
-                unit.Combat.TargetEntityId = null;
-            }
+            unit.Combat?.ClearOrders();
 
             Int2 goal = PickSpreadGoalTile(baseGoal, i, map, assignedGoals);
             assignedGoals.Add(goal);
 
             if (unit.Harvester is { } h)
             {
+                h.IsHalted = false;
                 if (map.GetOre(goal) > 0)
                 {
                     h.TargetOreTile = goal;
@@ -79,7 +63,81 @@ public static class CombatSystem
             }
 
             UnitMover.AssignPath(unit, goal, map, pathfinder, milliPerTile, scratchWaypoints);
+
+            if (attackMove && unit.Combat is not null && unit.HasPath)
+            {
+                unit.Combat.AttackMoveGoal = goal;
+            }
         }
+    }
+
+    public static void IssueStopCommand(StopCommand cmd, IReadOnlyList<UnitEntity> units)
+    {
+        foreach (var unit in CollectOwnedUnits(cmd.PlayerId, cmd.UnitIds, units))
+        {
+            unit.ClearPath();
+            unit.Combat?.ClearOrders();
+
+            if (unit.Harvester is { } h)
+            {
+                h.State = HarvesterFsmState.Idle;
+                h.TargetOreTile = null;
+                h.TargetRefineryId = null;
+                h.UnloadTicksRemaining = 0;
+                h.IsHalted = true;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Sends a freshly produced unit to its producer's rally point, picking a nearby tile no other unit holds or is bound for.
+    /// </summary>
+    public static void SendToRallyPoint(
+        UnitEntity unit,
+        Int2 rallyPoint,
+        IReadOnlyList<UnitEntity> units,
+        GridMap map,
+        AStarPathfinder pathfinder,
+        int milliPerTile,
+        List<Int2> scratchWaypoints)
+    {
+        if (map.FindNearestPassableTile(rallyPoint) is not { } baseGoal)
+        {
+            return;
+        }
+
+        var taken = new HashSet<Int2>();
+        for (int i = 0; i < units.Count; i++)
+        {
+            var other = units[i];
+            if (!other.IsDestroyed && other.Id != unit.Id)
+            {
+                taken.Add(other.PathGoalTile ?? other.Pos.ToTile(milliPerTile));
+            }
+        }
+
+        Int2 goal = PickSpreadGoalTile(baseGoal, 0, map, taken);
+        UnitMover.AssignPath(unit, goal, map, pathfinder, milliPerTile, scratchWaypoints);
+    }
+
+    private static List<UnitEntity> CollectOwnedUnits(
+        int playerId,
+        IReadOnlyList<int> unitIds,
+        IReadOnlyList<UnitEntity> units)
+    {
+        var wanted = new HashSet<int>(unitIds);
+        var owned = new List<UnitEntity>(wanted.Count);
+        for (int i = 0; i < units.Count; i++)
+        {
+            var unit = units[i];
+            if (!unit.IsDestroyed && unit.OwnerId == playerId && wanted.Contains(unit.Id))
+            {
+                owned.Add(unit);
+            }
+        }
+
+        owned.Sort((a, b) => a.Id.CompareTo(b.Id));
+        return owned;
     }
 
     public static void IssueAttackCommand(
@@ -87,54 +145,23 @@ public static class CombatSystem
         IReadOnlyList<UnitEntity> units,
         IReadOnlyList<BuildingEntity> buildings)
     {
-        int targetOwnerId = -1;
-        bool targetExists = false;
-
-        for (int i = 0; i < units.Count; i++)
-        {
-            var u = units[i];
-            if (!u.IsDestroyed && u.Id == cmd.TargetEntityId)
-            {
-                targetOwnerId = u.OwnerId;
-                targetExists = true;
-                break;
-            }
-        }
-
-        if (!targetExists)
-        {
-            for (int i = 0; i < buildings.Count; i++)
-            {
-                var b = buildings[i];
-                if (!b.IsDestroyed && b.Id == cmd.TargetEntityId)
-                {
-                    targetOwnerId = b.OwnerId;
-                    targetExists = true;
-                    break;
-                }
-            }
-        }
-
-        if (!targetExists || targetOwnerId == cmd.PlayerId)
+        ResolveTarget(cmd.PlayerId, cmd.TargetEntityId, units, buildings, out var targetUnit, out var targetBuilding);
+        string? armorType = targetUnit?.Def.ArmorType ?? targetBuilding?.Def.ArmorType;
+        if (armorType is null)
         {
             return;
         }
 
-        var seen = new HashSet<int>();
-        for (int i = 0; i < cmd.UnitIds.Count; i++)
+        foreach (var unit in CollectOwnedUnits(cmd.PlayerId, cmd.UnitIds, units))
         {
-            int uid = cmd.UnitIds[i];
-            if (!seen.Add(uid)) continue;
-
-            for (int u = 0; u < units.Count; u++)
+            // Ignore the order for units whose weapon cannot hurt this target at all.
+            if (unit.Combat is null || unit.Def.DamageAgainst(armorType) == 0)
             {
-                var unit = units[u];
-                if (!unit.IsDestroyed && unit.Id == uid && unit.OwnerId == cmd.PlayerId && unit.Combat is not null)
-                {
-                    unit.Combat.TargetEntityId = cmd.TargetEntityId;
-                    break;
-                }
+                continue;
             }
+
+            unit.Combat.ClearOrders();
+            unit.Combat.TargetEntityId = cmd.TargetEntityId;
         }
     }
 
@@ -152,7 +179,7 @@ public static class CombatSystem
         for (int i = 0; i < units.Count; i++)
         {
             var unit = units[i];
-            if (unit.IsDestroyed || unit.Combat is not { } combat || unit.Def.AttackDamage <= 0)
+            if (unit.IsDestroyed || unit.Combat is not { } combat)
             {
                 continue;
             }
@@ -178,11 +205,24 @@ public static class CombatSystem
             if (!hasExplicitTarget)
             {
                 targetUnit = AcquireNearestEnemyUnit(unit, units);
+
+                // Buildings are only worth engaging when idle or attack-moving, not during a plain move.
+                if (targetUnit is null && (combat.AttackMoveGoal is not null || !unit.HasPath))
+                {
+                    targetBuilding = AcquireEnemyBuilding(unit, buildings, milliPerTile);
+                }
             }
 
             if (targetUnit is null && targetBuilding is null)
             {
+                ContinueAttackMove(unit, combat, map, pathfinder, milliPerTile, scratchWaypoints);
                 continue;
+            }
+
+            if (combat.AttackMoveGoal is not null && unit.HasPath)
+            {
+                unit.ClearPath();
+                combat.IsAttackMovePaused = true;
             }
 
             MilliPos targetPos = targetUnit is not null
@@ -201,13 +241,16 @@ public static class CombatSystem
 
                 if (combat.ReloadCooldownTicks == 0)
                 {
+                    int damage;
                     if (targetUnit is not null)
                     {
-                        targetUnit.Hp = IntMath.Max(0, targetUnit.Hp - unit.Def.AttackDamage);
+                        damage = unit.Def.DamageAgainst(targetUnit.Def.ArmorType);
+                        targetUnit.Hp = IntMath.Max(0, targetUnit.Hp - damage);
                     }
-                    else if (targetBuilding is not null)
+                    else
                     {
-                        targetBuilding.Hp = IntMath.Max(0, targetBuilding.Hp - unit.Def.AttackDamage);
+                        damage = unit.Def.DamageAgainst(targetBuilding!.Def.ArmorType);
+                        targetBuilding.Hp = IntMath.Max(0, targetBuilding.Hp - damage);
                     }
 
                     combat.ReloadCooldownTicks = unit.Def.ReloadTicks;
@@ -216,7 +259,7 @@ public static class CombatSystem
                         unit.OwnerId,
                         unit.Pos,
                         targetPos,
-                        unit.Def.AttackDamage));
+                        damage));
                 }
             }
             else if (hasExplicitTarget)
@@ -240,6 +283,35 @@ public static class CombatSystem
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// With nothing left to shoot, resumes a paused attack-move, or ends it once the mover has finished the path.
+    /// </summary>
+    private static void ContinueAttackMove(
+        UnitEntity unit,
+        CombatState combat,
+        GridMap map,
+        AStarPathfinder pathfinder,
+        int milliPerTile,
+        List<Int2> scratchWaypoints)
+    {
+        if (combat.AttackMoveGoal is not { } goal || unit.HasPath)
+        {
+            return;
+        }
+
+        if (combat.IsAttackMovePaused)
+        {
+            combat.IsAttackMovePaused = false;
+            Int2 reachableGoal = map.FindNearestPassableTile(goal) ?? goal;
+            if (UnitMover.AssignPath(unit, reachableGoal, map, pathfinder, milliPerTile, scratchWaypoints) && unit.HasPath)
+            {
+                return;
+            }
+        }
+
+        combat.AttackMoveGoal = null;
     }
 
     private static void ResolveTarget(
@@ -283,13 +355,57 @@ public static class CombatSystem
         for (int i = 0; i < units.Count; i++)
         {
             var candidate = units[i];
-            if (candidate.IsDestroyed || candidate.OwnerId == attacker.OwnerId)
+            if (candidate.IsDestroyed ||
+                candidate.OwnerId == attacker.OwnerId ||
+                attacker.Def.DamageAgainst(candidate.Def.ArmorType) == 0)
             {
                 continue;
             }
 
             long distSq = attacker.Pos.DistanceSquared(candidate.Pos);
             if (distSq <= rangeSq && (distSq < bestDistSq || (distSq == bestDistSq && best is not null && candidate.Id < best.Id)))
+            {
+                bestDistSq = distSq;
+                best = candidate;
+            }
+        }
+
+        return best;
+    }
+
+    /// <summary>
+    /// Nearest enemy building in range, preferring armed buildings over everything else.
+    /// </summary>
+    private static BuildingEntity? AcquireEnemyBuilding(
+        UnitEntity attacker,
+        IReadOnlyList<BuildingEntity> buildings,
+        int milliPerTile)
+    {
+        long rangeSq = (long)attacker.Def.AttackRangeMilli * attacker.Def.AttackRangeMilli;
+        BuildingEntity? best = null;
+        long bestDistSq = long.MaxValue;
+
+        for (int i = 0; i < buildings.Count; i++)
+        {
+            var candidate = buildings[i];
+            if (candidate.IsDestroyed ||
+                candidate.OwnerId == attacker.OwnerId ||
+                attacker.Def.DamageAgainst(candidate.Def.ArmorType) == 0)
+            {
+                continue;
+            }
+
+            long distSq = attacker.Pos.DistanceSquared(candidate.NearestPointMilli(attacker.Pos, milliPerTile));
+            if (distSq > rangeSq)
+            {
+                continue;
+            }
+
+            bool better = best is null ||
+                          (candidate.Def.IsArmed != best.Def.IsArmed
+                              ? candidate.Def.IsArmed
+                              : distSq < bestDistSq || (distSq == bestDistSq && candidate.Id < best.Id));
+            if (better)
             {
                 bestDistSq = distSq;
                 best = candidate;
