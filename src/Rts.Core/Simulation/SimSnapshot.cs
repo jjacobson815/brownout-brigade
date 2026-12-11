@@ -1,0 +1,84 @@
+using Rts.Core.Math;
+using Rts.Core.Units;
+
+namespace Rts.Core.Simulation;
+
+public sealed record ProductionQueueSnapshot(
+    ProductionTab Tab,
+    string? ActiveDefId,
+    int ProgressPct,
+    int SpentCredits,
+    bool IsReady,
+    bool IsPausedNoCredits,
+    IReadOnlyList<string> QueuedDefIds);
+
+public sealed record TechItemSnapshot(
+    string DefId,
+    string DisplayName,
+    int Cost,
+    int Power,
+    bool IsUnlocked);
+
+public sealed record PlayerSnapshot(
+    int PlayerId,
+    int Credits,
+    int PowerProduced,
+    int PowerConsumed,
+    bool IsLowPower,
+    ProductionQueueSnapshot BuildingQueue,
+    ProductionQueueSnapshot VehicleQueue,
+    IReadOnlyList<TechItemSnapshot> AvailableBuildings,
+    IReadOnlyList<TechItemSnapshot> AvailableUnits);
+
+public sealed record BuildingSnapshot(
+    int Id,
+    int OwnerId,
+    string DefId,
+    Int2 OriginTile,
+    Int2 Footprint,
+    int Hp,
+    int MaxHp,
+    bool ProvidesBuildRadius);
+
+public sealed record UnitSnapshot(
+    int Id,
+    int OwnerId,
+    string DefId,
+    MilliPos PrevPos,
+    MilliPos Pos,
+    int Hp,
+    int MaxHp,
+    HarvesterFsmState? HarvesterState,
+    int Cargo,
+    int CarryCapacity,
+    int? TargetEntityId);
+
+public sealed record OreTileSnapshot(
+    Int2 Tile,
+    int Amount,
+    int MaxAmount);
+
+/// <summary>
+/// Immutable read-only simulation snapshot for presentation layers (Godot) and test assertions.
+/// </summary>
+public sealed record SimSnapshot(
+    int CurrentTick,
+    int MapWidth,
+    int MapHeight,
+    int MilliPerTile,
+    int BuildRadiusTiles,
+    IReadOnlyList<PlayerSnapshot> Players,
+    IReadOnlyList<BuildingSnapshot> Buildings,
+    IReadOnlyList<UnitSnapshot> Units,
+    IReadOnlyList<OreTileSnapshot> OreTiles,
+    IReadOnlyList<AttackEventSnapshot> RecentAttacks)
+{
+    public PlayerSnapshot? GetPlayer(int playerId)
+    {
+        for (int i = 0; i < Players.Count; i++)
+        {
+            if (Players[i].PlayerId == playerId) return Players[i];
+        }
+        return null;
+    }
+}

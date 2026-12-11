@@ -1,0 +1,94 @@
+using Rts.Core.Math;
+using Rts.Core.Rules;
+
+namespace Rts.Core.Units;
+
+public enum HarvesterFsmState
+{
+    Idle = 0,
+    MovingToOre = 1,
+    Harvesting = 2,
+    ReturningToRefinery = 3,
+    Unloading = 4
+}
+
+public sealed class HarvesterState
+{
+    public HarvesterFsmState State { get; internal set; } = HarvesterFsmState.Idle;
+    public int Cargo { get; internal set; }
+    public Int2? TargetOreTile { get; internal set; }
+    public int? TargetRefineryId { get; internal set; }
+    public int UnloadTicksRemaining { get; internal set; }
+    public int CompletedCycles { get; internal set; }
+}
+
+public sealed class CombatState
+{
+    public int? TargetEntityId { get; internal set; }
+    public int ReloadCooldownTicks { get; internal set; }
+}
+
+/// <summary>
+/// Authoritative simulation state for a unit, composing movement, harvester, and combat state.
+/// </summary>
+public sealed class UnitEntity
+{
+    public int Id { get; }
+    public int OwnerId { get; }
+    public string DefId { get; }
+    public UnitDef Def { get; }
+    public MilliPos Pos { get; internal set; }
+    public MilliPos PrevPos { get; internal set; }
+    public int Hp { get; internal set; }
+    public int MaxHp => Def.MaxHp;
+    public bool IsDestroyed => Hp <= 0;
+
+    public List<Int2> Waypoints { get; } = new();
+    public int WaypointIndex { get; internal set; }
+    public bool HasPath => WaypointIndex < Waypoints.Count;
+    public bool PathAdjacentToBlockedGoal { get; internal set; }
+    public Int2? PathGoalTile { get; internal set; }
+
+    public HarvesterState? Harvester { get; }
+    public CombatState? Combat { get; }
+
+    public UnitEntity(int id, int ownerId, string defId, UnitDef def, MilliPos spawnPos)
+    {
+        Id = id;
+        OwnerId = ownerId;
+        DefId = defId;
+        Def = def;
+        Pos = spawnPos;
+        PrevPos = spawnPos;
+        Hp = def.MaxHp;
+
+        if (def.CarryCapacity > 0)
+        {
+            Harvester = new HarvesterState();
+        }
+        if (def.AttackDamage > 0)
+        {
+            Combat = new CombatState();
+        }
+    }
+
+    public void SetPath(IReadOnlyList<Int2> waypoints, Int2 goalTile, bool allowAdjacentToBlockedGoal = false)
+    {
+        Waypoints.Clear();
+        for (int i = 0; i < waypoints.Count; i++)
+        {
+            Waypoints.Add(waypoints[i]);
+        }
+        WaypointIndex = 0;
+        PathGoalTile = goalTile;
+        PathAdjacentToBlockedGoal = allowAdjacentToBlockedGoal;
+    }
+
+    public void ClearPath()
+    {
+        Waypoints.Clear();
+        WaypointIndex = 0;
+        PathGoalTile = null;
+        PathAdjacentToBlockedGoal = false;
+    }
+}

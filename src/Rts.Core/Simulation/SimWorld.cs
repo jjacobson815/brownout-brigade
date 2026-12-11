@@ -1,0 +1,605 @@
+using Rts.Core.Math;
+using Rts.Core.Rules;
+using Rts.Core.Units;
+using Rts.Core.World;
+
+namespace Rts.Core.Simulation;
+
+/// <summary>
+/// Root deterministic 20 Hz simulation container.
+/// </summary>
+public sealed class SimWorld
+{
+    private readonly Dictionary<int, PlayerState> _players = new();
+    private readonly List<PlayerState> _orderedPlayers = new();
+    private readonly List<BuildingEntity> _buildings = new();
+    private readonly List<UnitEntity> _units = new();
+    private readonly List<ISimCommand> _tickCommands = new();
+    private readonly List<Int2> _scratchWaypoints = new(128);
+    private readonly List<AttackEventSnapshot> _lastTickAttacks = new();
+    private readonly AStarPathfinder _pathfinder = new();
+    private int _nextEntityId = 1;
+    private long _commandsProcessedCount;
+
+    public RulesDatabase Rules { get; }
+    public SimRng Rng { get; }
+    public GridMap Map { get; }
+    public AStarPathfinder Pathfinder => _pathfinder;
+    public CommandQueue CommandQueue { get; } = new();
+    public int CurrentTick { get; private set; }
+    public IReadOnlyList<PlayerState> Players => _orderedPlayers;
+    public IReadOnlyList<BuildingEntity> Buildings => _buildings;
+    public IReadOnlyList<UnitEntity> Units => _units;
+    public IReadOnlyList<AttackEventSnapshot> LastTickAttacks => _lastTickAttacks;
+
+    public SimWorld(RulesDatabase rules, ulong seed = 1, int mapWidth = 64, int mapHeight = 64, params int[] playerIds)
+    {
+        ArgumentNullException.ThrowIfNull(rules);
+        Rules = rules;
+        Rng = new SimRng(seed);
+        Map = new GridMap(mapWidth, mapHeight, rules.Ore.MaxAmountPerTile);
+
+        int[] ids = playerIds.Length > 0 ? playerIds : [1, 2];
+        foreach (int id in ids.Distinct().OrderBy(x => x))
+        {
+            var player = new PlayerState(id, rules.Sim.StartingCredits);
+            _players[id] = player;
+            _orderedPlayers.Add(player);
+        }
+    }
+
+    public int AllocateEntityId()
+    {
+        return _nextEntityId++;
+    }
+
+    public PlayerState GetPlayer(int playerId)
+    {
+        if (!_players.TryGetValue(playerId, out var player))
+        {
+            throw new KeyNotFoundException($"Unknown player ID {playerId}.");
+        }
+        return player;
+    }
+
+    public bool TryGetPlayer(int playerId, out PlayerState? player) => _players.TryGetValue(playerId, out player);
+
+    public BuildingEntity? GetBuilding(int id)
+    {
+        for (int i = 0; i < _buildings.Count; i++)
+        {
+            if (_buildings[i].Id == id) return _buildings[i];
+        }
+        return null;
+    }
+
+    public UnitEntity? GetUnit(int id)
+    {
+        for (int i = 0; i < _units.Count; i++)
+        {
+            if (_units[i].Id == id) return _units[i];
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Direct map setup helper for scenarios and tests before/between ticks.
+    /// </summary>
+    public BuildingEntity SpawnBuildingDirect(int playerId, string defId, Int2 originTile, bool spawnAttachedUnit = true)
+    {
+        var player = GetPlayer(playerId);
+        var def = Rules.GetBuilding(defId);
+        if (!Map.IsFootprintClear(originTile, def.Footprint))
+        {
+            throw new InvalidOperationException($"Cannot spawn building '{defId}' at {originTile}: footprint is blocked.");
+        }
+
+        int id = AllocateEntityId();
+        var building = new BuildingEntity(id, player.PlayerId, defId, def, originTile);
+        _buildings.Add(building);
+        Map.SetBuildingOccupancy(id, originTile, def.Footprint);
+        PowerGrid.Recalculate(player, _buildings);
+
+        if (spawnAttachedUnit && def.SpawnsUnitOnPlace is not null)
+        {
+            Int2 spawnTile = Map.FindNearestPassableTile(building.DockTile) ?? building.DockTile;
+            SpawnUnitDirect(playerId, def.SpawnsUnitOnPlace, spawnTile);
+        }
+
+        return building;
+    }
+
+    /// <summary>
+    /// Direct unit setup helper for scenarios and tests.
+    /// </summary>
+    public UnitEntity SpawnUnitDirect(int playerId, string defId, Int2 tile)
+    {
+        var player = GetPlayer(playerId);
+        var def = Rules.GetUnit(defId);
+        Int2 spawnTile = Map.IsPassable(tile) ? tile : (Map.FindNearestPassableTile(tile) ?? tile);
+        var pos = MilliPos.FromTileCenter(spawnTile, Rules.Sim.MilliPerTile);
+
+        int id = AllocateEntityId();
+        var unit = new UnitEntity(id, player.PlayerId, defId, def, pos);
+        _units.Add(unit);
+        return unit;
+    }
+
+    /// <summary>
+    /// Pure read-only validation for placing a ready building on the map.
+    /// </summary>
+    public bool CanPlaceBuilding(int playerId, string defId, Int2 originTile)
+    {
+        if (!TryGetPlayer(playerId, out var player) || player is null)
+        {
+            return false;
+        }
+
+        if (!Rules.TryGetBuilding(defId, out var def) || def is null)
+        {
+            return false;
+        }
+
+        var active = player.BuildingQueue.Active;
+        if (active is null || !active.IsReady || active.DefId != defId)
+        {
+            return false;
+        }
+
+        if (!Map.IsFootprintClear(originTile, def.Footprint))
+        {
+            return false;
+        }
+
+        int milliPerTile = Rules.Sim.MilliPerTile;
+        for (int i = 0; i < _units.Count; i++)
+        {
+            var u = _units[i];
+            if (u.IsDestroyed) continue;
+            Int2 uTile = u.Pos.ToTile(milliPerTile);
+            if (uTile.X >= originTile.X && uTile.X < originTile.X + def.Footprint.X &&
+                uTile.Y >= originTile.Y && uTile.Y < originTile.Y + def.Footprint.Y)
+            {
+                return false;
+            }
+        }
+
+        long maxRadiusSq = (long)Rules.Sim.BuildRadiusTiles * Rules.Sim.BuildRadiusTiles;
+        for (int i = 0; i < _buildings.Count; i++)
+        {
+            var b = _buildings[i];
+            if (b.IsDestroyed || b.OwnerId != playerId || !b.Def.ProvidesBuildRadius)
+            {
+                continue;
+            }
+
+            if (b.MinTileDistanceSquaredToFootprint(originTile, def.Footprint) <= maxRadiusSq)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public void EnqueueCommand(ISimCommand command)
+    {
+        CommandQueue.Enqueue(command);
+    }
+
+    public void Step()
+    {
+        _lastTickAttacks.Clear();
+
+        _tickCommands.Clear();
+        CommandQueue.DrainInto(_tickCommands);
+
+        foreach (var cmd in _tickCommands)
+        {
+            _commandsProcessedCount++;
+            ExecuteCommand(cmd);
+        }
+
+        for (int i = 0; i < _units.Count; i++)
+        {
+            _units[i].PrevPos = _units[i].Pos;
+        }
+
+        for (int i = 0; i < _orderedPlayers.Count; i++)
+        {
+            var player = _orderedPlayers[i];
+            player.BuildingQueue.Step(player, Rules, _buildings, SpawnCompletedUnit);
+            player.VehicleQueue.Step(player, Rules, _buildings, SpawnCompletedUnit);
+        }
+
+        for (int i = 0; i < _units.Count; i++)
+        {
+            var unit = _units[i];
+            if (unit.IsDestroyed) continue;
+
+            if (unit.Harvester is not null && TryGetPlayer(unit.OwnerId, out var owner) && owner is not null)
+            {
+                HarvesterAgent.Step(unit, owner, _buildings, Map, _pathfinder, Rules, _scratchWaypoints);
+            }
+        }
+
+        CombatSystem.StepCombat(_units, _buildings, Map, _pathfinder, Rules, _scratchWaypoints, _lastTickAttacks);
+
+        int milliPerTile = Rules.Sim.MilliPerTile;
+        for (int i = 0; i < _units.Count; i++)
+        {
+            UnitMover.StepUnit(_units[i], Map, _pathfinder, milliPerTile, _scratchWaypoints, _units);
+        }
+
+        UnitMover.ResolveCollisions(_units, Map, milliPerTile);
+
+        SweepDestroyedEntities();
+
+        CurrentTick++;
+    }
+
+    private void SpawnCompletedUnit(int playerId, string unitDefId, BuildingEntity producer)
+    {
+        Int2 spawnTile = Map.FindNearestPassableTile(producer.RallyTile) ?? producer.RallyTile;
+        SpawnUnitDirect(playerId, unitDefId, spawnTile);
+    }
+
+    private void SweepDestroyedEntities()
+    {
+        for (int i = _units.Count - 1; i >= 0; i--)
+        {
+            if (_units[i].IsDestroyed)
+            {
+                _units.RemoveAt(i);
+            }
+        }
+
+        bool anyBuildingDestroyed = false;
+        for (int i = _buildings.Count - 1; i >= 0; i--)
+        {
+            var b = _buildings[i];
+            if (b.IsDestroyed)
+            {
+                Map.ClearBuildingOccupancy(b.Id, b.OriginTile, b.Def.Footprint);
+                _buildings.RemoveAt(i);
+                anyBuildingDestroyed = true;
+            }
+        }
+
+        if (anyBuildingDestroyed)
+        {
+            for (int i = 0; i < _orderedPlayers.Count; i++)
+            {
+                var p = _orderedPlayers[i];
+                PowerGrid.Recalculate(p, _buildings);
+                p.BuildingQueue.ValidateAfterLoss(p, Rules, _buildings);
+                p.VehicleQueue.ValidateAfterLoss(p, Rules, _buildings);
+            }
+        }
+    }
+
+    private void ExecuteCommand(ISimCommand command)
+    {
+        if (!TryGetPlayer(command.PlayerId, out var player) || player is null)
+        {
+            return;
+        }
+
+        switch (command)
+        {
+            case QueueBuildCommand q:
+                HandleQueueBuild(player, q);
+                break;
+
+            case CancelBuildCommand c:
+                HandleCancelBuild(player, c);
+                break;
+
+            case PlaceBuildingCommand p:
+                HandlePlaceBuilding(player, p);
+                break;
+
+            case MoveUnitsCommand m:
+                CombatSystem.IssueMoveCommand(m, _units, Map, _pathfinder, Rules.Sim.MilliPerTile, _scratchWaypoints);
+                break;
+
+            case AttackTargetCommand a:
+                CombatSystem.IssueAttackCommand(a, _units, _buildings);
+                break;
+        }
+    }
+
+    private void HandleQueueBuild(PlayerState player, QueueBuildCommand cmd)
+    {
+        if (Rules.TryGetBuilding(cmd.DefId, out var bDef) && bDef is not null)
+        {
+            if (!ProductionQueue.HasBuildRadiusProvider(player.PlayerId, _buildings) ||
+                !ProductionQueue.HasPrerequisites(player.PlayerId, bDef.Prerequisites, _buildings))
+            {
+                return;
+            }
+
+            player.BuildingQueue.TryEnqueue(cmd.DefId, bDef.Cost, bDef.BuildTicks);
+            return;
+        }
+
+        if (Rules.TryGetUnit(cmd.DefId, out var uDef) && uDef is not null)
+        {
+            if (ProductionQueue.FindProducerBuilding(player.PlayerId, uDef.Category, _buildings) is null ||
+                !ProductionQueue.HasPrerequisites(player.PlayerId, uDef.Prerequisites, _buildings))
+            {
+                return;
+            }
+
+            player.VehicleQueue.TryEnqueue(cmd.DefId, uDef.Cost, uDef.BuildTicks);
+        }
+    }
+
+    private void HandleCancelBuild(PlayerState player, CancelBuildCommand cmd)
+    {
+        if (Rules.TryGetBuilding(cmd.DefId, out _))
+        {
+            player.BuildingQueue.TryCancel(cmd.DefId, player, Rules);
+        }
+        else if (Rules.TryGetUnit(cmd.DefId, out _))
+        {
+            player.VehicleQueue.TryCancel(cmd.DefId, player, Rules);
+        }
+    }
+
+    private void HandlePlaceBuilding(PlayerState player, PlaceBuildingCommand cmd)
+    {
+        if (!CanPlaceBuilding(player.PlayerId, cmd.DefId, cmd.OriginTile))
+        {
+            return;
+        }
+
+        var def = Rules.GetBuilding(cmd.DefId);
+        player.BuildingQueue.ConsumeReadyBuilding(Rules);
+
+        int id = AllocateEntityId();
+        var building = new BuildingEntity(id, player.PlayerId, cmd.DefId, def, cmd.OriginTile);
+        _buildings.Add(building);
+        Map.SetBuildingOccupancy(id, cmd.OriginTile, def.Footprint);
+        PowerGrid.Recalculate(player, _buildings);
+
+        if (def.SpawnsUnitOnPlace is not null)
+        {
+            Int2 spawnTile = Map.FindNearestPassableTile(building.DockTile) ?? building.DockTile;
+            SpawnUnitDirect(player.PlayerId, def.SpawnsUnitOnPlace, spawnTile);
+        }
+    }
+
+    /// <summary>
+    /// Builds an immutable read-only snapshot of the current simulation state.
+    /// </summary>
+    public SimSnapshot CreateSnapshot()
+    {
+        var playerSnapshots = new List<PlayerSnapshot>(_orderedPlayers.Count);
+        for (int i = 0; i < _orderedPlayers.Count; i++)
+        {
+            var p = _orderedPlayers[i];
+            var availableBuildings = new List<TechItemSnapshot>();
+            bool hasBuildRadius = ProductionQueue.HasBuildRadiusProvider(p.PlayerId, _buildings);
+            foreach (string id in Rules.BuildingIds)
+            {
+                var def = Rules.GetBuilding(id);
+                if (def.ProvidesBuildRadius) continue;
+                bool unlocked = hasBuildRadius && ProductionQueue.HasPrerequisites(p.PlayerId, def.Prerequisites, _buildings);
+                availableBuildings.Add(new TechItemSnapshot(id, def.DisplayName, def.Cost, def.Power, unlocked));
+            }
+
+            var availableUnits = new List<TechItemSnapshot>();
+            foreach (string id in Rules.UnitIds)
+            {
+                var def = Rules.GetUnit(id);
+                bool hasProducer = ProductionQueue.FindProducerBuilding(p.PlayerId, def.Category, _buildings) is not null;
+                bool unlocked = hasProducer && ProductionQueue.HasPrerequisites(p.PlayerId, def.Prerequisites, _buildings);
+                availableUnits.Add(new TechItemSnapshot(id, def.DisplayName, def.Cost, 0, unlocked));
+            }
+
+            playerSnapshots.Add(new PlayerSnapshot(
+                p.PlayerId,
+                p.Credits,
+                p.PowerProduced,
+                p.PowerConsumed,
+                p.IsLowPower,
+                SnapshotQueue(p.BuildingQueue),
+                SnapshotQueue(p.VehicleQueue),
+                availableBuildings,
+                availableUnits));
+        }
+
+        var buildingSnapshots = new List<BuildingSnapshot>(_buildings.Count);
+        for (int i = 0; i < _buildings.Count; i++)
+        {
+            var b = _buildings[i];
+            buildingSnapshots.Add(new BuildingSnapshot(
+                b.Id,
+                b.OwnerId,
+                b.DefId,
+                b.OriginTile,
+                b.Def.Footprint,
+                b.Hp,
+                b.MaxHp,
+                b.Def.ProvidesBuildRadius));
+        }
+
+        var unitSnapshots = new List<UnitSnapshot>(_units.Count);
+        for (int i = 0; i < _units.Count; i++)
+        {
+            var u = _units[i];
+            unitSnapshots.Add(new UnitSnapshot(
+                u.Id,
+                u.OwnerId,
+                u.DefId,
+                u.PrevPos,
+                u.Pos,
+                u.Hp,
+                u.MaxHp,
+                u.Harvester?.State,
+                u.Harvester?.Cargo ?? 0,
+                u.Def.CarryCapacity,
+                u.Combat?.TargetEntityId));
+        }
+
+        var oreTiles = new List<OreTileSnapshot>();
+        for (int y = 0; y < Map.Height; y++)
+        {
+            for (int x = 0; x < Map.Width; x++)
+            {
+                var tile = new Int2(x, y);
+                int amount = Map.GetOre(tile);
+                if (amount > 0)
+                {
+                    oreTiles.Add(new OreTileSnapshot(tile, amount, Map.MaxOrePerTile));
+                }
+            }
+        }
+
+        return new SimSnapshot(
+            CurrentTick,
+            Map.Width,
+            Map.Height,
+            Rules.Sim.MilliPerTile,
+            Rules.Sim.BuildRadiusTiles,
+            playerSnapshots,
+            buildingSnapshots,
+            unitSnapshots,
+            oreTiles,
+            _lastTickAttacks.ToArray());
+    }
+
+    private static ProductionQueueSnapshot SnapshotQueue(ProductionQueue q)
+    {
+        if (q.Active is null)
+        {
+            return new ProductionQueueSnapshot(q.Tab, null, 0, 0, false, false, q.QueuedDefIds.ToArray());
+        }
+
+        return new ProductionQueueSnapshot(
+            q.Tab,
+            q.Active.DefId,
+            q.Active.ProgressPct,
+            q.Active.SpentCredits,
+            q.Active.IsReady,
+            q.Active.IsPausedNoCredits,
+            q.QueuedDefIds.ToArray());
+    }
+
+    /// <summary>
+    /// Computes an exact cross-process deterministic FNV-1a 64-bit hash of simulation state.
+    /// </summary>
+    public ulong ComputeStateHash()
+    {
+        const ulong offsetBasis = 14695981039346656037UL;
+        const ulong prime = 1099511628211UL;
+
+        ulong hash = offsetBasis;
+
+        static ulong MixInt(ulong h, int v)
+        {
+            uint u = unchecked((uint)v);
+            for (int i = 0; i < 4; i++)
+            {
+                h ^= (byte)(u >> (i * 8));
+                h *= prime;
+            }
+            return h;
+        }
+
+        static ulong MixLong(ulong h, long v)
+        {
+            ulong u = unchecked((ulong)v);
+            for (int i = 0; i < 8; i++)
+            {
+                h ^= (byte)(u >> (i * 8));
+                h *= prime;
+            }
+            return h;
+        }
+
+        static ulong MixString(ulong h, string s)
+        {
+            h = MixInt(h, s.Length);
+            for (int i = 0; i < s.Length; i++)
+            {
+                h = MixInt(h, s[i]);
+            }
+            return h;
+        }
+
+        static ulong MixQueue(ulong h, ProductionQueue q)
+        {
+            if (q.Active is null)
+            {
+                h = MixInt(h, 0);
+            }
+            else
+            {
+                h = MixInt(h, 1);
+                h = MixString(h, q.Active.DefId);
+                h = MixInt(h, q.Active.Progress);
+                h = MixInt(h, q.Active.SpentCredits);
+                h = MixInt(h, q.Active.IsReady ? 1 : 0);
+                h = MixInt(h, q.Active.IsPausedNoCredits ? 1 : 0);
+            }
+            h = MixInt(h, q.QueuedDefIds.Count);
+            for (int i = 0; i < q.QueuedDefIds.Count; i++)
+            {
+                h = MixString(h, q.QueuedDefIds[i]);
+            }
+            return h;
+        }
+
+        hash = MixInt(hash, CurrentTick);
+        hash = MixInt(hash, _nextEntityId);
+        hash = MixLong(hash, unchecked((long)Rng.State));
+        hash = MixLong(hash, _commandsProcessedCount);
+
+        foreach (var player in _orderedPlayers)
+        {
+            hash = MixInt(hash, player.PlayerId);
+            hash = MixInt(hash, player.Credits);
+            hash = MixInt(hash, player.PowerProduced);
+            hash = MixInt(hash, player.PowerConsumed);
+            hash = MixQueue(hash, player.BuildingQueue);
+            hash = MixQueue(hash, player.VehicleQueue);
+        }
+
+        foreach (var b in _buildings)
+        {
+            hash = MixInt(hash, b.Id);
+            hash = MixInt(hash, b.OwnerId);
+            hash = MixString(hash, b.DefId);
+            hash = MixInt(hash, b.OriginTile.X);
+            hash = MixInt(hash, b.OriginTile.Y);
+            hash = MixInt(hash, b.Hp);
+        }
+
+        foreach (var u in _units)
+        {
+            hash = MixInt(hash, u.Id);
+            hash = MixInt(hash, u.OwnerId);
+            hash = MixString(hash, u.DefId);
+            hash = MixInt(hash, u.Pos.X);
+            hash = MixInt(hash, u.Pos.Y);
+            hash = MixInt(hash, u.Hp);
+            if (u.Harvester is { } h)
+            {
+                hash = MixInt(h: hash, (int)h.State);
+                hash = MixInt(h: hash, h.Cargo);
+                hash = MixInt(h: hash, h.CompletedCycles);
+            }
+            if (u.Combat is { } c)
+            {
+                hash = MixInt(hash, c.TargetEntityId ?? -1);
+                hash = MixInt(hash, c.ReloadCooldownTicks);
+            }
+        }
+
+        hash = MixLong(hash, Map.GetTotalOre());
+
+        return hash;
+    }
+}

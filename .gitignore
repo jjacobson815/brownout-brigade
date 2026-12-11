@@ -1,0 +1,17 @@
+# .NET build artifacts
+bin/
+obj/
+*.user
+*.suo
+*.cache
+.vs/
+
+# Godot 4 generated artifacts
+.godot/
+*.tmp
+
+# Local editor / Obsidian notes
+.obsidian/
+.idea/
+.vscode/
+*.log

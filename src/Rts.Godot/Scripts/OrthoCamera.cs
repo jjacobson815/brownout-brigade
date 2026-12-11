@@ -1,0 +1,245 @@
+using Godot;
+
+namespace Rts.GodotApp;
+
+/// <summary>
+/// 45-degree isometric orthographic camera with WASD/edge pan, middle-mouse drag,
+/// smooth cursor-centered zoom, and Space/Home snap-to-base.
+/// </summary>
+public partial class OrthoCamera : Camera3D
+{
+    private const float BasePanSpeed = 24f;
+    private const float DefaultZoom = 24f;
+    private const float DeadzoneHorizontalMarginRatio = 0.22f;
+    private const float DeadzoneVerticalMarginRatio = 0.18f;
+    private const float RightEdgePanDelaySeconds = 0.25f;
+    private const float SidebarWidthPx = 240f;
+    private const float MinZoom = 10f;
+    private const float MaxZoom = 48f;
+    private const float ZoomStep = 3.0f;
+    private const float ZoomLerpSpeed = 14f;
+    private const float CameraDistance = 45f;
+    private const float MapMin = 0f;
+    private const float MapMax = 64f;
+
+    private Vector3 _focusPoint = new(10f, 0f, 10f);
+    private Vector3 _homeFocusPoint = new(10f, 0f, 10f);
+    private float _targetSize = DefaultZoom;
+    private Vector2 _zoomAnchorScreenPos;
+    private bool _hasZoomAnchor;
+    private bool _isMiddleDragging;
+    private float _rightEdgeHoverTimer;
+
+    public override void _Ready()
+    {
+        Projection = ProjectionType.Orthogonal;
+        Size = DefaultZoom;
+        _targetSize = DefaultZoom;
+        Near = 0.1f;
+        Far = 200f;
+        RotationDegrees = new Vector3(-45f, 45f, 0f);
+        UpdateTransform();
+    }
+
+    public void FocusOnWorldPosition(Vector3 worldFocus, bool setAsHome = true)
+    {
+        _focusPoint = ClampFocus(worldFocus);
+        if (setAsHome)
+        {
+            _homeFocusPoint = _focusPoint;
+        }
+        UpdateTransform();
+    }
+
+    public override void _UnhandledInput(InputEvent @event)
+    {
+        if (@event is InputEventKey key && key.Pressed && !key.Echo)
+        {
+            if (key.Keycode == Key.Space || key.Keycode == Key.Home)
+            {
+                _focusPoint = _homeFocusPoint;
+                UpdateTransform();
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+        }
+
+        if (@event is InputEventMouseButton mb)
+        {
+            if (mb.ButtonIndex == MouseButton.Middle)
+            {
+                _isMiddleDragging = mb.Pressed;
+                if (mb.Pressed)
+                {
+                    GetViewport().SetInputAsHandled();
+                }
+                return;
+            }
+
+            if (mb.Pressed)
+            {
+                Vector2 viewSize = GetViewport().GetVisibleRect().Size;
+                if (mb.Position.X < viewSize.X - SidebarWidthPx)
+                {
+                    if (mb.ButtonIndex == MouseButton.WheelUp)
+                    {
+                        _targetSize = Mathf.Clamp(_targetSize - ZoomStep, MinZoom, MaxZoom);
+                        _zoomAnchorScreenPos = mb.Position;
+                        _hasZoomAnchor = true;
+                        GetViewport().SetInputAsHandled();
+                    }
+                    else if (mb.ButtonIndex == MouseButton.WheelDown)
+                    {
+                        _targetSize = Mathf.Clamp(_targetSize + ZoomStep, MinZoom, MaxZoom);
+                        _zoomAnchorScreenPos = mb.Position;
+                        _hasZoomAnchor = true;
+                        GetViewport().SetInputAsHandled();
+                    }
+                }
+            }
+        }
+        else if (@event is InputEventMouseMotion mm && _isMiddleDragging)
+        {
+            if (!Input.IsMouseButtonPressed(MouseButton.Middle))
+            {
+                _isMiddleDragging = false;
+                return;
+            }
+
+            if (TryProjectScreenToGround(mm.Position - mm.Relative, out Vector3 prevGround) &&
+                TryProjectScreenToGround(mm.Position, out Vector3 curGround))
+            {
+                _focusPoint = ClampFocus(_focusPoint + (prevGround - curGround));
+                UpdateTransform();
+                GetViewport().SetInputAsHandled();
+            }
+        }
+    }
+
+    public override void _Process(double delta)
+    {
+        float dt = (float)delta;
+        bool transformDirty = false;
+
+        if (!Mathf.IsEqualApprox(Size, _targetSize))
+        {
+            Vector3 anchorWorldBefore = Vector3.Zero;
+            bool anchorValid = _hasZoomAnchor && TryProjectScreenToGround(_zoomAnchorScreenPos, out anchorWorldBefore);
+
+            float t = 1f - Mathf.Exp(-ZoomLerpSpeed * dt);
+            Size = Mathf.Abs(_targetSize - Size) < 0.01f
+                ? _targetSize
+                : Mathf.Lerp(Size, _targetSize, t);
+
+            if (anchorValid && TryProjectScreenToGround(_zoomAnchorScreenPos, out Vector3 anchorWorldAfter))
+            {
+                _focusPoint = ClampFocus(_focusPoint + (anchorWorldBefore - anchorWorldAfter));
+            }
+
+            if (Mathf.IsEqualApprox(Size, _targetSize))
+            {
+                _hasZoomAnchor = false;
+            }
+
+            transformDirty = true;
+        }
+
+        Vector2 input = Vector2.Zero;
+
+        if (Input.IsKeyPressed(Key.W) || Input.IsKeyPressed(Key.Up)) input.Y += 1f;
+        if (Input.IsKeyPressed(Key.S) || Input.IsKeyPressed(Key.Down)) input.Y -= 1f;
+        if (Input.IsKeyPressed(Key.D) || Input.IsKeyPressed(Key.Right)) input.X += 1f;
+        if (Input.IsKeyPressed(Key.A) || Input.IsKeyPressed(Key.Left)) input.X -= 1f;
+
+        Viewport viewport = GetViewport();
+        Vector2 viewSize = viewport.GetVisibleRect().Size;
+        Vector2 mouse = viewport.GetMousePosition();
+        float playWidth = Mathf.Max(1f, viewSize.X - SidebarWidthPx);
+
+        // Pan whenever the cursor leaves the centered deadzone box inside the gameplay area (not over the sidebar).
+        if (!_isMiddleDragging &&
+            mouse.X >= 0f && mouse.X < playWidth &&
+            mouse.Y >= 0f && mouse.Y <= viewSize.Y)
+        {
+            float marginX = playWidth * DeadzoneHorizontalMarginRatio;
+            float marginY = viewSize.Y * DeadzoneVerticalMarginRatio;
+
+            if (mouse.X < marginX)
+            {
+                input.X -= 1f;
+                _rightEdgeHoverTimer = 0f;
+            }
+            else if (mouse.X > playWidth - marginX)
+            {
+                _rightEdgeHoverTimer += dt;
+                if (_rightEdgeHoverTimer >= RightEdgePanDelaySeconds)
+                {
+                    input.X += 1f;
+                }
+            }
+            else
+            {
+                _rightEdgeHoverTimer = 0f;
+            }
+
+            if (mouse.Y < marginY) input.Y += 1f;
+            else if (mouse.Y > viewSize.Y - marginY) input.Y -= 1f;
+        }
+        else
+        {
+            _rightEdgeHoverTimer = 0f;
+        }
+
+        if (input.LengthSquared() > 0f)
+        {
+            input = input.Normalized();
+            Vector3 forward = -GlobalTransform.Basis.Z;
+            forward.Y = 0f;
+            forward = forward.Normalized();
+
+            Vector3 right = GlobalTransform.Basis.X;
+            right.Y = 0f;
+            right = right.Normalized();
+
+            float zoomScaledSpeed = BasePanSpeed * (Size / DefaultZoom);
+            Vector3 move = (right * input.X + forward * input.Y) * zoomScaledSpeed * dt;
+            _focusPoint = ClampFocus(_focusPoint + move);
+            transformDirty = true;
+        }
+
+        if (transformDirty)
+        {
+            UpdateTransform();
+        }
+    }
+
+    private static Vector3 ClampFocus(Vector3 pos)
+    {
+        return new Vector3(
+            Mathf.Clamp(pos.X, MapMin, MapMax),
+            0f,
+            Mathf.Clamp(pos.Z, MapMin, MapMax));
+    }
+
+    private bool TryProjectScreenToGround(Vector2 screenPos, out Vector3 groundPos)
+    {
+        Vector3 origin = ProjectRayOrigin(screenPos);
+        Vector3 normal = ProjectRayNormal(screenPos);
+        if (Mathf.Abs(normal.Y) < 0.0001f)
+        {
+            groundPos = Vector3.Zero;
+            return false;
+        }
+
+        float t = -origin.Y / normal.Y;
+        groundPos = origin + normal * t;
+        groundPos.Y = 0f;
+        return true;
+    }
+
+    private void UpdateTransform()
+    {
+        Vector3 forward = -Basis.Z;
+        GlobalPosition = _focusPoint - forward * CameraDistance;
+    }
+}

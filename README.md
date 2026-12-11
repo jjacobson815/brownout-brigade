@@ -1,0 +1,90 @@
+# RA2-Style Headless RTS Prototype
+
+A Command & Conquer: Red Alert 2–inspired RTS prototype built as a strictly decoupled headless .NET 8 simulation paired with a thin Godot 4 (.NET) orthographic 3D shell inside `ra2-proto.sln`.
+
+## Architecture & Invariants
+
+- **Strict Core/Presentation Split**:
+  - `src/Rts.Core` (`net8.0`): Pure deterministic simulation library with zero references to `Godot` or `GodotSharp`.
+  - `src/Rts.Godot` (`Godot.NET.Sdk/4.7.2`, `net8.0`): Thin view and input adapter that steps `SimWorld`, reads `SimSnapshot`, interpolates visual transforms, and submits `ISimCommand` instances.
+- **Fixed 20 Hz Integer Simulation**:
+  - `SimWorld.Step()` advances exactly 50 ms per tick (`20` ticks/second).
+  - Spatial math uses integer milli-tiles (`1000 = 1.0 tile`) via `Int2`, `MilliPos`, `IntMath`, and seeded deterministic `SimRng` (no `float`, `double`, `DateTime`, or `System.Random` in `src/Rts.Core`).
+  - Entity IDs increment monotonically starting at `1`.
+- **Command-Driven Boundary**:
+  - Player actions enqueue immutable `ISimCommand` records (`QueueBuildCommand`, `CancelBuildCommand`, `PlaceBuildingCommand`, `MoveUnitsCommand`, `AttackTargetCommand`), drained at the start of `SimWorld.Step()`.
+- **Data-Driven Gameplay Stats**:
+  - All costs, build times, HP, footprints, power draw/output, ore harvest rates, unit speeds, and weapon stats are loaded and validated from `data/rules.json` via `RulesDatabase.LoadFromFile`.
+
+## Repository Layout
+
+```text
+.
+├── AGENTS.md                   # Workspace architectural rules and invariants
+├── ra2-proto.sln               # Solution containing Core, Godot, and Tests
+├── docs/
+│   ├── GAME_DESIGN.md          # Game design vision, roster, and target mechanics
+│   ├── ARCHITECTURE.md         # Technical architecture, tick order, and hard invariants
+│   └── ROADMAP.md              # 7-milestone Core + Godot development roadmap
+├── data/
+│   └── rules.json              # Single source of truth for gameplay rules/stats
+├── src/
+│   ├── Rts.Core/               # Pure .NET 8 deterministic simulation
+│   │   ├── Math/               # Int2, MilliPos, IntMath, SimRng
+│   │   ├── Rules/              # RulesDatabase, SimRules
+│   │   ├── World/              # GridMap, AStarPathfinder, BuildingEntity
+│   │   ├── Units/              # UnitEntity, UnitMover, HarvesterAgent, CombatSystem
+│   │   └── Simulation/         # SimWorld, SimSnapshot, PowerGrid, ProductionQueue, commands
+│   └── Rts.Godot/              # Godot 4.7.2 (.NET 8) thin 3D shell & sidebar UI
+│       ├── project.godot
+│       ├── Scenes/             # Main.tscn, Sidebar.tscn, UnitVisual.tscn
+│       └── Scripts/            # SimDriver.cs, OrthoCamera.cs, BoxSelector.cs, SidebarUI.cs
+└── tests/
+    └── Rts.Core.Tests/         # xUnit headless simulation test suite (26 baseline tests)
+```
+
+## Prerequisites
+
+- [.NET 8 SDK](https://dotnet.microsoft.com/download) (`net8.0`)
+- [Godot Engine 4.7.2 (.NET / Mono)](https://godotengine.org/) (`Godot.NET.Sdk/4.7.2`) — only required for building/running `src/Rts.Godot`
+
+## Build & Test
+
+Run the headless simulation tests (works with `.NET 8` SDK alone, no Godot SDK required):
+
+```powershell
+dotnet test tests/Rts.Core.Tests/Rts.Core.Tests.csproj --nologo
+```
+
+Build the full solution (Core, Tests, and Godot assembly):
+
+```powershell
+dotnet build ra2-proto.sln --nologo
+```
+
+Launch the prototype from the Godot editor by opening `src/Rts.Godot/project.godot` and pressing **F5** (`Main.tscn`), or run directly from the CLI:
+
+```powershell
+godot --path src/Rts.Godot
+```
+
+## Controls & Gameplay Flow
+
+| Input | Action |
+| :--- | :--- |
+| **WASD / Arrow Keys / Screen Edges** | Pan the 45° orthographic camera |
+| **Mouse Wheel** | Zoom orthographic camera in/out |
+| **Left-Click / Drag** | Select friendly unit or green box-select multiple units |
+| **Right-Click (Ground)** | Issue `MoveUnitsCommand` to selected units |
+| **Right-Click (Enemy)** | Issue `AttackTargetCommand` to selected units |
+| **Sidebar Left-Click** | Queue building/unit, or enter placement ghost when building is `READY` |
+| **Sidebar Right-Click** | Cancel active/queued production and refund spent credits |
+| **Playfield Left-Click (Placement)** | Place `READY` building when ghost is green (within 6-tile build radius) |
+| **Playfield Right-Click (Placement)** | Exit building placement mode |
+
+### Quick Skirmish Smoke Test
+
+1. Queue and place a **Power Plant** (`Buildings` tab) within the build radius of your Construction Yard.
+2. Queue and place an **Ore Refinery** near the yellow ore patch; an **Ore Miner** (`harvester`) spawns automatically and begins gathering credits.
+3. Queue and place a **War Factory**, then switch to the **Vehicles** tab and train **Grizzly Tanks** (`light_tank`).
+4. Box-select your tanks, pan south-east across the 64×64 map, and right-click the enemy tanks to engage.

@@ -1,0 +1,684 @@
+using Godot;
+using Rts.Core.Math;
+using Rts.Core.Rules;
+using Rts.Core.Simulation;
+
+namespace Rts.GodotApp;
+
+/// <summary>
+/// Thin Godot view/input adapter that drives SimWorld at a fixed 20 Hz tick,
+/// interpolates unit transforms, and renders graybox 3D visuals from SimSnapshot.
+/// </summary>
+public partial class SimDriver : Node3D
+{
+    public const int LocalPlayerId = 1;
+
+    private sealed class BuildingVisual
+    {
+        public required Node3D Root { get; init; }
+        public required MeshInstance3D HpFill { get; init; }
+        public required StandardMaterial3D HpMaterial { get; init; }
+    }
+
+    private sealed class UnitVisual
+    {
+        public required Node3D Root { get; init; }
+        public required MeshInstance3D BodyMesh { get; init; }
+        public required MeshInstance3D TurretMesh { get; init; }
+        public required MeshInstance3D SelectionRing { get; init; }
+        public required MeshInstance3D HpFill { get; init; }
+        public required StandardMaterial3D HpMaterial { get; init; }
+        public required string DefId { get; init; }
+    }
+
+    private sealed class TracerVisual
+    {
+        public required MeshInstance3D Mesh { get; init; }
+        public double RemainingSeconds { get; set; }
+    }
+
+    private RulesDatabase _rules = null!;
+    private SimWorld _world = null!;
+    private SimSnapshot _snapshot = null!;
+    private double _accumulator;
+    private double _tickIntervalSeconds;
+
+    private PackedScene? _unitVisualScene;
+    private Node3D _buildingsLayer = null!;
+    private Node3D _unitsLayer = null!;
+    private Node3D _oreLayer = null!;
+    private Node3D _fxLayer = null!;
+    private MeshInstance3D _placementGhost = null!;
+    private StandardMaterial3D _ghostMaterial = null!;
+
+    private readonly Dictionary<int, BuildingVisual> _buildingVisuals = new();
+    private readonly Dictionary<int, UnitVisual> _unitVisuals = new();
+    private readonly Dictionary<Int2, MeshInstance3D> _oreVisuals = new();
+    private readonly List<TracerVisual> _tracers = new();
+    private readonly HashSet<int> _selectedUnitIds = new();
+
+    private string? _placingBuildingDefId;
+    private Int2? _hoveredTile;
+
+    public SimSnapshot CurrentSnapshot => _snapshot;
+    public RulesDatabase Rules => _rules;
+    public string? PlacingBuildingDefId => _placingBuildingDefId;
+    public IReadOnlyCollection<int> SelectedUnitIds => _selectedUnitIds;
+
+    public override void _Ready()
+    {
+        string rulesPath = ResolveRulesPath();
+        _rules = RulesDatabase.LoadFromFile(rulesPath);
+        _tickIntervalSeconds = 1.0 / _rules.Sim.TickRateHz;
+
+        _world = new SimWorld(_rules, seed: 2026, mapWidth: 64, mapHeight: 64, 1, 2);
+        InitializeSkirmishMap();
+        _snapshot = _world.CreateSnapshot();
+
+        _unitVisualScene = ResourceLoader.Load<PackedScene>("res://Scenes/UnitVisual.tscn");
+
+        _buildingsLayer = new Node3D { Name = "BuildingsLayer" };
+        _unitsLayer = new Node3D { Name = "UnitsLayer" };
+        _oreLayer = new Node3D { Name = "OreLayer" };
+        _fxLayer = new Node3D { Name = "FxLayer" };
+        AddChild(_buildingsLayer);
+        AddChild(_unitsLayer);
+        AddChild(_oreLayer);
+        AddChild(_fxLayer);
+
+        CreatePlacementGhost();
+        SyncStaticAndUnitVisuals(1.0f);
+
+        if (GetNodeOrNull<OrthoCamera>("Camera3D") is { } cam)
+        {
+            cam.FocusOnWorldPosition(new Vector3(9.5f, 0f, 9.5f));
+        }
+    }
+
+    private static string ResolveRulesPath()
+    {
+        string direct = ProjectSettings.GlobalizePath("res://../../data/rules.json");
+        if (File.Exists(direct))
+        {
+            return direct;
+        }
+
+        string current = ProjectSettings.GlobalizePath("res://");
+        for (int i = 0; i < 6; i++)
+        {
+            string candidate = Path.Combine(current, "data", "rules.json");
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+            string? parent = Directory.GetParent(current)?.FullName;
+            if (parent is null) break;
+            current = parent;
+        }
+
+        throw new FileNotFoundException("Could not locate data/rules.json from Godot project path.");
+    }
+
+    private void InitializeSkirmishMap()
+    {
+        // Player 1 base: ConYard + nearby 4x4 ore patch
+        _world.SpawnBuildingDirect(1, "conyard", new Int2(8, 8));
+        for (int y = 8; y <= 11; y++)
+        {
+            for (int x = 15; x <= 18; x++)
+            {
+                _world.Map.SetOre(new Int2(x, y), _rules.Ore.MaxAmountPerTile);
+            }
+        }
+
+        // Player 2 idle dummy base + 2 enemy Light Tanks across the map
+        _world.SpawnBuildingDirect(2, "conyard", new Int2(48, 48));
+        _world.SpawnBuildingDirect(2, "power_plant", new Int2(45, 48));
+        _world.SpawnUnitDirect(2, "light_tank", new Int2(42, 46));
+        _world.SpawnUnitDirect(2, "light_tank", new Int2(42, 49));
+    }
+
+    public override void _Process(double delta)
+    {
+        _accumulator += System.Math.Min(delta, 0.25);
+
+        bool stepped = false;
+        while (_accumulator >= _tickIntervalSeconds)
+        {
+            _accumulator -= _tickIntervalSeconds;
+            _world.Step();
+            stepped = true;
+        }
+
+        if (stepped)
+        {
+            _snapshot = _world.CreateSnapshot();
+            SpawnAttackTracers(_snapshot);
+            PruneDeadSelections();
+        }
+
+        float alpha = (float)(_accumulator / _tickIntervalSeconds);
+        SyncStaticAndUnitVisuals(alpha);
+        UpdateTracers(delta);
+        UpdatePlacementGhost();
+    }
+
+    public void SubmitCommand(ISimCommand command)
+    {
+        _world.EnqueueCommand(command);
+    }
+
+    public void BeginPlacementMode(string buildingDefId)
+    {
+        _placingBuildingDefId = buildingDefId;
+    }
+
+    public bool CanPlaceBuilding(string defId, Int2 originTile) =>
+        _world.CanPlaceBuilding(LocalPlayerId, defId, originTile);
+
+    public void CancelPlacementMode()
+    {
+        _placingBuildingDefId = null;
+        _placementGhost.Visible = false;
+    }
+
+    public void UpdateHoveredTile(Int2? tile)
+    {
+        _hoveredTile = tile;
+    }
+
+    public void SetSelectedUnits(IEnumerable<int> unitIds)
+    {
+        _selectedUnitIds.Clear();
+        foreach (int id in unitIds)
+        {
+            _selectedUnitIds.Add(id);
+        }
+    }
+
+    public bool TryPickEnemyEntityAtWorldPoint(Vector3 worldPoint, out int entityId)
+    {
+        entityId = 0;
+        float bestDistSq = 1.6f * 1.6f;
+
+        foreach (var u in _snapshot.Units)
+        {
+            if (u.OwnerId == LocalPlayerId) continue;
+            Vector3 pos = MilliToWorld(u.Pos, _snapshot.MilliPerTile);
+            float dx = pos.X - worldPoint.X;
+            float dz = pos.Z - worldPoint.Z;
+            float dSq = dx * dx + dz * dz;
+            if (dSq < bestDistSq)
+            {
+                bestDistSq = dSq;
+                entityId = u.Id;
+            }
+        }
+
+        if (entityId != 0)
+        {
+            return true;
+        }
+
+        foreach (var b in _snapshot.Buildings)
+        {
+            if (b.OwnerId == LocalPlayerId) continue;
+            if (worldPoint.X >= b.OriginTile.X && worldPoint.X <= b.OriginTile.X + b.Footprint.X &&
+                worldPoint.Z >= b.OriginTile.Y && worldPoint.Z <= b.OriginTile.Y + b.Footprint.Y)
+            {
+                entityId = b.Id;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public List<int> GetPlayerUnitsInScreenRect(Rect2 screenRect, Camera3D camera)
+    {
+        var result = new List<int>();
+        float alpha = (float)(_accumulator / _tickIntervalSeconds);
+
+        foreach (var u in _snapshot.Units)
+        {
+            if (u.OwnerId != LocalPlayerId) continue;
+            Vector3 worldPos = InterpolatedUnitPos(u, alpha);
+            if (camera.IsPositionBehind(worldPos)) continue;
+            Vector2 screenPos = camera.UnprojectPosition(worldPos + new Vector3(0f, 0.3f, 0f));
+            if (screenRect.HasPoint(screenPos))
+            {
+                result.Add(u.Id);
+            }
+        }
+
+        return result;
+    }
+
+    private void PruneDeadSelections()
+    {
+        if (_selectedUnitIds.Count == 0) return;
+
+        var alive = new HashSet<int>();
+        foreach (var u in _snapshot.Units)
+        {
+            if (u.OwnerId == LocalPlayerId)
+            {
+                alive.Add(u.Id);
+            }
+        }
+        _selectedUnitIds.IntersectWith(alive);
+    }
+
+    private void SyncStaticAndUnitVisuals(float alpha)
+    {
+        SyncBuildings();
+        SyncUnits(alpha);
+        SyncOre();
+    }
+
+    private void SyncBuildings()
+    {
+        var seen = new HashSet<int>();
+        foreach (var b in _snapshot.Buildings)
+        {
+            seen.Add(b.Id);
+            if (!_buildingVisuals.TryGetValue(b.Id, out var vis))
+            {
+                vis = CreateBuildingVisual(b);
+                _buildingsLayer.AddChild(vis.Root);
+                _buildingVisuals[b.Id] = vis;
+            }
+
+            float ratio = b.MaxHp > 0 ? (float)b.Hp / b.MaxHp : 1f;
+            UpdateHpBar(vis.HpFill, vis.HpMaterial, ratio, b.Footprint.X * 0.85f);
+        }
+
+        var toRemove = new List<int>();
+        foreach (int id in _buildingVisuals.Keys)
+        {
+            if (!seen.Contains(id)) toRemove.Add(id);
+        }
+        foreach (int id in toRemove)
+        {
+            _buildingVisuals[id].Root.QueueFree();
+            _buildingVisuals.Remove(id);
+        }
+    }
+
+    private void SyncUnits(float alpha)
+    {
+        var seen = new HashSet<int>();
+        foreach (var u in _snapshot.Units)
+        {
+            seen.Add(u.Id);
+            if (!_unitVisuals.TryGetValue(u.Id, out var vis))
+            {
+                vis = CreateUnitVisual(u);
+                _unitsLayer.AddChild(vis.Root);
+                _unitVisuals[u.Id] = vis;
+            }
+
+            Vector3 pos = InterpolatedUnitPos(u, alpha);
+            Vector3 prev = MilliToWorld(u.PrevPos, _snapshot.MilliPerTile);
+            Vector3 curr = MilliToWorld(u.Pos, _snapshot.MilliPerTile);
+            Vector3 delta = curr - prev;
+            if (delta.LengthSquared() > 0.0001f)
+            {
+                vis.BodyMesh.Rotation = new Vector3(0f, Mathf.Atan2(delta.X, delta.Z), 0f);
+                vis.TurretMesh.Rotation = vis.BodyMesh.Rotation;
+            }
+
+            vis.Root.Position = pos;
+            vis.SelectionRing.Visible = _selectedUnitIds.Contains(u.Id);
+
+            if (u.DefId == "harvester" && u.CarryCapacity > 0)
+            {
+                float fill = (float)u.Cargo / u.CarryCapacity;
+                vis.TurretMesh.Scale = new Vector3(1f, 0.25f + fill * 0.95f, 1f);
+            }
+
+            float hpRatio = u.MaxHp > 0 ? (float)u.Hp / u.MaxHp : 1f;
+            UpdateHpBar(vis.HpFill, vis.HpMaterial, hpRatio, 0.85f);
+        }
+
+        var toRemove = new List<int>();
+        foreach (int id in _unitVisuals.Keys)
+        {
+            if (!seen.Contains(id)) toRemove.Add(id);
+        }
+        foreach (int id in toRemove)
+        {
+            _unitVisuals[id].Root.QueueFree();
+            _unitVisuals.Remove(id);
+        }
+    }
+
+    private void SyncOre()
+    {
+        var seen = new HashSet<Int2>();
+        foreach (var ore in _snapshot.OreTiles)
+        {
+            seen.Add(ore.Tile);
+            if (!_oreVisuals.TryGetValue(ore.Tile, out var mesh))
+            {
+                mesh = new MeshInstance3D
+                {
+                    Mesh = new BoxMesh { Size = new Vector3(0.75f, 0.35f, 0.75f) },
+                    MaterialOverride = new StandardMaterial3D
+                    {
+                        AlbedoColor = new Color(0.95f, 0.78f, 0.14f)
+                    },
+                    Position = new Vector3(ore.Tile.X + 0.5f, 0.175f, ore.Tile.Y + 0.5f)
+                };
+                _oreLayer.AddChild(mesh);
+                _oreVisuals[ore.Tile] = mesh;
+            }
+
+            float density = ore.MaxAmount > 0 ? Mathf.Clamp((float)ore.Amount / ore.MaxAmount, 0.15f, 1f) : 0.2f;
+            mesh.Scale = new Vector3(0.55f + 0.45f * density, 0.25f + 0.95f * density, 0.55f + 0.45f * density);
+        }
+
+        var toRemove = new List<Int2>();
+        foreach (var tile in _oreVisuals.Keys)
+        {
+            if (!seen.Contains(tile)) toRemove.Add(tile);
+        }
+        foreach (var tile in toRemove)
+        {
+            _oreVisuals[tile].QueueFree();
+            _oreVisuals.Remove(tile);
+        }
+    }
+
+    private BuildingVisual CreateBuildingVisual(BuildingSnapshot b)
+    {
+        var root = new Node3D
+        {
+            Position = new Vector3(
+                b.OriginTile.X + b.Footprint.X * 0.5f,
+                0f,
+                b.OriginTile.Y + b.Footprint.Y * 0.5f)
+        };
+
+        Color teamColor = GetTeamColor(b.OwnerId);
+        var baseMat = new StandardMaterial3D { AlbedoColor = teamColor };
+        var accentMat = new StandardMaterial3D { AlbedoColor = teamColor.Lightened(0.25f) };
+
+        float w = b.Footprint.X * 0.9f;
+        float d = b.Footprint.Y * 0.9f;
+        float baseH = b.DefId switch
+        {
+            "conyard" => 0.95f,
+            "power_plant" => 0.75f,
+            "refinery" => 0.85f,
+            "war_factory" => 1.0f,
+            _ => 0.8f
+        };
+
+        var mainMesh = new MeshInstance3D
+        {
+            Mesh = new BoxMesh { Size = new Vector3(w, baseH, d) },
+            MaterialOverride = baseMat,
+            Position = new Vector3(0f, baseH * 0.5f, 0f)
+        };
+        root.AddChild(mainMesh);
+
+        if (b.DefId == "conyard")
+        {
+            var crane = new MeshInstance3D
+            {
+                Mesh = new BoxMesh { Size = new Vector3(w * 0.45f, 0.7f, d * 0.45f) },
+                MaterialOverride = accentMat,
+                Position = new Vector3(-w * 0.15f, baseH + 0.35f, -d * 0.15f)
+            };
+            root.AddChild(crane);
+        }
+        else if (b.DefId == "power_plant")
+        {
+            for (int i = -1; i <= 1; i += 2)
+            {
+                var stack = new MeshInstance3D
+                {
+                    Mesh = new CylinderMesh { TopRadius = 0.25f, BottomRadius = 0.35f, Height = 0.9f },
+                    MaterialOverride = accentMat,
+                    Position = new Vector3(i * 0.42f, baseH + 0.45f, 0f)
+                };
+                root.AddChild(stack);
+            }
+        }
+        else if (b.DefId == "refinery")
+        {
+            var silo = new MeshInstance3D
+            {
+                Mesh = new CylinderMesh { TopRadius = 0.45f, BottomRadius = 0.5f, Height = 1.1f },
+                MaterialOverride = new StandardMaterial3D { AlbedoColor = new Color(0.85f, 0.7f, 0.2f) },
+                Position = new Vector3(w * 0.25f, baseH * 0.5f + 0.3f, 0f)
+            };
+            root.AddChild(silo);
+        }
+        else if (b.DefId == "war_factory")
+        {
+            var roof = new MeshInstance3D
+            {
+                Mesh = new BoxMesh { Size = new Vector3(w * 0.85f, 0.45f, d * 0.6f) },
+                MaterialOverride = accentMat,
+                Position = new Vector3(0f, baseH + 0.22f, -d * 0.1f)
+            };
+            root.AddChild(roof);
+        }
+
+        var (hpBg, hpFill, hpMat) = CreateHpBarNodes(b.Footprint.X * 0.85f, baseH + 0.9f);
+        root.AddChild(hpBg);
+        root.AddChild(hpFill);
+
+        return new BuildingVisual { Root = root, HpFill = hpFill, HpMaterial = hpMat };
+    }
+
+    private UnitVisual CreateUnitVisual(UnitSnapshot u)
+    {
+        Node3D root;
+        MeshInstance3D bodyMesh;
+        MeshInstance3D turretMesh;
+        MeshInstance3D selectionRing;
+        MeshInstance3D hpFill;
+
+        if (_unitVisualScene is not null)
+        {
+            root = _unitVisualScene.Instantiate<Node3D>();
+            bodyMesh = root.GetNode<MeshInstance3D>("BodyMesh");
+            turretMesh = root.GetNode<MeshInstance3D>("TurretMesh");
+            selectionRing = root.GetNode<MeshInstance3D>("SelectionRing");
+            hpFill = root.GetNode<MeshInstance3D>("HpFill");
+        }
+        else
+        {
+            root = new Node3D();
+            bodyMesh = new MeshInstance3D { Name = "BodyMesh" };
+            turretMesh = new MeshInstance3D { Name = "TurretMesh" };
+            selectionRing = new MeshInstance3D { Name = "SelectionRing" };
+            var (bg, fill, _) = CreateHpBarNodes(0.85f, 1.0f);
+            hpFill = fill;
+            root.AddChild(bodyMesh);
+            root.AddChild(turretMesh);
+            root.AddChild(selectionRing);
+            root.AddChild(bg);
+            root.AddChild(hpFill);
+        }
+
+        Color teamColor = GetTeamColor(u.OwnerId);
+        if (u.DefId == "harvester")
+        {
+            bodyMesh.Mesh = new BoxMesh { Size = new Vector3(0.72f, 0.42f, 0.92f) };
+            bodyMesh.Position = new Vector3(0f, 0.21f, 0f);
+            bodyMesh.MaterialOverride = new StandardMaterial3D { AlbedoColor = teamColor.Lerp(new Color(0.95f, 0.65f, 0.15f), 0.45f) };
+
+            turretMesh.Mesh = new BoxMesh { Size = new Vector3(0.54f, 0.36f, 0.54f) };
+            turretMesh.Position = new Vector3(0f, 0.55f, -0.1f);
+            turretMesh.MaterialOverride = new StandardMaterial3D { AlbedoColor = new Color(0.92f, 0.78f, 0.16f) };
+        }
+        else
+        {
+            bodyMesh.Mesh = new BoxMesh { Size = new Vector3(0.58f, 0.28f, 0.78f) };
+            bodyMesh.Position = new Vector3(0f, 0.14f, 0f);
+            bodyMesh.MaterialOverride = new StandardMaterial3D { AlbedoColor = teamColor };
+
+            turretMesh.Mesh = new BoxMesh { Size = new Vector3(0.36f, 0.22f, 0.42f) };
+            turretMesh.Position = new Vector3(0f, 0.36f, 0f);
+            turretMesh.MaterialOverride = new StandardMaterial3D { AlbedoColor = teamColor.Lightened(0.22f) };
+        }
+
+        var hpMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.2f, 0.9f, 0.25f),
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
+        };
+        hpFill.MaterialOverride = hpMat;
+
+        return new UnitVisual
+        {
+            Root = root,
+            BodyMesh = bodyMesh,
+            TurretMesh = turretMesh,
+            SelectionRing = selectionRing,
+            HpFill = hpFill,
+            HpMaterial = hpMat,
+            DefId = u.DefId
+        };
+    }
+
+    private static (MeshInstance3D Bg, MeshInstance3D Fill, StandardMaterial3D FillMat) CreateHpBarNodes(float width, float heightY)
+    {
+        var bg = new MeshInstance3D
+        {
+            Mesh = new BoxMesh { Size = new Vector3(width, 0.08f, 0.08f) },
+            MaterialOverride = new StandardMaterial3D
+            {
+                AlbedoColor = new Color(0.1f, 0.1f, 0.1f),
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
+            },
+            Position = new Vector3(0f, heightY, 0f)
+        };
+
+        var fillMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.2f, 0.9f, 0.25f),
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
+        };
+        var fill = new MeshInstance3D
+        {
+            Mesh = new BoxMesh { Size = new Vector3(width, 0.1f, 0.1f) },
+            MaterialOverride = fillMat,
+            Position = new Vector3(0f, heightY + 0.01f, 0f)
+        };
+
+        return (bg, fill, fillMat);
+    }
+
+    private static void UpdateHpBar(MeshInstance3D hpFill, StandardMaterial3D hpMat, float ratio, float fullWidth)
+    {
+        float clamped = Mathf.Clamp(ratio, 0f, 1f);
+        hpFill.Scale = new Vector3(Mathf.Max(0.02f, clamped), 1f, 1f);
+        hpFill.Position = new Vector3(-(1f - clamped) * fullWidth * 0.5f, hpFill.Position.Y, hpFill.Position.Z);
+        hpMat.AlbedoColor = clamped > 0.5f
+            ? new Color(0.2f, 0.92f, 0.25f)
+            : clamped > 0.25f
+                ? new Color(0.95f, 0.82f, 0.15f)
+                : new Color(0.95f, 0.2f, 0.2f);
+    }
+
+    private void CreatePlacementGhost()
+    {
+        _ghostMaterial = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.15f, 0.95f, 0.25f, 0.45f),
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
+        };
+        _placementGhost = new MeshInstance3D
+        {
+            Name = "PlacementGhost",
+            Mesh = new BoxMesh { Size = new Vector3(1f, 0.35f, 1f) },
+            MaterialOverride = _ghostMaterial,
+            Visible = false
+        };
+        AddChild(_placementGhost);
+    }
+
+    private void UpdatePlacementGhost()
+    {
+        if (_placingBuildingDefId is null || _hoveredTile is not { } tile ||
+            !_rules.TryGetBuilding(_placingBuildingDefId, out var def) || def is null)
+        {
+            _placementGhost.Visible = false;
+            return;
+        }
+
+        _placementGhost.Visible = true;
+        _placementGhost.Scale = new Vector3(def.Footprint.X, 1f, def.Footprint.Y);
+        _placementGhost.Position = new Vector3(
+            tile.X + def.Footprint.X * 0.5f,
+            0.2f,
+            tile.Y + def.Footprint.Y * 0.5f);
+
+        bool valid = _world.CanPlaceBuilding(LocalPlayerId, _placingBuildingDefId, tile);
+        _ghostMaterial.AlbedoColor = valid
+            ? new Color(0.15f, 0.95f, 0.25f, 0.45f)
+            : new Color(0.95f, 0.15f, 0.15f, 0.45f);
+    }
+
+    private void SpawnAttackTracers(SimSnapshot snapshot)
+    {
+        foreach (var atk in snapshot.RecentAttacks)
+        {
+            Vector3 from = MilliToWorld(atk.FromPos, snapshot.MilliPerTile) + new Vector3(0f, 0.45f, 0f);
+            Vector3 to = MilliToWorld(atk.ToPos, snapshot.MilliPerTile) + new Vector3(0f, 0.45f, 0f);
+            Vector3 diff = to - from;
+            float len = diff.Length();
+            if (len < 0.05f) continue;
+
+            var mesh = new MeshInstance3D
+            {
+                Mesh = new BoxMesh { Size = new Vector3(0.08f, 0.08f, len) },
+                MaterialOverride = new StandardMaterial3D
+                {
+                    AlbedoColor = new Color(1f, 0.92f, 0.28f),
+                    ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
+                },
+                Position = (from + to) * 0.5f
+            };
+            _fxLayer.AddChild(mesh);
+            mesh.LookAt(to, Vector3.Up);
+            _tracers.Add(new TracerVisual { Mesh = mesh, RemainingSeconds = 0.14 });
+        }
+    }
+
+    private void UpdateTracers(double delta)
+    {
+        for (int i = _tracers.Count - 1; i >= 0; i--)
+        {
+            _tracers[i].RemainingSeconds -= delta;
+            if (_tracers[i].RemainingSeconds <= 0.0)
+            {
+                _tracers[i].Mesh.QueueFree();
+                _tracers.RemoveAt(i);
+            }
+        }
+    }
+
+    private Vector3 InterpolatedUnitPos(UnitSnapshot u, float alpha)
+    {
+        Vector3 prev = MilliToWorld(u.PrevPos, _snapshot.MilliPerTile);
+        Vector3 curr = MilliToWorld(u.Pos, _snapshot.MilliPerTile);
+        return prev.Lerp(curr, Mathf.Clamp(alpha, 0f, 1f));
+    }
+
+    private static Vector3 MilliToWorld(MilliPos pos, int milliPerTile)
+    {
+        return new Vector3((float)pos.X / milliPerTile, 0f, (float)pos.Y / milliPerTile);
+    }
+
+    private static Color GetTeamColor(int ownerId) =>
+        ownerId == LocalPlayerId
+            ? new Color(0.22f, 0.52f, 0.92f)
+            : new Color(0.88f, 0.24f, 0.22f);
+}
