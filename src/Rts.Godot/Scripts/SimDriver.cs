@@ -24,13 +24,24 @@ public partial class SimDriver : Node3D
 {
     public const int LocalPlayerId = 1;
 
+    // Long enough to start above every building; only the part above the ground matters.
+    private const float PickRayLength = 50f;
+    private const float UnitPickSlack = 0.15f;
+
+    private static readonly Color SelectionColor = new(0.2f, 1f, 0.3f);
+    private static readonly Color ToolTargetColor = new(1f, 0.55f, 0.1f);
+
     private sealed class BuildingVisual
     {
         public required Node3D Root { get; init; }
         public required MeshInstance3D HpFill { get; init; }
         public required StandardMaterial3D HpMaterial { get; init; }
         public required MeshInstance3D SelectionPlate { get; init; }
+        public required StandardMaterial3D SelectionMaterial { get; init; }
         public required Label3D StatusLabel { get; init; }
+
+        /// <summary>The solid parts of the model with their collision shapes, for mouse picking.</summary>
+        public required IReadOnlyList<(MeshInstance3D Part, TriangleMesh Shape)> PickShapes { get; init; }
         public Node3D? TurretPivot { get; init; }
     }
 
@@ -76,6 +87,8 @@ public partial class SimDriver : Node3D
     private CursorMode _cursorMode = CursorMode.Select;
     private string? _placingBuildingDefId;
     private Int2? _hoveredTile;
+    private Vector3? _hoveredPoint;
+    private Camera3D _camera = null!;
 
     public SimSnapshot CurrentSnapshot => _snapshot;
     public RulesDatabase Rules => _rules;
@@ -88,6 +101,7 @@ public partial class SimDriver : Node3D
 
     public override void _Ready()
     {
+        _camera = GetNode<Camera3D>("Camera3D");
         string rulesPath = ResolveRulesPath();
         _rules = RulesDatabase.LoadFromFile(rulesPath);
         _tickIntervalSeconds = 1.0 / _rules.Sim.TickRateHz;
@@ -216,9 +230,11 @@ public partial class SimDriver : Node3D
         _placementGhost.Visible = false;
     }
 
-    public void UpdateHoveredTile(Int2? tile)
+    /// <summary>Sets the ground point under the cursor, or null when it is off the playfield.</summary>
+    public void UpdateHoveredTile(Vector3? groundPoint)
     {
-        _hoveredTile = tile;
+        _hoveredPoint = groundPoint;
+        _hoveredTile = groundPoint is { } p ? new Int2(Mathf.FloorToInt(p.X), Mathf.FloorToInt(p.Z)) : null;
     }
 
     public void SetSelectedUnits(IEnumerable<int> unitIds)
@@ -237,19 +253,74 @@ public partial class SimDriver : Node3D
         _selectedBuildingId = buildingId;
     }
 
-    public bool TryPickOwnBuildingAtWorldPoint(Vector3 worldPoint, out int buildingId)
+    /// <summary>
+    /// Finds the player's building drawn over a ground point, i.e. the one the player sees under the cursor.
+    /// </summary>
+    public bool TryPickOwnBuildingAtWorldPoint(Vector3 worldPoint, out int buildingId) =>
+        TryPickVisibleBuilding(worldPoint, out buildingId, out int ownerId) && ownerId == LocalPlayerId;
+
+    /// <summary>
+    /// Finds the enemy unit or building drawn over a ground point. Unlike <see cref="TryPickEnemyEntityAtWorldPoint"/>,
+    /// the cursor has to be on the target, not just near it.
+    /// </summary>
+    public bool TryPickEnemyUnderCursor(Vector3 worldPoint, out int entityId)
     {
-        foreach (var b in _snapshot.Buildings)
+        entityId = 0;
+        Vector3 viewDir = -_camera.GlobalBasis.Z;
+        float alpha = (float)(_accumulator / _tickIntervalSeconds);
+        float bestDistSq = float.MaxValue;
+
+        foreach (var u in _snapshot.Units)
         {
-            if (b.OwnerId == LocalPlayerId && ContainsWorldPoint(b, worldPoint))
+            if (u.OwnerId == LocalPlayerId) continue;
+
+            float radius = (float)_rules.GetUnit(u.DefId).RadiusMilli / _snapshot.MilliPerTile + UnitPickSlack;
+            Vector3 toUnit = InterpolatedUnitPos(u, alpha) + new Vector3(0f, 0.3f, 0f) - worldPoint;
+            float dSq = (toUnit - viewDir * toUnit.Dot(viewDir)).LengthSquared();
+            if (dSq <= radius * radius && dSq < bestDistSq)
             {
-                buildingId = b.Id;
-                return true;
+                bestDistSq = dSq;
+                entityId = u.Id;
             }
         }
 
+        return entityId != 0 ||
+               (TryPickVisibleBuilding(worldPoint, out entityId, out int ownerId) && ownerId != LocalPlayerId);
+    }
+
+    /// <summary>
+    /// Casts along the view direction to a ground point and returns the first building model hit. The camera is tilted,
+    /// so a roof covers ground behind its building; comparing the point with footprints would pick the wrong one.
+    /// </summary>
+    private bool TryPickVisibleBuilding(Vector3 worldPoint, out int buildingId, out int ownerId)
+    {
         buildingId = 0;
-        return false;
+        ownerId = 0;
+        Vector3 from = worldPoint + _camera.GlobalBasis.Z * PickRayLength;
+        float bestDistSq = float.MaxValue;
+
+        foreach (var b in _snapshot.Buildings)
+        {
+            if (!_buildingVisuals.TryGetValue(b.Id, out var vis)) continue;
+
+            foreach (var (part, shape) in vis.PickShapes)
+            {
+                Transform3D toWorld = part.GlobalTransform;
+                Transform3D toLocal = toWorld.AffineInverse();
+                var hit = shape.IntersectSegment(toLocal * from, toLocal * worldPoint);
+                if (hit.Count == 0) continue;
+
+                float dSq = from.DistanceSquaredTo(toWorld * hit["position"].AsVector3());
+                if (dSq < bestDistSq)
+                {
+                    bestDistSq = dSq;
+                    buildingId = b.Id;
+                    ownerId = b.OwnerId;
+                }
+            }
+        }
+
+        return buildingId != 0;
     }
 
     private static bool ContainsWorldPoint(BuildingSnapshot b, Vector3 worldPoint) =>
@@ -345,6 +416,12 @@ public partial class SimDriver : Node3D
 
     private void SyncBuildings()
     {
+        // Mark what a Repair or Sell click would hit, since a sale cannot be undone.
+        int? toolTargetId = _cursorMode is CursorMode.Repair or CursorMode.Sell && _hoveredPoint is { } point &&
+                            TryPickOwnBuildingAtWorldPoint(point, out int hoveredId)
+            ? hoveredId
+            : null;
+
         var seen = new HashSet<int>();
         foreach (var b in _snapshot.Buildings)
         {
@@ -358,7 +435,8 @@ public partial class SimDriver : Node3D
 
             float ratio = b.MaxHp > 0 ? (float)b.Hp / b.MaxHp : 1f;
             UpdateHpBar(vis.HpFill, vis.HpMaterial, ratio, b.Footprint.X * 0.85f);
-            vis.SelectionPlate.Visible = b.Id == _selectedBuildingId;
+            vis.SelectionPlate.Visible = b.Id == _selectedBuildingId || b.Id == toolTargetId;
+            vis.SelectionMaterial.AlbedoColor = b.Id == toolTargetId ? ToolTargetColor : SelectionColor;
             vis.StatusLabel.Text = DescribeBuildingStatus(b);
             AimTurret(b, vis.TurretPivot);
         }
@@ -576,14 +654,21 @@ public partial class SimDriver : Node3D
             root.AddChild(turretPivot);
         }
 
+        // Everything added so far is the model itself; the plate, label and HP bar below are not clickable.
+        var pickShapes = root.FindChildren("*", nameof(MeshInstance3D), recursive: true, owned: false)
+            .Cast<MeshInstance3D>()
+            .Select(part => (part, part.Mesh.GenerateTriangleMesh()))
+            .ToArray();
+
+        var selectionMat = new StandardMaterial3D
+        {
+            AlbedoColor = SelectionColor,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
+        };
         var selectionPlate = new MeshInstance3D
         {
             Mesh = new BoxMesh { Size = new Vector3(b.Footprint.X + 0.2f, 0.04f, b.Footprint.Y + 0.2f) },
-            MaterialOverride = new StandardMaterial3D
-            {
-                AlbedoColor = new Color(0.2f, 1f, 0.3f),
-                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
-            },
+            MaterialOverride = selectionMat,
             Position = new Vector3(0f, 0.02f, 0f),
             Visible = false
         };
@@ -611,6 +696,8 @@ public partial class SimDriver : Node3D
             HpFill = hpFill,
             HpMaterial = hpMat,
             SelectionPlate = selectionPlate,
+            SelectionMaterial = selectionMat,
+            PickShapes = pickShapes,
             StatusLabel = statusLabel,
             TurretPivot = turretPivot
         };

@@ -37,9 +37,7 @@ public partial class BoxSelector : Control
 
         if (RaycastGround(mouse, out Vector3 hit))
         {
-            int tx = Mathf.FloorToInt(hit.X);
-            int ty = Mathf.FloorToInt(hit.Z);
-            _sim.UpdateHoveredTile(new Int2(tx, ty));
+            _sim.UpdateHoveredTile(hit);
         }
         else
         {
@@ -186,8 +184,9 @@ public partial class BoxSelector : Control
 
         if (_sim.CursorMode == CursorMode.AttackMove)
         {
+            // Only a click right on an enemy focuses it. Near one, the group must still fight its way there.
             int[] unitIds = _sim.SelectedUnitIds.ToArray();
-            _sim.SubmitCommand(_sim.TryPickEnemyEntityAtWorldPoint(hit, out int targetEntityId)
+            _sim.SubmitCommand(_sim.TryPickEnemyUnderCursor(hit, out int targetEntityId)
                 ? new AttackTargetCommand(SimDriver.LocalPlayerId, unitIds, targetEntityId)
                 : new AttackMoveCommand(SimDriver.LocalPlayerId, unitIds, ToTile(hit)));
             _sim.SetCursorMode(CursorMode.Select);
