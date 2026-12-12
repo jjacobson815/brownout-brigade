@@ -82,7 +82,7 @@ Every modification to this repository MUST uphold these invariants:
 - `ISimCommand.cs` & `CommandQueue.cs`: FIFO queue drained at start of `SimWorld.Step()`.
 - `PlayerState.cs`: Tracks `PlayerId`, `Credits`, `PowerProduced`, `PowerConsumed`, `IsLowPower`, `BuildingQueue`, `VehicleQueue`, `InfantryQueue` (also as ordered `Queues`), and `IsDefeated`.
 - `PowerGrid.cs`: Sums positive/negative `Def.Power` across non-destroyed buildings per player.
-- `ProductionQueue.cs`: Continuous drip-spend queue (`TargetProgress = buildTicks * 100`; advances `+100`/tick normally or `+LowPowerBuildSpeedPct` under low power; integer ceiling drip spend; partial credit step on low funds; `IsReady` hold for buildings vs. immediate spawn at producer `RallyTile` for units; full `SpentCredits` refund on cancel or lost prerequisite).
+- `ProductionQueue.cs`: Continuous drip-spend queue (`TargetProgress = buildTicks * 100`; advances `+100`/tick normally or `+LowPowerBuildSpeedPct` under low power; integer ceiling drip spend; partial credit step on low funds; `IsReady` hold for buildings vs. immediate spawn at producer `RallyTile` for units; full `SpentCredits` refund on cancel or lost prerequisite, dropping only the items that can no longer be built).
 - `SimWorld.cs`: Owns entities, map, RNG, pathfinder, command queue, `CurrentTick`, `CreateSnapshot()`, and `ComputeStateHash()`.
 - `BaseManagement.cs`: Sell, repair, rally point, and primary-producer logic.
 - `MatchSystem.cs`: `MatchState` (`Phase`, `WinnerPlayerId`, `EndedAtTick`) and end-of-tick elimination.

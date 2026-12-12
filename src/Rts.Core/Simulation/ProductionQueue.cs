@@ -123,29 +123,8 @@ public sealed class ProductionQueue
             return;
         }
 
-        if (Tab == ProductionTab.Buildings)
-        {
-            if (!rules.TryGetBuilding(Active.DefId, out var bDef) || bDef is null ||
-                !HasBuildRadiusProvider(owner.PlayerId, buildings) ||
-                !HasPrerequisites(owner.PlayerId, bDef.Prerequisites, buildings))
-            {
-                owner.Credits += Active.SpentCredits;
-                Active = null;
-                return;
-            }
-        }
-        else
-        {
-            if (!rules.TryGetUnit(Active.DefId, out var uDef) || uDef is null ||
-                FindProducerBuilding(owner.PlayerId, uDef.Category, buildings) is null ||
-                !HasPrerequisites(owner.PlayerId, uDef.Prerequisites, buildings))
-            {
-                owner.Credits += Active.SpentCredits;
-                Active = null;
-                _queuedDefIds.Clear();
-                return;
-            }
-        }
+        DropUnbuildable(owner, rules, buildings);
+        if (Active is null) return;
 
         int step = owner.IsLowPower ? rules.Sim.LowPowerBuildSpeedPct : 100;
         int nextProgress = IntMath.Min(Active.Progress + step, Active.TargetProgress);
@@ -209,25 +188,39 @@ public sealed class ProductionQueue
         }
     }
 
-    public void ValidateAfterLoss(PlayerState owner, RulesDatabase rules, IReadOnlyList<BuildingEntity> buildings)
+    public void ValidateAfterLoss(PlayerState owner, RulesDatabase rules, IReadOnlyList<BuildingEntity> buildings) =>
+        DropUnbuildable(owner, rules, buildings);
+
+    /// <summary>
+    /// Removes items whose producer or prerequisites are gone, refunding the active one, and moves on to the next item
+    /// that can still be built. Queued items have not been paid for, so they need no refund.
+    /// </summary>
+    private void DropUnbuildable(PlayerState owner, RulesDatabase rules, IReadOnlyList<BuildingEntity> buildings)
     {
-        if (Active is null) return;
+        for (int i = _queuedDefIds.Count - 1; i >= 0; i--)
+        {
+            if (!CanBuild(_queuedDefIds[i], owner.PlayerId, rules, buildings))
+            {
+                _queuedDefIds.RemoveAt(i);
+            }
+        }
 
-        bool valid = Tab == ProductionTab.Buildings
-            ? rules.TryGetBuilding(Active.DefId, out var bDef) && bDef is not null &&
-              HasBuildRadiusProvider(owner.PlayerId, buildings) &&
-              HasPrerequisites(owner.PlayerId, bDef.Prerequisites, buildings)
-            : rules.TryGetUnit(Active.DefId, out var uDef) && uDef is not null &&
-              FindProducerBuilding(owner.PlayerId, uDef.Category, buildings) is not null &&
-              HasPrerequisites(owner.PlayerId, uDef.Prerequisites, buildings);
-
-        if (!valid)
+        if (Active is not null && !CanBuild(Active.DefId, owner.PlayerId, rules, buildings))
         {
             owner.Credits += Active.SpentCredits;
             Active = null;
-            _queuedDefIds.Clear();
+            PromoteNext(rules);
         }
     }
+
+    private bool CanBuild(string defId, int playerId, RulesDatabase rules, IReadOnlyList<BuildingEntity> buildings) =>
+        Tab == ProductionTab.Buildings
+            ? rules.TryGetBuilding(defId, out var bDef) && bDef is not null &&
+              HasBuildRadiusProvider(playerId, buildings) &&
+              HasPrerequisites(playerId, bDef.Prerequisites, buildings)
+            : rules.TryGetUnit(defId, out var uDef) && uDef is not null &&
+              FindProducerBuilding(playerId, uDef.Category, buildings) is not null &&
+              HasPrerequisites(playerId, uDef.Prerequisites, buildings);
 
     private void PromoteNext(RulesDatabase rules)
     {

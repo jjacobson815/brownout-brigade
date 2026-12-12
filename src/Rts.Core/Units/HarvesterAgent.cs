@@ -222,12 +222,10 @@ public static class HarvesterAgent
         RulesDatabase rules,
         List<Int2> scratchWaypoints)
     {
-        var refinery = FindOwnedRefineryById(unit.OwnerId, h.TargetRefineryId, buildings)
-                       ?? FindNearestOwnedRefinery(unit.OwnerId, unitTile, buildings);
-        if (refinery is null)
+        if (FindOwnedRefineryById(unit.OwnerId, h.TargetRefineryId, buildings) is null)
         {
-            h.TargetRefineryId = null;
-            h.State = HarvesterFsmState.Idle;
+            // The refinery was lost mid-unload: take the cargo to another one, or idle with it if there is none.
+            TransitionToRefinery(unit, h, unitTile, buildings, map, pathfinder, rules.Sim.MilliPerTile, scratchWaypoints);
             return;
         }
 
