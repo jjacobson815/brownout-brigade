@@ -17,8 +17,11 @@ public sealed class SimWorld
     private readonly List<UnitEntity> _units = new();
     private readonly List<ISimCommand> _tickCommands = new();
     private readonly List<Int2> _scratchWaypoints = new(128);
+    private readonly List<UnitEntity> _scratchNeighbors = new(64);
     private readonly List<AttackEventSnapshot> _lastTickAttacks = new();
     private readonly AStarPathfinder _pathfinder = new();
+    private readonly FlowFieldCache _flowFieldCache = new();
+    private readonly SpatialHash _spatialHash;
     private int _nextEntityId = 1;
     private long _commandsProcessedCount;
 
@@ -26,6 +29,8 @@ public sealed class SimWorld
     public SimRng Rng { get; }
     public GridMap Map { get; }
     public AStarPathfinder Pathfinder => _pathfinder;
+    public FlowFieldCache FlowFieldCache => _flowFieldCache;
+    public SpatialHash SpatialHash => _spatialHash;
     public CommandQueue CommandQueue { get; } = new();
     public int CurrentTick { get; private set; }
     public MatchState Match { get; } = new();
@@ -40,6 +45,7 @@ public sealed class SimWorld
         Rules = rules;
         Rng = new SimRng(seed);
         Map = new GridMap(mapWidth, mapHeight, rules.Ore.MaxAmountPerTile);
+        _spatialHash = new SpatialHash(mapWidth, mapHeight, rules.Sim.MilliPerTile);
 
         int[] ids = playerIds.Length > 0 ? playerIds : [1, 2];
         foreach (int id in ids.Distinct().OrderBy(x => x))
@@ -230,20 +236,28 @@ public sealed class SimWorld
             }
         }
 
-        CombatSystem.StepCombat(_units, _buildings, Map, _pathfinder, Rules, _scratchWaypoints, _lastTickAttacks);
+        _spatialHash.Rebuild(_units);
+
+        CombatSystem.StepCombat(
+            _units, _buildings, Map, _pathfinder, Rules, _scratchWaypoints, _lastTickAttacks,
+            _spatialHash, _scratchNeighbors);
 
         int milliPerTile = Rules.Sim.MilliPerTile;
         for (int i = 0; i < _orderedPlayers.Count; i++)
         {
-            TurretSystem.StepTurrets(_orderedPlayers[i], _buildings, _units, milliPerTile, _lastTickAttacks);
+            TurretSystem.StepTurrets(
+                _orderedPlayers[i], _buildings, _units, milliPerTile, _lastTickAttacks,
+                _spatialHash, _scratchNeighbors);
         }
 
         for (int i = 0; i < _units.Count; i++)
         {
-            UnitMover.StepUnit(_units[i], Map, _pathfinder, milliPerTile, _scratchWaypoints, _units);
+            UnitMover.StepUnit(
+                _units[i], Map, _pathfinder, milliPerTile, _scratchWaypoints,
+                _units, _spatialHash, _scratchNeighbors, _flowFieldCache, CurrentTick);
         }
 
-        UnitMover.ResolveCollisions(_units, Map, milliPerTile);
+        UnitMover.ResolveCollisions(_units, Map, milliPerTile, _spatialHash, _scratchNeighbors);
 
         SweepDestroyedEntities();
 
@@ -694,6 +708,15 @@ public sealed class SimWorld
             hash = MixInt(hash, u.Pos.Y);
             hash = MixInt(hash, u.Hp);
             hash = MixInt(hash, u.Tier);
+            hash = MixTile(hash, u.FlowGoalTile);
+            hash = MixTile(hash, u.LastSettledFlowGoal);
+            hash = MixInt(hash, u.StuckTicks);
+            hash = MixInt(hash, u.HasLastFlowTickPos ? 1 : 0);
+            if (u.HasLastFlowTickPos)
+            {
+                hash = MixInt(hash, u.LastFlowTickPos.X);
+                hash = MixInt(hash, u.LastFlowTickPos.Y);
+            }
             if (u.Harvester is { } h)
             {
                 hash = MixInt(h: hash, (int)h.State);
@@ -707,6 +730,7 @@ public sealed class SimWorld
                 hash = MixInt(hash, c.ReloadCooldownTicks);
                 hash = MixTile(hash, c.AttackMoveGoal);
                 hash = MixInt(hash, c.IsAttackMovePaused ? 1 : 0);
+                hash = MixInt(hash, c.AttackMoveUseFlowField ? 1 : 0);
             }
         }
 

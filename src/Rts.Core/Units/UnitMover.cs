@@ -34,16 +34,32 @@ public static class UnitMover
         AStarPathfinder pathfinder,
         int milliPerTile,
         List<Int2> scratchWaypoints,
-        IReadOnlyList<UnitEntity>? allUnits = null)
+        IReadOnlyList<UnitEntity>? allUnits = null,
+        SpatialHash? spatialHash = null,
+        List<UnitEntity>? scratchNeighbors = null,
+        FlowFieldCache? flowFieldCache = null,
+        int currentTick = 0)
     {
         if (unit.IsDestroyed || !unit.HasPath || unit.Def.SpeedMilliPerTick <= 0)
         {
             return;
         }
 
+        if (unit.FlowGoalTile is { } flowGoal && flowFieldCache is not null)
+        {
+            StepFlowUnit(unit, flowGoal, map, flowFieldCache, currentTick, milliPerTile, allUnits, spatialHash, scratchNeighbors);
+            return;
+        }
+
+        if (!unit.HasWaypoints)
+        {
+            unit.ClearPath();
+            return;
+        }
+
         int remaining = unit.Def.SpeedMilliPerTick;
 
-        while (remaining > 0 && unit.HasPath)
+        while (remaining > 0 && unit.HasWaypoints)
         {
             Int2 nextTile = unit.Waypoints[unit.WaypointIndex];
             Int2 curTile = unit.Pos.ToTile(milliPerTile);
@@ -67,9 +83,9 @@ public static class UnitMover
             MilliPos targetPos = MilliPos.FromTileCenter(nextTile, milliPerTile);
             int dist = unit.Pos.Distance(targetPos);
 
-            if (allUnits is not null &&
+            if ((spatialHash is not null && scratchNeighbors is not null || allUnits is not null) &&
                 unit.WaypointIndex == unit.Waypoints.Count - 1 &&
-                IsFinalWaypointBlockedByUnit(unit, targetPos, allUnits))
+                IsFinalWaypointBlockedByUnit(unit, targetPos, allUnits, spatialHash, scratchNeighbors))
             {
                 unit.ClearPath();
                 break;
@@ -96,128 +112,437 @@ public static class UnitMover
             }
         }
 
-        if (!unit.HasPath)
+        if (!unit.HasWaypoints)
         {
             unit.ClearPath();
         }
     }
 
-    /// <summary>
-    /// Deterministically separates overlapping units using integer circle-circle collision resolution.
-    /// </summary>
-    public static void ResolveCollisions(IReadOnlyList<UnitEntity> units, GridMap map, int milliPerTile)
+    private static void StepFlowUnit(
+        UnitEntity unit,
+        Int2 goalTile,
+        GridMap map,
+        FlowFieldCache flowFieldCache,
+        int currentTick,
+        int milliPerTile,
+        IReadOnlyList<UnitEntity>? allUnits,
+        SpatialHash? spatialHash,
+        List<UnitEntity>? scratchNeighbors)
     {
-        const int iterations = 2;
+        const int settleStuckTicks = 6;
+        const int goalAdjacentStuckTicks = 8;
+        const int sidestepIntervalTicks = 8;
+        const int maxStuckTimeoutTicks = 180;
 
-        for (int iter = 0; iter < iterations; iter++)
+        if (!map.IsPassable(goalTile))
         {
-            for (int i = 0; i < units.Count; i++)
+            if (map.FindNearestPassableTile(goalTile) is not { } relocated)
             {
-                var a = units[i];
-                if (a.IsDestroyed || a.Def.RadiusMilli <= 0)
+                unit.ClearPath();
+                return;
+            }
+            goalTile = relocated;
+            unit.FlowGoalTile = relocated;
+            unit.PathGoalTile = relocated;
+        }
+
+        FlowField field = flowFieldCache.GetOrBuild(map, goalTile, currentTick);
+        Int2 curTile = unit.Pos.ToTile(milliPerTile);
+        int speed = unit.Def.SpeedMilliPerTick;
+        MilliPos goalCenter = MilliPos.FromTileCenter(goalTile, milliPerTile);
+
+        // Measure true net progress across the previous full tick (including collision resolution).
+        if (unit.HasLastFlowTickPos)
+        {
+            Int2 prevTickTile = unit.LastFlowTickPos.ToTile(milliPerTile);
+            int prevTickIntegration = field.GetIntegration(prevTickTile);
+            int curTickIntegration = field.GetIntegration(curTile);
+            int netMoved = unit.Pos.Distance(unit.LastFlowTickPos);
+            int prevGoalDist = unit.LastFlowTickPos.Distance(goalCenter);
+            int curGoalDist = unit.Pos.Distance(goalCenter);
+
+            bool madeNetProgress =
+                (curTickIntegration < prevTickIntegration) ||
+                (prevGoalDist - curGoalDist >= IntMath.Max(1, speed / 4)) ||
+                (curTickIntegration == prevTickIntegration && netMoved >= IntMath.Max(1, speed / 2) && curTile != goalTile);
+
+            if (madeNetProgress)
+            {
+                unit.StuckTicks = 0;
+            }
+            else
+            {
+                unit.StuckTicks++;
+            }
+        }
+        unit.LastFlowTickPos = unit.Pos;
+        unit.HasLastFlowTickPos = true;
+
+        // Arrived on the goal tile itself: finish sliding to center or settle if center is already occupied.
+        if (curTile == goalTile)
+        {
+            int distToCenter = unit.Pos.Distance(goalCenter);
+            if (distToCenter <= speed || unit.StuckTicks >= 2)
+            {
+                if (distToCenter <= speed)
+                {
+                    unit.Pos = goalCenter;
+                }
+                unit.ClearPath(settledAtFlowGoal: true);
+                return;
+            }
+
+            long gdx = goalCenter.X - unit.Pos.X;
+            long gdy = goalCenter.Y - unit.Pos.Y;
+            int stepX = (int)((gdx * speed) / distToCenter);
+            int stepY = (int)((gdy * speed) / distToCenter);
+            if (stepX == 0 && gdx != 0) stepX = gdx > 0 ? 1 : -1;
+            if (stepY == 0 && gdy != 0) stepY = gdy > 0 ? 1 : -1;
+            var goalCandidate = new MilliPos(unit.Pos.X + stepX, unit.Pos.Y + stepY);
+            if (IsStepValid(curTile, goalCandidate.ToTile(milliPerTile), map))
+            {
+                unit.Pos = goalCandidate;
+            }
+            else
+            {
+                unit.ClearPath(settledAtFlowGoal: true);
+            }
+            return;
+        }
+
+        int curIntegration = field.GetIntegration(curTile);
+        if (curIntegration == FlowField.Unreachable)
+        {
+            unit.ClearPath();
+            return;
+        }
+
+        Int2 dir = field.GetDirection(curTile);
+        if (dir == Int2.Zero)
+        {
+            unit.ClearPath(settledAtFlowGoal: true);
+            return;
+        }
+
+        Int2 nextTile = curTile + dir;
+        if (unit.StuckTicks >= sidestepIntervalTicks &&
+            ((unit.StuckTicks / sidestepIntervalTicks) & 1) == 1 &&
+            field.TryGetAlternateStep(curTile, nextTile, map, out Int2 altTile))
+        {
+            nextTile = altTile;
+        }
+
+        MilliPos targetPos = MilliPos.FromTileCenter(nextTile, milliPerTile);
+        long desX = targetPos.X - unit.Pos.X;
+        long desY = targetPos.Y - unit.Pos.Y;
+        int desDist = IntMath.ISqrt(desX * desX + desY * desY);
+
+        int flowVelX = 0;
+        int flowVelY = 0;
+        if (desDist > 0)
+        {
+            flowVelX = (int)((desX * speed) / desDist);
+            flowVelY = (int)((desY * speed) / desDist);
+            if (flowVelX == 0 && desX != 0) flowVelX = desX > 0 ? 1 : -1;
+            if (flowVelY == 0 && desY != 0) flowVelY = desY > 0 ? 1 : -1;
+        }
+
+        // Gather local neighbors for steering & outward-wave arrival settling.
+        IReadOnlyList<UnitEntity>? neighbors = null;
+        if (spatialHash is not null && scratchNeighbors is not null)
+        {
+            int queryRadius = unit.Def.RadiusMilli + spatialHash.MaxRadiusMilli + speed * 2 + 250;
+            spatialHash.QueryCircle(unit.Pos, queryRadius, scratchNeighbors);
+            neighbors = scratchNeighbors;
+        }
+        else if (allUnits is not null)
+        {
+            neighbors = allUnits;
+        }
+
+        long steerX = 0;
+        long steerY = 0;
+        bool blockedBySettledSameGoal = false;
+        bool blockedNearGoal = false;
+        long unitGoalDistSq = unit.Pos.DistanceSquared(goalCenter);
+
+        if (neighbors is not null)
+        {
+            for (int i = 0; i < neighbors.Count; i++)
+            {
+                var other = neighbors[i];
+                if (other.IsDestroyed || other.Id == unit.Id)
                 {
                     continue;
                 }
 
-                for (int j = i + 1; j < units.Count; j++)
+                long sepX = unit.Pos.X - other.Pos.X;
+                long sepY = unit.Pos.Y - other.Pos.Y;
+                long distSq = sepX * sepX + sepY * sepY;
+                int minDist = unit.Def.RadiusMilli + other.Def.RadiusMilli;
+                int avoidDist = minDist + 160;
+
+                if (distSq > 0 && distSq < (long)avoidDist * avoidDist)
                 {
-                    var b = units[j];
-                    if (b.IsDestroyed || b.Def.RadiusMilli <= 0)
+                    int dist = IntMath.ISqrt(distSq);
+                    int strength = ((avoidDist - dist) * speed) / avoidDist;
+                    steerX += (sepX * strength) / dist;
+                    steerY += (sepY * strength) / dist;
+                }
+
+                int settleCheckRange = minDist + speed * 2;
+                if (!other.HasPath && distSq <= (long)settleCheckRange * settleCheckRange)
+                {
+                    long otherGoalDistSq = other.Pos.DistanceSquared(goalCenter);
+                    bool otherCloserToGoal = otherGoalDistSq <= unitGoalDistSq;
+                    if (other.LastSettledFlowGoal == goalTile && otherCloserToGoal)
+                    {
+                        blockedBySettledSameGoal = true;
+                    }
+                    else if (curTile.ChebyshevDistance(goalTile) <= 2 && otherCloserToGoal)
+                    {
+                        blockedNearGoal = true;
+                    }
+                }
+            }
+        }
+
+        if (blockedBySettledSameGoal && unit.StuckTicks >= settleStuckTicks)
+        {
+            unit.ClearPath(settledAtFlowGoal: true);
+            return;
+        }
+
+        if (blockedNearGoal && unit.StuckTicks >= goalAdjacentStuckTicks)
+        {
+            unit.ClearPath(settledAtFlowGoal: true);
+            return;
+        }
+
+        if (unit.StuckTicks >= maxStuckTimeoutTicks)
+        {
+            unit.ClearPath(settledAtFlowGoal: curTile.ChebyshevDistance(goalTile) <= 4);
+            return;
+        }
+
+        long combinedX = flowVelX + steerX / 2;
+        long combinedY = flowVelY + steerY / 2;
+        long combinedMagSq = combinedX * combinedX + combinedY * combinedY;
+        if (combinedMagSq > (long)speed * speed)
+        {
+            int mag = IntMath.ISqrt(combinedMagSq);
+            combinedX = (combinedX * speed) / mag;
+            combinedY = (combinedY * speed) / mag;
+        }
+
+        // Apply movement while strictly preserving tile passability and no-corner-cutting.
+        var steeredPos = new MilliPos(unit.Pos.X + (int)combinedX, unit.Pos.Y + (int)combinedY);
+        if (IsStepValid(curTile, steeredPos.ToTile(milliPerTile), map))
+        {
+            unit.Pos = steeredPos;
+        }
+        else
+        {
+            var pureFlowPos = new MilliPos(unit.Pos.X + flowVelX, unit.Pos.Y + flowVelY);
+            if (IsStepValid(curTile, pureFlowPos.ToTile(milliPerTile), map))
+            {
+                unit.Pos = pureFlowPos;
+            }
+            else
+            {
+                // Slide along whichever single cardinal axis remains passable so units hug walls cleanly into chokepoints.
+                var slideX = new MilliPos(unit.Pos.X + flowVelX, unit.Pos.Y);
+                var slideY = new MilliPos(unit.Pos.X, unit.Pos.Y + flowVelY);
+                if (flowVelX != 0 && IsStepValid(curTile, slideX.ToTile(milliPerTile), map))
+                {
+                    unit.Pos = slideX;
+                }
+                else if (flowVelY != 0 && IsStepValid(curTile, slideY.ToTile(milliPerTile), map))
+                {
+                    unit.Pos = slideY;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Deterministically separates overlapping units using integer circle-circle collision resolution.
+    /// Uses <paramref name="spatialHash"/> when supplied to avoid O(N^2) pair scans.
+    /// </summary>
+    public static void ResolveCollisions(
+        IReadOnlyList<UnitEntity> units,
+        GridMap map,
+        int milliPerTile,
+        SpatialHash? spatialHash = null,
+        List<UnitEntity>? scratchNeighbors = null)
+    {
+        const int iterations = 3;
+
+        for (int iter = 0; iter < iterations; iter++)
+        {
+            if (spatialHash is not null && scratchNeighbors is not null)
+            {
+                spatialHash.Rebuild(units);
+                int maxRadius = spatialHash.MaxRadiusMilli;
+
+                for (int i = 0; i < units.Count; i++)
+                {
+                    var a = units[i];
+                    if (a.IsDestroyed || a.Def.RadiusMilli <= 0)
                     {
                         continue;
                     }
 
-                    long dx = b.Pos.X - a.Pos.X;
-                    long dy = b.Pos.Y - a.Pos.Y;
-                    long minDist = a.Def.RadiusMilli + b.Def.RadiusMilli;
-                    long distSq = dx * dx + dy * dy;
+                    // Slack accounts for mid-pass nudges of neighbors relative to their rebuild-time cells.
+                    int queryRadius = a.Def.RadiusMilli + maxRadius * 2;
+                    spatialHash.QueryCircle(a.Pos, queryRadius, scratchNeighbors, sortById: true);
 
-                    if (distSq >= minDist * minDist)
+                    for (int n = 0; n < scratchNeighbors.Count; n++)
                     {
-                        continue;
-                    }
-
-                    int pushAX;
-                    int pushAY;
-                    int pushBX;
-                    int pushBY;
-
-                    if (distSq == 0)
-                    {
-                        int dir = (a.Id + b.Id) & 3;
-                        int dirX = dir == 0 ? 1 : (dir == 2 ? -1 : 0);
-                        int dirY = dir == 1 ? 1 : (dir == 3 ? -1 : 0);
-                        int half = (int)((minDist + 1) / 2);
-                        pushAX = -dirX * half;
-                        pushAY = -dirY * half;
-                        pushBX = dirX * half;
-                        pushBY = dirY * half;
-                    }
-                    else
-                    {
-                        int dist = IntMath.ISqrt(distSq);
-                        int overlap = (int)(minDist - dist);
-                        if (overlap <= 0)
+                        var b = scratchNeighbors[n];
+                        if (b.Id <= a.Id || b.IsDestroyed || b.Def.RadiusMilli <= 0)
                         {
                             continue;
                         }
 
-                        int halfA = overlap / 2;
-                        int halfB = overlap - halfA;
+                        ResolvePair(a, b, map, milliPerTile);
+                    }
+                }
+            }
+            else
+            {
+                for (int i = 0; i < units.Count; i++)
+                {
+                    var a = units[i];
+                    if (a.IsDestroyed || a.Def.RadiusMilli <= 0)
+                    {
+                        continue;
+                    }
 
-                        pushAX = -(int)((dx * halfA) / dist);
-                        pushAY = -(int)((dy * halfA) / dist);
-                        pushBX = (int)((dx * halfB) / dist);
-                        pushBY = (int)((dy * halfB) / dist);
-
-                        if (pushAX == 0 && pushAY == 0 && pushBX == 0 && pushBY == 0)
+                    for (int j = i + 1; j < units.Count; j++)
+                    {
+                        var b = units[j];
+                        if (b.IsDestroyed || b.Def.RadiusMilli <= 0)
                         {
-                            if (IntMath.Abs(dx) >= IntMath.Abs(dy))
-                            {
-                                pushBX = dx >= 0 ? 1 : -1;
-                            }
-                            else
-                            {
-                                pushBY = dy >= 0 ? 1 : -1;
-                            }
+                            continue;
                         }
-                    }
 
-                    var candidateA = new MilliPos(a.Pos.X + pushAX, a.Pos.Y + pushAY);
-                    var candidateB = new MilliPos(b.Pos.X + pushBX, b.Pos.Y + pushBY);
-                    bool canMoveA = map.IsPassable(candidateA.ToTile(milliPerTile));
-                    bool canMoveB = map.IsPassable(candidateB.ToTile(milliPerTile));
-
-                    if (canMoveA && canMoveB)
-                    {
-                        a.Pos = candidateA;
-                        b.Pos = candidateB;
-                    }
-                    else if (canMoveA)
-                    {
-                        var fullA = new MilliPos(a.Pos.X + pushAX - pushBX, a.Pos.Y + pushAY - pushBY);
-                        a.Pos = map.IsPassable(fullA.ToTile(milliPerTile)) ? fullA : candidateA;
-                    }
-                    else if (canMoveB)
-                    {
-                        var fullB = new MilliPos(b.Pos.X + pushBX - pushAX, b.Pos.Y + pushBY - pushAY);
-                        b.Pos = map.IsPassable(fullB.ToTile(milliPerTile)) ? fullB : candidateB;
+                        ResolvePair(a, b, map, milliPerTile);
                     }
                 }
             }
         }
     }
 
+    private static void ResolvePair(UnitEntity a, UnitEntity b, GridMap map, int milliPerTile)
+    {
+        long dx = b.Pos.X - a.Pos.X;
+        long dy = b.Pos.Y - a.Pos.Y;
+        long minDist = a.Def.RadiusMilli + b.Def.RadiusMilli;
+        long distSq = dx * dx + dy * dy;
+
+        if (distSq >= minDist * minDist)
+        {
+            return;
+        }
+
+        int pushAX;
+        int pushAY;
+        int pushBX;
+        int pushBY;
+
+        if (distSq == 0)
+        {
+            int dir = (a.Id + b.Id) & 3;
+            int dirX = dir == 0 ? 1 : (dir == 2 ? -1 : 0);
+            int dirY = dir == 1 ? 1 : (dir == 3 ? -1 : 0);
+            int half = (int)((minDist + 1) / 2);
+            pushAX = -dirX * half;
+            pushAY = -dirY * half;
+            pushBX = dirX * half;
+            pushBY = dirY * half;
+        }
+        else
+        {
+            int dist = IntMath.ISqrt(distSq);
+            int overlap = (int)(minDist - dist);
+            if (overlap <= 0)
+            {
+                return;
+            }
+
+            int halfA = overlap / 2;
+            int halfB = overlap - halfA;
+
+            pushAX = -RoundDiv(dx * halfA, dist);
+            pushAY = -RoundDiv(dy * halfA, dist);
+            pushBX = RoundDiv(dx * halfB, dist);
+            pushBY = RoundDiv(dy * halfB, dist);
+
+            if (pushAX == 0 && pushAY == 0 && pushBX == 0 && pushBY == 0)
+            {
+                if (IntMath.Abs(dx) >= IntMath.Abs(dy))
+                {
+                    pushBX = dx >= 0 ? 1 : -1;
+                }
+                else
+                {
+                    pushBY = dy >= 0 ? 1 : -1;
+                }
+            }
+        }
+
+        var candidateA = new MilliPos(a.Pos.X + pushAX, a.Pos.Y + pushAY);
+        var candidateB = new MilliPos(b.Pos.X + pushBX, b.Pos.Y + pushBY);
+        bool canMoveA = map.IsPassable(candidateA.ToTile(milliPerTile));
+        bool canMoveB = map.IsPassable(candidateB.ToTile(milliPerTile));
+
+        if (canMoveA && canMoveB)
+        {
+            a.Pos = candidateA;
+            b.Pos = candidateB;
+        }
+        else if (canMoveA)
+        {
+            var fullA = new MilliPos(a.Pos.X + pushAX - pushBX, a.Pos.Y + pushAY - pushBY);
+            a.Pos = map.IsPassable(fullA.ToTile(milliPerTile)) ? fullA : candidateA;
+        }
+        else if (canMoveB)
+        {
+            var fullB = new MilliPos(b.Pos.X + pushBX - pushAX, b.Pos.Y + pushBY - pushAY);
+            b.Pos = map.IsPassable(fullB.ToTile(milliPerTile)) ? fullB : candidateB;
+        }
+    }
+
     private static bool IsFinalWaypointBlockedByUnit(
         UnitEntity unit,
         MilliPos targetPos,
-        IReadOnlyList<UnitEntity> allUnits)
+        IReadOnlyList<UnitEntity>? allUnits,
+        SpatialHash? spatialHash,
+        List<UnitEntity>? scratchNeighbors)
     {
+        IReadOnlyList<UnitEntity> candidates;
+        if (spatialHash is not null && scratchNeighbors is not null)
+        {
+            // Slack covers neighbor displacement earlier within the same tick's StepUnit pass.
+            int queryRadius = unit.Def.RadiusMilli + spatialHash.MaxRadiusMilli + unit.Def.SpeedMilliPerTick * 3 + 250;
+            spatialHash.QueryCircle(unit.Pos, queryRadius, scratchNeighbors);
+            candidates = scratchNeighbors;
+        }
+        else if (allUnits is not null)
+        {
+            candidates = allUnits;
+        }
+        else
+        {
+            return false;
+        }
+
         int unitDistToGoal = unit.Pos.Distance(targetPos);
 
-        for (int i = 0; i < allUnits.Count; i++)
+        for (int i = 0; i < candidates.Count; i++)
         {
-            var other = allUnits[i];
+            var other = candidates[i];
             if (other.IsDestroyed || other.Id == unit.Id)
             {
                 continue;
@@ -259,5 +584,14 @@ public static class UnitMover
         }
 
         return true;
+    }
+
+    private static int RoundDiv(long numerator, int denominator)
+    {
+        if (numerator >= 0)
+        {
+            return (int)((numerator + denominator / 2) / denominator);
+        }
+        return -(int)((-numerator + denominator / 2) / denominator);
     }
 }

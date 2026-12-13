@@ -16,6 +16,11 @@ public sealed class GridMap
     public int Height { get; }
     public int MaxOrePerTile { get; }
 
+    /// <summary>
+    /// Monotonically incremented whenever terrain or building passability changes, used to invalidate flow-field caches.
+    /// </summary>
+    public int TopologyVersion { get; private set; }
+
     public GridMap(int width = 64, int height = 64, int maxOrePerTile = 1000)
     {
         if (width <= 0) throw new ArgumentOutOfRangeException(nameof(width));
@@ -46,7 +51,12 @@ public sealed class GridMap
         {
             throw new ArgumentOutOfRangeException(nameof(tile), $"Tile {tile} is outside map bounds.");
         }
-        _terrainBlocked[ToIndex(tile)] = blocked;
+        int idx = ToIndex(tile);
+        if (_terrainBlocked[idx] != blocked)
+        {
+            _terrainBlocked[idx] = blocked;
+            TopologyVersion++;
+        }
     }
 
     public int GetBuildingIdAt(Int2 tile) => InBounds(tile) ? _buildingOccupancy[ToIndex(tile)] : 0;
@@ -77,6 +87,7 @@ public sealed class GridMap
 
     public void SetBuildingOccupancy(int buildingId, Int2 origin, Int2 footprint)
     {
+        bool changed = false;
         for (int dy = 0; dy < footprint.Y; dy++)
         {
             for (int dx = 0; dx < footprint.X; dx++)
@@ -85,15 +96,25 @@ public sealed class GridMap
                 if (InBounds(tile))
                 {
                     int idx = ToIndex(tile);
-                    _buildingOccupancy[idx] = buildingId;
+                    if (_buildingOccupancy[idx] != buildingId)
+                    {
+                        _buildingOccupancy[idx] = buildingId;
+                        changed = true;
+                    }
                     _oreAmount[idx] = 0;
                 }
             }
+        }
+
+        if (changed)
+        {
+            TopologyVersion++;
         }
     }
 
     public void ClearBuildingOccupancy(int buildingId, Int2 origin, Int2 footprint)
     {
+        bool changed = false;
         for (int dy = 0; dy < footprint.Y; dy++)
         {
             for (int dx = 0; dx < footprint.X; dx++)
@@ -105,9 +126,15 @@ public sealed class GridMap
                     if (_buildingOccupancy[idx] == buildingId)
                     {
                         _buildingOccupancy[idx] = 0;
+                        changed = true;
                     }
                 }
             }
+        }
+
+        if (changed)
+        {
+            TopologyVersion++;
         }
     }
 

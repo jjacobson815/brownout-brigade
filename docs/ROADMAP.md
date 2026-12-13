@@ -30,6 +30,8 @@ This roadmap sequences seven self-contained milestones that evolve `rts_prototyp
 - **Acceptance**: Full tech-tree prerequisite chains, multi-factory speed bonus math, primary building fallback, and loss-of-prerequisite refund tests passing.
 
 ## Milestone 3 (Core): Deterministic Spatial Hash, Flow-Field Pathfinding & Group Steering
+**Status**: Done in Core.
+
 **Goal**: Make 50–100+ unit armies navigate chokepoints smoothly, deterministically, and without per-tick allocation bloat.
 - **Spatial Index**: Fixed-grid deterministic `SpatialHash` in `src/Rts.Core/World/` replacing O(N²) scans in collision resolution and target acquisition.
 - **Flow-Field Pathfinding**:

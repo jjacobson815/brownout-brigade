@@ -58,19 +58,21 @@ Every modification to this repository MUST uphold these invariants:
 - `RulesDatabase.cs`: Loads `data/rules.json` (case-insensitive, comments/trailing commas allowed), validates numeric ranges, non-empty IDs, 2-element offsets/footprints, and cross-references (`prerequisites`, `spawnsUnitOnPlace`, warheads, and armor types), and exposes sorted `BuildingIds` / `UnitIds` (`StringComparer.Ordinal`).
 
 ### `World/`
-- `GridMap.cs`: Flat 1D arrays (`Width * Height`, default `64x64`) for `_terrainBlocked`, `_buildingOccupancy` (`0` = empty, `>0` = building ID), and `_oreAmount`. Note: `SetBuildingOccupancy` clears ore under the building footprint. `FindNearestOreTile` and `FindNearestPassableTile` scan row-major (`Y` then `X`) for deterministic tie-breaking.
+- `GridMap.cs`: Flat 1D arrays (`Width * Height`, default `64x64`) for `_terrainBlocked`, `_buildingOccupancy` (`0` = empty, `>0` = building ID), and `_oreAmount`, plus a `TopologyVersion` counter incremented on passability changes. Note: `SetBuildingOccupancy` clears ore under the building footprint. `FindNearestOreTile` and `FindNearestPassableTile` scan row-major (`Y` then `X`) for deterministic tie-breaking.
+- `SpatialHash.cs`: Fixed-grid deterministic spatial index (`4×4`-tile cells, flat intrusive linked lists, zero per-tick allocations) rebuilt in `SimWorld.Step()` for O(1)-cell combat acquisition, turret targeting, and unit collision resolution.
+- `FlowField.cs`: Cached integer Dijkstra integration + 8-way direction field (`FlowFieldCache`, bounded LRU, buffer pooling) obeying strict no-corner-cutting and auto-invalidating whenever `GridMap.TopologyVersion` changes.
 - `AStarPathfinder.cs`: Reusable 8-directional integer A* (`CardinalCost = 10`, `DiagonalCost = 14`, Octile heuristic). Uses generation counters (`_openGen`, `_closedGen`) to avoid clearing arrays each call, strict no-corner-cutting on diagonals, binary min-heap with deterministic tie-breaking `(F, H, Y, X)`, and `allowAdjacentToBlockedGoal` for approaching buildings.
 - `BuildingEntity.cs`: Stores `Id`, `OwnerId`, `DefId`, `Def`, `OriginTile`, `Hp`. Helpers: `DockTile`, `RallyTile`, `CenterPos`, `NearestPointMilli`, `MinTileDistanceSquaredToFootprint`. Also holds repair, rally point, primary-producer, and turret state. `RallyTile` is the spawn exit; `RallyPoint` is the player-chosen destination.
 
 ### `Units/`
-- `UnitEntity.cs`: Composition-based unit state: movement waypoints (`Waypoints`, `WaypointIndex`, `PathGoalTile`, `PathAdjacentToBlockedGoal`) + optional `HarvesterState` (created when `Def.CarryCapacity > 0`) + optional `CombatState` (created when `Def.AttackDamage > 0`).
+- `UnitEntity.cs`: Composition-based unit state: movement waypoints (`Waypoints`, `WaypointIndex`, `PathGoalTile`, `PathAdjacentToBlockedGoal`), shared flow-field navigation state (`FlowGoalTile`, `LastSettledFlowGoal`, `StuckTicks`), optional `HarvesterState` (created when `Def.CarryCapacity > 0`), and optional `CombatState` (created when `Def.AttackDamage > 0`).
 - `UnitMover.cs`:
-  - `AssignPath`: Runs A* from `unit.Pos.ToTile()` to `goalTile`.
-  - `StepUnit`: Advances up to `SpeedMilliPerTick` along waypoints, replanning if the next tile became impassable, stopping early if final waypoint is blocked by a higher-priority unit.
-  - `ResolveCollisions`: 2-iteration pairwise integer circle-circle separation that checks `map.IsPassable` so units are never pushed into buildings or blocked terrain.
+  - `AssignPath`: Runs A* from `unit.Pos.ToTile()` to `goalTile` (used for single-unit moves, harvesters, rally points, and explicit target chase).
+  - `StepUnit`: Dispatches to `StepFlowUnit` for shared flow-field group orders (with local integer separation steering, outward-wave arrival settling, wall sliding, and anti-stuck recovery) or follows A* waypoints with automatic replanning.
+  - `ResolveCollisions`: 3-iteration `SpatialHash`-accelerated integer circle-circle separation with rounded division that checks `map.IsPassable` so units are never pushed into buildings or blocked terrain.
 - `HarvesterAgent.cs`: 5-state FSM (`Idle`, `MovingToOre`, `Harvesting`, `ReturningToRefinery`, `Unloading`). Picks nearest ore tile and nearest owned refinery (tie-breaking by `Y/X` or lowest `Id`).
 - `CombatSystem.cs`:
-  - `IssueMoveOrder` (move and attack-move): Deduplicates & sorts unit IDs, clears combat target, spreads multi-unit destinations via expanding box search (`PickSpreadGoalTile`), updates harvester state if directed onto ore, assigns paths.
+  - `IssueMoveOrder` (move and attack-move): Deduplicates & sorts unit IDs, clears combat target, assigns shared flow-field goals for multi-unit orders (`Count > 1`) or A* paths for single-unit orders, and updates harvester state if directed onto ore.
   - `IssueAttackCommand`: Validates target exists and belongs to another player, sets `Combat.TargetEntityId`.
   - `StepCombat`: Decrements reload cooldowns, validates explicit targets, auto-acquires the nearest enemy unit (then buildings, armed first, when idle or attack-moving), pauses/resumes attack-moves, applies warhead-scaled damage when `distSq <= rangeSq`, records `AttackEventSnapshot`, or chases out-of-range explicit targets.
 - `TurretSystem.cs`: Auto-fire for armed buildings, with a low-power cutoff for `requiresPower` turrets.
@@ -123,8 +125,6 @@ All simulation logic executes in this exact deterministic sequence every tick:
 
 Documented deliberately so future milestones address them cleanly:
 1. **Hash Coverage**: `SimWorld.ComputeStateHash()` currently hashes `Map.GetTotalOre()` (aggregate sum) rather than per-tile ore distribution and terrain passability; two maps with different ore layouts but equal total ore would hash identically.
-2. **Determinism Test Depth**: `SimWorldDeterminismTests.TwoSimWorlds_SameSeedAndCommandStream_ProduceIdenticalStateHashesAfter500Ticks` does not spawn initial buildings/units before enqueuing commands, so it exercises minimal combat/movement/harvesting state transitions.
-3. **Production Scaling**: Defensive buildings share the `Buildings` queue (no separate `Defenses` tab yet), and extra producers do not speed up production.
-4. **Combat Auto-Acquisition**: Units never chase auto-acquired targets, so an attacker that outranges them is not pursued. Turrets do not fire on buildings.
-5. **Group Movement Scalability**: `UnitMover.ResolveCollisions` is O(N²) over all units, and `CombatSystem.IssueMoveCommand` runs separate A* queries per unit and allocates temporary `List`/`HashSet` objects.
-6. **No Opponent AI or Fog of War**: Player 2 has no controller, and every unit can see the whole map.
+2. **Determinism Test Depth**: `SimWorldDeterminismTests.TwoSimWorlds_SameSeedAndCommandStream_ProduceIdenticalStateHashesAfter500Ticks` does not spawn initial buildings/units before enqueuing commands (covered instead by `BattleDeterminismTests` and `FlowFieldAndSteeringTests`).
+3. **Combat Auto-Acquisition**: Units never chase auto-acquired targets, so an attacker that outranges them is not pursued. Turrets do not fire on buildings.
+4. **No Opponent AI or Fog of War**: Player 2 has no controller, and every unit can see the whole map.

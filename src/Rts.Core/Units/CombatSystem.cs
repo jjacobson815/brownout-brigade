@@ -37,37 +37,70 @@ public static class CombatSystem
 
         Int2 baseGoal = map.FindNearestPassableTile(targetTile) ?? targetTile;
 
-        var assignedGoals = new HashSet<Int2>();
-
-        for (int i = 0; i < ownedUnits.Count; i++)
+        // Multi-unit orders share a single cached flow field for scalable chokepoint navigation.
+        if (ownedUnits.Count > 1)
         {
-            var unit = ownedUnits[i];
-            unit.Combat?.ClearOrders();
-
-            Int2 goal = PickSpreadGoalTile(baseGoal, i, map, assignedGoals);
-            assignedGoals.Add(goal);
-
-            if (unit.Harvester is { } h)
+            bool goalPassable = map.IsPassable(baseGoal);
+            for (int i = 0; i < ownedUnits.Count; i++)
             {
-                h.IsHalted = false;
-                if (map.GetOre(goal) > 0)
+                var unit = ownedUnits[i];
+                unit.Combat?.ClearOrders();
+
+                if (unit.Harvester is { } h)
                 {
-                    h.TargetOreTile = goal;
-                    h.State = HarvesterFsmState.MovingToOre;
+                    h.IsHalted = false;
+                    if (map.GetOre(baseGoal) > 0)
+                    {
+                        h.TargetOreTile = baseGoal;
+                        h.State = HarvesterFsmState.MovingToOre;
+                    }
+                    else
+                    {
+                        h.TargetOreTile = null;
+                        h.State = HarvesterFsmState.Idle;
+                    }
                 }
-                else
+
+                if (!goalPassable)
                 {
-                    h.TargetOreTile = null;
-                    h.State = HarvesterFsmState.Idle;
+                    unit.ClearPath();
+                    continue;
+                }
+
+                unit.SetFlowGoal(baseGoal);
+                if (attackMove && unit.Combat is not null)
+                {
+                    unit.Combat.AttackMoveGoal = baseGoal;
+                    unit.Combat.AttackMoveUseFlowField = true;
                 }
             }
+            return;
+        }
 
-            UnitMover.AssignPath(unit, goal, map, pathfinder, milliPerTile, scratchWaypoints);
+        // Single-unit orders retain exact A* pathing (harvesters, micro-moves, tight docking).
+        var singleUnit = ownedUnits[0];
+        singleUnit.Combat?.ClearOrders();
 
-            if (attackMove && unit.Combat is not null && unit.HasPath)
+        if (singleUnit.Harvester is { } sh)
+        {
+            sh.IsHalted = false;
+            if (map.GetOre(baseGoal) > 0)
             {
-                unit.Combat.AttackMoveGoal = goal;
+                sh.TargetOreTile = baseGoal;
+                sh.State = HarvesterFsmState.MovingToOre;
             }
+            else
+            {
+                sh.TargetOreTile = null;
+                sh.State = HarvesterFsmState.Idle;
+            }
+        }
+
+        UnitMover.AssignPath(singleUnit, baseGoal, map, pathfinder, milliPerTile, scratchWaypoints);
+
+        if (attackMove && singleUnit.Combat is not null && singleUnit.HasPath)
+        {
+            singleUnit.Combat.AttackMoveGoal = baseGoal;
         }
     }
 
@@ -172,7 +205,9 @@ public static class CombatSystem
         AStarPathfinder pathfinder,
         RulesDatabase rules,
         List<Int2> scratchWaypoints,
-        List<AttackEventSnapshot> tickAttacks)
+        List<AttackEventSnapshot> tickAttacks,
+        SpatialHash? spatialHash = null,
+        List<UnitEntity>? scratchNeighbors = null)
     {
         int milliPerTile = rules.Sim.MilliPerTile;
 
@@ -204,7 +239,7 @@ public static class CombatSystem
             bool hasExplicitTarget = targetUnit is not null || targetBuilding is not null;
             if (!hasExplicitTarget)
             {
-                targetUnit = AcquireNearestEnemyUnit(unit, units);
+                targetUnit = AcquireNearestEnemyUnit(unit, units, spatialHash, scratchNeighbors);
 
                 // Buildings are only worth engaging when idle or attack-moving, not during a plain move.
                 if (targetUnit is null && (combat.AttackMoveGoal is not null || !unit.HasPath))
@@ -305,13 +340,22 @@ public static class CombatSystem
         {
             combat.IsAttackMovePaused = false;
             Int2 reachableGoal = map.FindNearestPassableTile(goal) ?? goal;
-            if (UnitMover.AssignPath(unit, reachableGoal, map, pathfinder, milliPerTile, scratchWaypoints) && unit.HasPath)
+            if (combat.AttackMoveUseFlowField)
+            {
+                if (map.IsPassable(reachableGoal))
+                {
+                    unit.SetFlowGoal(reachableGoal);
+                    return;
+                }
+            }
+            else if (UnitMover.AssignPath(unit, reachableGoal, map, pathfinder, milliPerTile, scratchWaypoints) && unit.HasPath)
             {
                 return;
             }
         }
 
         combat.AttackMoveGoal = null;
+        combat.AttackMoveUseFlowField = false;
     }
 
     private static void ResolveTarget(
@@ -346,15 +390,30 @@ public static class CombatSystem
         }
     }
 
-    private static UnitEntity? AcquireNearestEnemyUnit(UnitEntity attacker, IReadOnlyList<UnitEntity> units)
+    private static UnitEntity? AcquireNearestEnemyUnit(
+        UnitEntity attacker,
+        IReadOnlyList<UnitEntity> units,
+        SpatialHash? spatialHash,
+        List<UnitEntity>? scratchNeighbors)
     {
+        IReadOnlyList<UnitEntity> candidates;
+        if (spatialHash is not null && scratchNeighbors is not null)
+        {
+            spatialHash.QueryCircle(attacker.Pos, attacker.Def.AttackRangeMilli, scratchNeighbors);
+            candidates = scratchNeighbors;
+        }
+        else
+        {
+            candidates = units;
+        }
+
         long rangeSq = (long)attacker.Def.AttackRangeMilli * attacker.Def.AttackRangeMilli;
         UnitEntity? best = null;
         long bestDistSq = long.MaxValue;
 
-        for (int i = 0; i < units.Count; i++)
+        for (int i = 0; i < candidates.Count; i++)
         {
-            var candidate = units[i];
+            var candidate = candidates[i];
             if (candidate.IsDestroyed ||
                 candidate.OwnerId == attacker.OwnerId ||
                 attacker.Def.DamageAgainst(candidate.Def.ArmorType) == 0)

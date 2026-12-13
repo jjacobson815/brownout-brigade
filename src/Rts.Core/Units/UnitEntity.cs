@@ -37,11 +37,15 @@ public sealed class CombatState
     /// <summary>True while an attack-move is paused to fight; the unit resumes toward the goal afterwards.</summary>
     public bool IsAttackMovePaused { get; internal set; }
 
+    /// <summary>True when the active attack-move uses shared group flow-field navigation.</summary>
+    public bool AttackMoveUseFlowField { get; internal set; }
+
     internal void ClearOrders()
     {
         TargetEntityId = null;
         AttackMoveGoal = null;
         IsAttackMovePaused = false;
+        AttackMoveUseFlowField = false;
     }
 }
 
@@ -63,9 +67,23 @@ public sealed class UnitEntity : ITierable
 
     public List<Int2> Waypoints { get; } = new();
     public int WaypointIndex { get; internal set; }
-    public bool HasPath => WaypointIndex < Waypoints.Count;
+    public bool HasWaypoints => WaypointIndex < Waypoints.Count;
+    public bool HasPath => HasWaypoints || FlowGoalTile.HasValue;
     public bool PathAdjacentToBlockedGoal { get; internal set; }
     public Int2? PathGoalTile { get; internal set; }
+
+    /// <summary>Active shared flow-field destination tile for group movement, or null.</summary>
+    public Int2? FlowGoalTile { get; internal set; }
+
+    /// <summary>Goal tile this unit last settled around, enabling outward-wave arrival settling for large groups.</summary>
+    public Int2? LastSettledFlowGoal { get; internal set; }
+
+    /// <summary>Consecutive movement ticks without net forward progress toward the active flow step.</summary>
+    public int StuckTicks { get; internal set; }
+
+    /// <summary>Position at the start of the previous flow step (post-collision), used for true net progress tracking.</summary>
+    internal MilliPos LastFlowTickPos { get; set; }
+    internal bool HasLastFlowTickPos { get; set; }
 
     public HarvesterState? Harvester { get; }
     public CombatState? Combat { get; }
@@ -98,15 +116,35 @@ public sealed class UnitEntity : ITierable
             Waypoints.Add(waypoints[i]);
         }
         WaypointIndex = 0;
+        FlowGoalTile = null;
+        LastSettledFlowGoal = null;
+        StuckTicks = 0;
         PathGoalTile = goalTile;
         PathAdjacentToBlockedGoal = allowAdjacentToBlockedGoal;
     }
 
-    public void ClearPath()
+    public void SetFlowGoal(Int2 goalTile)
     {
         Waypoints.Clear();
         WaypointIndex = 0;
+        PathAdjacentToBlockedGoal = false;
+        FlowGoalTile = goalTile;
+        PathGoalTile = goalTile;
+        LastSettledFlowGoal = null;
+        StuckTicks = 0;
+        LastFlowTickPos = Pos;
+        HasLastFlowTickPos = false;
+    }
+
+    public void ClearPath(bool settledAtFlowGoal = false)
+    {
+        LastSettledFlowGoal = settledAtFlowGoal ? FlowGoalTile : null;
+        Waypoints.Clear();
+        WaypointIndex = 0;
+        FlowGoalTile = null;
         PathGoalTile = null;
         PathAdjacentToBlockedGoal = false;
+        StuckTicks = 0;
+        HasLastFlowTickPos = false;
     }
 }

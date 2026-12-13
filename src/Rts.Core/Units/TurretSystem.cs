@@ -20,7 +20,9 @@ public static class TurretSystem
         IReadOnlyList<BuildingEntity> buildings,
         IReadOnlyList<UnitEntity> units,
         int milliPerTile,
-        List<AttackEventSnapshot> tickAttacks)
+        List<AttackEventSnapshot> tickAttacks,
+        SpatialHash? spatialHash = null,
+        List<UnitEntity>? scratchNeighbors = null)
     {
         for (int i = 0; i < buildings.Count; i++)
         {
@@ -35,7 +37,9 @@ public static class TurretSystem
                 turret.ReloadCooldownTicks--;
             }
 
-            var target = IsOnline(turret, owner) ? FindNearestTarget(turret, units, milliPerTile) : null;
+            var target = IsOnline(turret, owner)
+                ? FindNearestTarget(turret, units, milliPerTile, spatialHash, scratchNeighbors)
+                : null;
             turret.TargetEntityId = target?.Id;
 
             if (target is null || turret.ReloadCooldownTicks > 0)
@@ -51,15 +55,36 @@ public static class TurretSystem
         }
     }
 
-    private static UnitEntity? FindNearestTarget(BuildingEntity turret, IReadOnlyList<UnitEntity> units, int milliPerTile)
+    private static UnitEntity? FindNearestTarget(
+        BuildingEntity turret,
+        IReadOnlyList<UnitEntity> units,
+        int milliPerTile,
+        SpatialHash? spatialHash,
+        List<UnitEntity>? scratchNeighbors)
     {
+        IReadOnlyList<UnitEntity> candidates;
+        if (spatialHash is not null && scratchNeighbors is not null)
+        {
+            int range = turret.Def.AttackRangeMilli;
+            int minX = turret.OriginTile.X * milliPerTile - range;
+            int minY = turret.OriginTile.Y * milliPerTile - range;
+            int maxX = (turret.OriginTile.X + turret.Def.Footprint.X) * milliPerTile + range;
+            int maxY = (turret.OriginTile.Y + turret.Def.Footprint.Y) * milliPerTile + range;
+            spatialHash.QueryBounds(minX, minY, maxX, maxY, scratchNeighbors);
+            candidates = scratchNeighbors;
+        }
+        else
+        {
+            candidates = units;
+        }
+
         long rangeSq = (long)turret.Def.AttackRangeMilli * turret.Def.AttackRangeMilli;
         UnitEntity? best = null;
         long bestDistSq = long.MaxValue;
 
-        for (int i = 0; i < units.Count; i++)
+        for (int i = 0; i < candidates.Count; i++)
         {
-            var candidate = units[i];
+            var candidate = candidates[i];
             if (candidate.IsDestroyed ||
                 candidate.OwnerId == turret.OwnerId ||
                 turret.Def.DamageAgainst(candidate.Def.ArmorType) == 0)
