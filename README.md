@@ -95,5 +95,5 @@ godot --path src/Rts.Godot
 
 1. Queue and place a **Power Plant** (`Buildings` tab) within the build radius of your Construction Yard.
 2. Queue and place an **Ore Refinery** near the yellow ore patch; an **Ore Miner** (`harvester`) spawns automatically and begins gathering credits.
-3. Queue and place a **War Factory**, then switch to the **Vehicles** tab and train **Grizzly Tanks** (`light_tank`).
+3. Queue and place a **War Factory** (or build **Pillboxes** / **Gun Turrets** from the **Defenses** tab once you have a **Barracks**), then switch to the **Vehicles** tab and train **Grizzly Tanks** (`light_tank`) or **Rhino Tanks** (`heavy_tank`). Extra War Factories or Barracks speed up production by `+25%` each (up to `+100%`).
 4. Box-select your tanks, pan south-east across the 64×64 map, and right-click the enemy tanks to engage.

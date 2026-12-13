@@ -5,7 +5,7 @@ namespace Rts.GodotApp;
 
 /// <summary>
 /// Fixed right-hand RA2-style sidebar (~240px wide): Credits, vertical Power bar,
-/// Buildings/Infantry/Vehicles tabs, build progress/READY tiles, right-click cancel,
+/// Buildings/Defenses/Infantry/Vehicles tabs, build progress/READY tiles, right-click cancel,
 /// and Repair / Sell / Primary building tools.
 /// </summary>
 public partial class SidebarUI : PanelContainer
@@ -101,15 +101,22 @@ public partial class SidebarUI : PanelContainer
         _creditsLabel.AddThemeFontSizeOverride("font_size", 20);
         mainCol.AddChild(_creditsLabel);
 
-        var tabRow = new HBoxContainer();
-        tabRow.AddThemeConstantOverride("separation", 4);
-        mainCol.AddChild(tabRow);
+        var tabGrid = new GridContainer { Columns = 2 };
+        tabGrid.AddThemeConstantOverride("h_separation", 4);
+        tabGrid.AddThemeConstantOverride("v_separation", 4);
+        mainCol.AddChild(tabGrid);
 
-        foreach (var tab in new[] { ProductionTab.Buildings, ProductionTab.Infantry, ProductionTab.Vehicles })
+        foreach (var tab in new[]
+        {
+            ProductionTab.Buildings,
+            ProductionTab.Defenses,
+            ProductionTab.Infantry,
+            ProductionTab.Vehicles
+        })
         {
             var tabBtn = CreateRowButton(tab.ToString(), toggle: true);
             tabBtn.Pressed += () => SwitchTab(tab);
-            tabRow.AddChild(tabBtn);
+            tabGrid.AddChild(tabBtn);
             _tabButtons[tab] = tabBtn;
         }
         SwitchTab(_activeTab);
@@ -224,6 +231,7 @@ public partial class SidebarUI : PanelContainer
     private static ProductionQueueSnapshot GetQueue(PlayerSnapshot player, ProductionTab tab) => tab switch
     {
         ProductionTab.Buildings => player.BuildingQueue,
+        ProductionTab.Defenses => player.DefenseQueue,
         ProductionTab.Infantry => player.InfantryQueue,
         _ => player.VehicleQueue
     };
@@ -391,9 +399,10 @@ public partial class SidebarUI : PanelContainer
 
         if (mb.ButtonIndex == MouseButton.Left)
         {
-            if (_activeTab == ProductionTab.Buildings &&
-                player.BuildingQueue.IsReady &&
-                player.BuildingQueue.ActiveDefId == defId)
+            ProductionQueueSnapshot queue = GetQueue(player, _activeTab);
+            if (_activeTab is ProductionTab.Buildings or ProductionTab.Defenses &&
+                queue.IsReady &&
+                queue.ActiveDefId == defId)
             {
                 _sim.BeginPlacementMode(defId);
                 return;

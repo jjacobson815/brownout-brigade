@@ -31,7 +31,8 @@ public sealed record PlayerSnapshot(
     IReadOnlyList<TechItemSnapshot> AvailableBuildings,
     IReadOnlyList<TechItemSnapshot> AvailableUnits,
     ProductionQueueSnapshot InfantryQueue,
-    bool IsDefeated);
+    bool IsDefeated,
+    ProductionQueueSnapshot DefenseQueue);
 
 public sealed record MatchSnapshot(
     MatchPhase Phase,

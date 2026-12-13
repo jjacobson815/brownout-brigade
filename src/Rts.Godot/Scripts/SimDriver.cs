@@ -786,6 +786,23 @@ public partial class SimDriver : Node3D
             };
             selectionRing.Scale = new Vector3(0.55f, 1f, 0.55f);
         }
+        else if (u.DefId == "heavy_tank")
+        {
+            bodyMesh.Mesh = new BoxMesh { Size = new Vector3(0.76f, 0.36f, 0.96f) };
+            bodyMesh.Position = new Vector3(0f, 0.18f, 0f);
+            bodyMesh.MaterialOverride = new StandardMaterial3D { AlbedoColor = teamColor.Darkened(0.18f) };
+
+            turretMesh.Mesh = new BoxMesh { Size = new Vector3(0.48f, 0.28f, 0.56f) };
+            turretMesh.Position = new Vector3(0f, 0.48f, -0.04f);
+            turretMesh.MaterialOverride = new StandardMaterial3D { AlbedoColor = teamColor.Lightened(0.12f) };
+            turretMesh.AddChild(new MeshInstance3D
+            {
+                Mesh = new BoxMesh { Size = new Vector3(0.12f, 0.12f, 0.65f) },
+                MaterialOverride = new StandardMaterial3D { AlbedoColor = new Color(0.16f, 0.17f, 0.2f) },
+                Position = new Vector3(0f, 0.02f, 0.45f)
+            });
+            selectionRing.Scale = new Vector3(1.15f, 1f, 1.15f);
+        }
         else
         {
             bodyMesh.Mesh = new BoxMesh { Size = new Vector3(0.58f, 0.28f, 0.78f) };

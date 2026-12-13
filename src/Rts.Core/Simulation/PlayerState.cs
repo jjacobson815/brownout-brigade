@@ -12,6 +12,7 @@ public sealed class PlayerState
     public ProductionQueue BuildingQueue { get; } = new(ProductionTab.Buildings);
     public ProductionQueue VehicleQueue { get; } = new(ProductionTab.Vehicles);
     public ProductionQueue InfantryQueue { get; } = new(ProductionTab.Infantry);
+    public ProductionQueue DefenseQueue { get; } = new(ProductionTab.Defenses);
 
     /// <summary>All production queues in the order they are stepped (and so draw on credits) each tick.</summary>
     public IReadOnlyList<ProductionQueue> Queues { get; }
@@ -28,7 +29,7 @@ public sealed class PlayerState
     {
         PlayerId = playerId;
         Credits = startingCredits;
-        Queues = [BuildingQueue, VehicleQueue, InfantryQueue];
+        Queues = [BuildingQueue, VehicleQueue, InfantryQueue, DefenseQueue];
     }
 
     public ProductionQueue GetQueue(ProductionTab tab) => tab switch
@@ -36,6 +37,7 @@ public sealed class PlayerState
         ProductionTab.Buildings => BuildingQueue,
         ProductionTab.Vehicles => VehicleQueue,
         ProductionTab.Infantry => InfantryQueue,
+        ProductionTab.Defenses => DefenseQueue,
         _ => throw new ArgumentOutOfRangeException(nameof(tab), tab, "Unknown production tab.")
     };
 }

@@ -17,7 +17,9 @@ public sealed record SimConfig(
     int MilliPerTile,
     int StartingCredits,
     int LowPowerBuildSpeedPct,
-    int BuildRadiusTiles);
+    int BuildRadiusTiles,
+    int ExtraProducerSpeedBonusPct = 0,
+    int MaxProducerSpeedBonusPct = 0);
 
 public sealed record OreConfig(
     int MaxAmountPerTile,
@@ -49,6 +51,15 @@ public static class UnitCategories
     public const string Vehicle = "vehicle";
 
     public static bool IsKnown(string category) => category is Infantry or Vehicle;
+}
+
+/// <summary>Known values for a building's category, which decides the production tab it is built from.</summary>
+public static class BuildingCategories
+{
+    public const string Base = "base";
+    public const string Defense = "defense";
+
+    public static bool IsKnown(string category) => category is Base or Defense;
 }
 
 /// <summary>
@@ -89,7 +100,8 @@ public sealed record BuildingDef(
     int AttackDamage,
     int ReloadTicks,
     WarheadDef? Warhead,
-    bool RequiresPower)
+    bool RequiresPower,
+    string Category = BuildingCategories.Base)
 {
     public bool IsArmed => AttackDamage > 0;
 

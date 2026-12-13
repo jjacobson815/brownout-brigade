@@ -8,7 +8,8 @@ public enum ProductionTab
 {
     Buildings = 0,
     Vehicles = 1,
-    Infantry = 2
+    Infantry = 2,
+    Defenses = 3
 }
 
 public sealed class ActiveProductionItem
@@ -42,6 +43,11 @@ public sealed class ProductionQueue
     public ActiveProductionItem? Active { get; private set; }
     public IReadOnlyList<string> QueuedDefIds => _queuedDefIds;
 
+    /// <summary>
+    /// True for tabs that build structures: one item at a time, held READY until placed on the map.
+    /// </summary>
+    public bool IsStructureTab => Tab is ProductionTab.Buildings or ProductionTab.Defenses;
+
     public ProductionQueue(ProductionTab tab)
     {
         Tab = tab;
@@ -49,7 +55,7 @@ public sealed class ProductionQueue
 
     public bool TryEnqueue(string defId, int cost, int buildTicks)
     {
-        if (Tab == ProductionTab.Buildings)
+        if (IsStructureTab)
         {
             if (Active is not null)
             {
@@ -72,7 +78,7 @@ public sealed class ProductionQueue
 
     public bool TryCancel(string defId, PlayerState owner, RulesDatabase rules)
     {
-        if (Tab != ProductionTab.Buildings)
+        if (!IsStructureTab)
         {
             for (int i = _queuedDefIds.Count - 1; i >= 0; i--)
             {
@@ -97,7 +103,7 @@ public sealed class ProductionQueue
 
     public void ConsumeReadyBuilding(RulesDatabase rules)
     {
-        if (Tab != ProductionTab.Buildings || Active is null || !Active.IsReady)
+        if (!IsStructureTab || Active is null || !Active.IsReady)
         {
             return;
         }
@@ -126,7 +132,20 @@ public sealed class ProductionQueue
         DropUnbuildable(owner, rules, buildings);
         if (Active is null) return;
 
-        int step = owner.IsLowPower ? rules.Sim.LowPowerBuildSpeedPct : 100;
+        int basePct = owner.IsLowPower ? rules.Sim.LowPowerBuildSpeedPct : 100;
+        int bonusPct = 0;
+        if (!IsStructureTab &&
+            rules.Sim.ExtraProducerSpeedBonusPct > 0 &&
+            rules.Sim.MaxProducerSpeedBonusPct > 0)
+        {
+            int producerCount = CountProducerBuildings(owner.PlayerId, UnitCategoryForTab(Tab), buildings);
+            if (producerCount > 1)
+            {
+                long rawBonus = (long)(producerCount - 1) * rules.Sim.ExtraProducerSpeedBonusPct;
+                bonusPct = (int)System.Math.Min(rawBonus, rules.Sim.MaxProducerSpeedBonusPct);
+            }
+        }
+        int step = (int)((long)basePct * (100 + bonusPct) / 100);
         int nextProgress = IntMath.Min(Active.Progress + step, Active.TargetProgress);
 
         int targetSpent = Active.Cost > 0
@@ -165,7 +184,7 @@ public sealed class ProductionQueue
             return;
         }
 
-        if (Tab == ProductionTab.Buildings)
+        if (IsStructureTab)
         {
             Active.IsReady = true;
         }
@@ -214,7 +233,7 @@ public sealed class ProductionQueue
     }
 
     private bool CanBuild(string defId, int playerId, RulesDatabase rules, IReadOnlyList<BuildingEntity> buildings) =>
-        Tab == ProductionTab.Buildings
+        IsStructureTab
             ? rules.TryGetBuilding(defId, out var bDef) && bDef is not null &&
               HasBuildRadiusProvider(playerId, buildings) &&
               HasPrerequisites(playerId, bDef.Prerequisites, buildings)
@@ -228,11 +247,11 @@ public sealed class ProductionQueue
         {
             string nextId = _queuedDefIds[0];
             _queuedDefIds.RemoveAt(0);
-            if (Tab == ProductionTab.Buildings && rules.TryGetBuilding(nextId, out var bDef) && bDef is not null)
+            if (IsStructureTab && rules.TryGetBuilding(nextId, out var bDef) && bDef is not null)
             {
                 Active = new ActiveProductionItem(nextId, bDef.Cost, bDef.BuildTicks);
             }
-            else if (Tab != ProductionTab.Buildings && rules.TryGetUnit(nextId, out var uDef) && uDef is not null)
+            else if (!IsStructureTab && rules.TryGetUnit(nextId, out var uDef) && uDef is not null)
             {
                 Active = new ActiveProductionItem(nextId, uDef.Cost, uDef.BuildTicks);
             }
@@ -247,6 +266,26 @@ public sealed class ProductionQueue
         UnitCategories.Infantry => ProductionTab.Infantry,
         UnitCategories.Vehicle => ProductionTab.Vehicles,
         _ => throw new ArgumentOutOfRangeException(nameof(category), category, "Unknown unit category.")
+    };
+
+    /// <summary>
+    /// The unit category produced by a unit production tab.
+    /// </summary>
+    public static string UnitCategoryForTab(ProductionTab tab) => tab switch
+    {
+        ProductionTab.Infantry => UnitCategories.Infantry,
+        ProductionTab.Vehicles => UnitCategories.Vehicle,
+        _ => throw new ArgumentOutOfRangeException(nameof(tab), tab, "Tab does not produce units.")
+    };
+
+    /// <summary>
+    /// The queue that builds the given structure.
+    /// </summary>
+    public static ProductionTab TabForBuilding(BuildingDef def) => def.Category switch
+    {
+        BuildingCategories.Base => ProductionTab.Buildings,
+        BuildingCategories.Defense => ProductionTab.Defenses,
+        _ => throw new ArgumentOutOfRangeException(nameof(def), def.Category, "Unknown building category.")
     };
 
     public static bool HasBuildRadiusProvider(int playerId, IReadOnlyList<BuildingEntity> buildings)
@@ -284,6 +323,20 @@ public sealed class ProductionQueue
             }
         }
         return best;
+    }
+
+    public static int CountProducerBuildings(int playerId, string category, IReadOnlyList<BuildingEntity> buildings)
+    {
+        int count = 0;
+        for (int i = 0; i < buildings.Count; i++)
+        {
+            var b = buildings[i];
+            if (!b.IsDestroyed && b.OwnerId == playerId && b.Def.ProducesCategory == category)
+            {
+                count++;
+            }
+        }
+        return count;
     }
 
     public static bool HasPrerequisites(int playerId, IReadOnlyList<string> prereqs, IReadOnlyList<BuildingEntity> buildings)

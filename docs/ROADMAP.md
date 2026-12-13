@@ -19,7 +19,7 @@ This roadmap sequences seven self-contained milestones that evolve `rts_prototyp
 - **Acceptance**: All new rules validated in `RulesDatabase`; comprehensive xUnit tests for every command, armor multiplier, turret low-power brownout, repair pause/cancel, and match elimination.
 
 ## Milestone 2 (Core): 4-Tab Tech Tree Expansion & Multi-Factory Production
-**Status**: Partly done. `barracks`, `gun_turret`, `pillbox`, `infantry`, `rocket_infantry`, the infantry queue, and `SetPrimaryBuildingCommand` exist. Remaining: `heavy_tank`, the separate `Defenses` queue, and multi-producer speed scaling.
+**Status**: Done in Core.
 
 **Goal**: Support classic RA2 4-tab production (`Buildings`, `Defenses`, `Infantry`, `Vehicles`) and a richer unit roster.
 - **Data (`data/rules.json`)**: Add `barracks`, `gun_turret`, `infantry` (GI), `rocket_infantry`, and `heavy_tank` with distinct warheads, armor types, speeds, and costs.
@@ -67,7 +67,7 @@ This roadmap sequences seven self-contained milestones that evolve `rts_prototyp
 - **Acceptance**: Round-trip JSON replay serialization test, exact hash match over a complex 1,000-tick AI + combat match, and intentional-fault injection test proving the bisector pinpoints the exact divergent tick and entity.
 
 ## Milestone 7 (Godot): Presentation & Playable Skirmish Wiring
-**Status**: Partly done. Infantry tab, Repair/Sell/Primary tools, rally points, attack-move, stop, turret visuals, and the match banner are wired. Remaining: `Defenses` tab, control groups, minimap, fog overlay, and AI opponent.
+**Status**: Partly done. All 4 production tabs (`Buildings`, `Defenses`, `Infantry`, `Vehicles`), Rhino Tank silhouette, Repair/Sell/Primary tools, rally points, attack-move, stop, turret visuals, and the match banner are wired. Remaining: control groups, minimap, fog overlay, and AI opponent.
 
 **Goal**: Expose Milestones 1–6 inside the playable Godot 4.7.2 orthographic 3D shell while preserving strict view/input separation.
 - **Sidebar & HUD (`SidebarUI.cs`)**: 4 production tabs (`Buildings`, `Defenses`, `Infantry`, `Vehicles`), Repair/Sell cursor modes, Primary Building indicator, and Victory/Defeat overlay.

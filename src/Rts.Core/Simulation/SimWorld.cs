@@ -144,7 +144,7 @@ public sealed class SimWorld
             return false;
         }
 
-        var active = player.BuildingQueue.Active;
+        var active = player.GetQueue(ProductionQueue.TabForBuilding(def)).Active;
         if (active is null || !active.IsReady || active.DefId != defId)
         {
             return false;
@@ -400,7 +400,7 @@ public sealed class SimWorld
                 return;
             }
 
-            player.BuildingQueue.TryEnqueue(cmd.DefId, bDef.Cost, bDef.BuildTicks);
+            player.GetQueue(ProductionQueue.TabForBuilding(bDef)).TryEnqueue(cmd.DefId, bDef.Cost, bDef.BuildTicks);
             return;
         }
 
@@ -418,9 +418,9 @@ public sealed class SimWorld
 
     private void HandleCancelBuild(PlayerState player, CancelBuildCommand cmd)
     {
-        if (Rules.TryGetBuilding(cmd.DefId, out _))
+        if (Rules.TryGetBuilding(cmd.DefId, out var bDef) && bDef is not null)
         {
-            player.BuildingQueue.TryCancel(cmd.DefId, player, Rules);
+            player.GetQueue(ProductionQueue.TabForBuilding(bDef)).TryCancel(cmd.DefId, player, Rules);
         }
         else if (Rules.TryGetUnit(cmd.DefId, out var uDef) && uDef is not null)
         {
@@ -435,7 +435,7 @@ public sealed class SimWorld
             return;
         }
 
-        player.BuildingQueue.ConsumeReadyBuilding(Rules);
+        player.GetQueue(ProductionQueue.TabForBuilding(Rules.GetBuilding(cmd.DefId))).ConsumeReadyBuilding(Rules);
         SpawnBuildingDirect(player.PlayerId, cmd.DefId, cmd.OriginTile);
     }
 
@@ -455,7 +455,8 @@ public sealed class SimWorld
                 var def = Rules.GetBuilding(id);
                 if (def.ProvidesBuildRadius) continue;
                 bool unlocked = hasBuildRadius && ProductionQueue.HasPrerequisites(p.PlayerId, def.Prerequisites, _buildings);
-                availableBuildings.Add(new TechItemSnapshot(id, def.DisplayName, def.Cost, def.Power, unlocked, ProductionTab.Buildings));
+                availableBuildings.Add(new TechItemSnapshot(id, def.DisplayName, def.Cost, def.Power, unlocked,
+                    ProductionQueue.TabForBuilding(def)));
             }
 
             var availableUnits = new List<TechItemSnapshot>();
@@ -479,7 +480,8 @@ public sealed class SimWorld
                 availableBuildings,
                 availableUnits,
                 SnapshotQueue(p.InfantryQueue),
-                p.IsDefeated));
+                p.IsDefeated,
+                SnapshotQueue(p.DefenseQueue)));
         }
 
         var buildingSnapshots = new List<BuildingSnapshot>(_buildings.Count);

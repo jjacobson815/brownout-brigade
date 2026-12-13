@@ -4,7 +4,9 @@
     "milliPerTile": 1000,
     "startingCredits": 5000,
     "lowPowerBuildSpeedPct": 50,
-    "buildRadiusTiles": 6
+    "buildRadiusTiles": 6,
+    "extraProducerSpeedBonusPct": 25,
+    "maxProducerSpeedBonusPct": 100
   },
   "ore": {
     "maxAmountPerTile": 1000,
@@ -88,6 +90,7 @@
     },
     "pillbox": {
       "displayName": "Pillbox",
+      "category": "defense",
       "cost": 500,
       "buildTicks": 80,
       "maxHp": 400,
@@ -103,6 +106,7 @@
     },
     "gun_turret": {
       "displayName": "Gun Turret",
+      "category": "defense",
       "cost": 800,
       "buildTicks": 120,
       "maxHp": 450,
@@ -143,6 +147,21 @@
       "attackRangeMilli": 5000,
       "attackDamage": 35,
       "reloadTicks": 30,
+      "warhead": "ap_shell",
+      "prerequisites": ["war_factory"]
+    },
+    "heavy_tank": {
+      "displayName": "Rhino Tank",
+      "category": "vehicle",
+      "cost": 900,
+      "buildTicks": 130,
+      "maxHp": 450,
+      "armorType": "heavy",
+      "speedMilliPerTick": 85,
+      "radiusMilli": 420,
+      "attackRangeMilli": 5500,
+      "attackDamage": 55,
+      "reloadTicks": 40,
       "warhead": "ap_shell",
       "prerequisites": ["war_factory"]
     },

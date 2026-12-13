@@ -200,13 +200,25 @@ public sealed class RulesDatabase
         {
             throw new RulesValidationException($"sim.buildRadiusTiles must be positive (got {dto.BuildRadiusTiles}).");
         }
+        if (dto.ExtraProducerSpeedBonusPct < 0 || dto.ExtraProducerSpeedBonusPct > 100)
+        {
+            throw new RulesValidationException(
+                $"sim.extraProducerSpeedBonusPct must be in 0..100 (got {dto.ExtraProducerSpeedBonusPct}).");
+        }
+        if (dto.MaxProducerSpeedBonusPct < 0)
+        {
+            throw new RulesValidationException(
+                $"sim.maxProducerSpeedBonusPct cannot be negative (got {dto.MaxProducerSpeedBonusPct}).");
+        }
 
         return new SimConfig(
             dto.TickRateHz,
             dto.MilliPerTile,
             dto.StartingCredits,
             dto.LowPowerBuildSpeedPct,
-            dto.BuildRadiusTiles);
+            dto.BuildRadiusTiles,
+            dto.ExtraProducerSpeedBonusPct,
+            dto.MaxProducerSpeedBonusPct);
     }
 
     private static OreConfig ValidateOre(OreDto dto)
@@ -407,6 +419,11 @@ public sealed class RulesDatabase
         {
             throw new RulesValidationException($"Building '{id}' producesCategory '{dto.ProducesCategory}' is not a known unit category.");
         }
+        string category = string.IsNullOrWhiteSpace(dto.Category) ? BuildingCategories.Base : dto.Category;
+        if (!BuildingCategories.IsKnown(category))
+        {
+            throw new RulesValidationException($"Building '{id}' category '{category}' is not a known building category.");
+        }
 
         Int2? dockOffset = ParseOptionalOffset(dto.DockOffset, $"Building '{id}' dockOffset");
         Int2? rallyOffset = ParseOptionalOffset(dto.RallyOffset, $"Building '{id}' rallyOffset");
@@ -439,7 +456,8 @@ public sealed class RulesDatabase
             dto.AttackDamage,
             dto.ReloadTicks,
             warhead,
-            dto.RequiresPower);
+            dto.RequiresPower,
+            category);
     }
 
     private static UnitDef ValidateUnit(
@@ -587,6 +605,8 @@ public sealed class RulesDatabase
         public int StartingCredits { get; set; }
         public int LowPowerBuildSpeedPct { get; set; }
         public int BuildRadiusTiles { get; set; }
+        public int ExtraProducerSpeedBonusPct { get; set; }
+        public int MaxProducerSpeedBonusPct { get; set; }
     }
 
     private sealed class OreDto
@@ -627,6 +647,7 @@ public sealed class RulesDatabase
         public int ReloadTicks { get; set; }
         public string? Warhead { get; set; }
         public bool RequiresPower { get; set; }
+        public string? Category { get; set; }
         public string[]? Prerequisites { get; set; }
     }
 
