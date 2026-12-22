@@ -25,6 +25,7 @@ public partial class BattleEffects : Node3D
         public float Energy { get; set; }
         public float Age { get; set; }
         public float Life { get; set; }
+        public bool IsShown { get; set; }
     }
 
     private sealed class Rocket
@@ -96,6 +97,7 @@ public partial class BattleEffects : Node3D
 
         var scorchMaterial = LoadShader("smoke");
         scorchMaterial.SetShaderParameter("lighting", 0f);
+        scorchMaterial.SetShaderParameter("map_size", mapSize);
         scorchMaterial.RenderPriority = -128; // under the fog
 
         AddLayer(_scorch = new ParticleLayer("Scorch", ParticleShape.Ground, scorchMaterial, 240));
@@ -110,7 +112,7 @@ public partial class BattleEffects : Node3D
         {
             VertexColorUseAsAlbedo = true,
             Roughness = 0.9f
-        }, 500));
+        }, 500) { Ground = _mapArea });
         // Fire on top of the smoke it makes.
         _fire.MaterialOverride.RenderPriority = 2;
         _streaks.MaterialOverride.RenderPriority = 2;
@@ -737,6 +739,7 @@ public partial class BattleEffects : Node3D
         light.Node.OmniRange = range;
         light.Energy = energy;
         light.Age = 0f;
+        light.IsShown = false;
         light.Life = seconds;
         light.Node.LightEnergy = energy;
         light.Node.Visible = true;
@@ -746,7 +749,8 @@ public partial class BattleEffects : Node3D
     {
         foreach (var light in _lights)
         {
-            light.Age += delta;
+            if (light.IsShown) light.Age += delta;
+            light.IsShown = true;
             float left = Mathf.Max(0f, 1f - light.Age / light.Life);
             light.Node.LightEnergy = light.Energy * left * left;
             light.Node.Visible = left > 0f;

@@ -21,6 +21,7 @@ public struct Particle
     public float Length;
     public Color StartColor;
     public Color EndColor;
+    public bool IsShown;
 }
 
 public enum ParticleShape
@@ -47,6 +48,9 @@ public partial class ParticleLayer : MultiMeshInstance3D
     private readonly float[] _buffer;
     private readonly ParticleShape _shape;
     private int _count;
+
+    /// <summary>Where chunks find ground to bounce on. Past it they keep falling.</summary>
+    public Rect2 Ground { get; init; }
 
     public ParticleLayer(string name, ParticleShape shape, Material material, int capacity)
     {
@@ -89,14 +93,19 @@ public partial class ParticleLayer : MultiMeshInstance3D
         for (int i = 0; i < _count; i++)
         {
             Particle p = _particles[i];
-            p.Age += delta;
+            // A new particle is drawn once before it ages, or a slow frame would swallow the shortest flashes. Streaks are the
+            // exception: tracers have to arrive together with the impact scheduled for them.
+            float step = p.IsShown || _shape == ParticleShape.Streak ? delta : 0f;
+            p.IsShown = true;
+            p.Age += step;
             if (p.Age >= p.Life) continue;
 
-            p.Velocity.Y -= p.Gravity * delta;
-            p.Velocity *= Mathf.Max(0f, 1f - p.Drag * delta);
-            p.Position += p.Velocity * delta;
-            p.Angle += p.Spin * delta;
-            if (_shape == ParticleShape.Chunk && p.Position.Y < 0.05f && p.Velocity.Y < 0f)
+            p.Velocity.Y -= p.Gravity * step;
+            p.Velocity *= Mathf.Max(0f, 1f - p.Drag * step);
+            p.Position += p.Velocity * step;
+            p.Angle += p.Spin * step;
+            if (_shape == ParticleShape.Chunk && p.Position.Y < 0.05f && p.Velocity.Y < 0f &&
+                Ground.HasPoint(new Vector2(p.Position.X, p.Position.Z)))
             {
                 p.Position.Y = 0.05f;
                 p.Velocity = new Vector3(p.Velocity.X * 0.5f, -p.Velocity.Y * 0.35f, p.Velocity.Z * 0.5f);
