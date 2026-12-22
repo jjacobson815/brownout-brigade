@@ -9,7 +9,7 @@ Conventions the Godot shell relies on:
   * Top-level objects are named "Body", and optionally "Turret", "Cargo" or "Radar".
   * "Barrel" is a child of "Turret" and slides back when it fires. A bomber's "Bombs" and "Gear" are children of "Body"
     and are hidden when they are used up or retracted.
-  * Empties mark where effects appear: "Muzzle" (or "Muzzle1", "Muzzle2") on the barrel, "Exhaust1"/"Exhaust2" and
+  * Empties mark where effects appear: "Muzzle" (or "Muzzle1", "Muzzle2") where shots leave, "Exhaust1"/"Exhaust2" and
     "WingL"/"WingR" on the body.
   * Materials "Team" and "TeamDark" are recoloured per player.
 """
@@ -433,7 +433,9 @@ def pillbox():
               cyl(0.028, 0.3, (-0.07, -0.38, 0.43), "Dark", 8, rot=ALONG_Y, bevel=0),
               cyl(0.028, 0.3, (0.07, -0.38, 0.43), "Dark", 8, rot=ALONG_Y, bevel=0),
               cyl(0.08, 0.05, (0, 0.05, 0.6), "Steel", 8)]
-    return [join("Body", body), join("Turret", turret, (0, 0, 0.4))]
+    turret = join("Turret", turret, (0, 0, 0.4))
+    return [join("Body", body), turret,
+            marker("Muzzle1", (-0.07, -0.54, 0.43), turret), marker("Muzzle2", (0.07, -0.54, 0.43), turret)]
 
 
 def gun_turret():
@@ -996,7 +998,8 @@ def infantry():
         box((0.045, 0.34, 0.06), (0.07, -0.19, 0.35), "Dark", 0.008),
         cyl(0.014, 0.16, (0.07, -0.42, 0.36), "Dark", 6, rot=ALONG_Y, bevel=0),
         box((0.04, 0.05, 0.1), (0.07, -0.14, 0.29), "Dark", 0.006)]
-    return [join("Body", p)]
+    body = join("Body", p)
+    return [body, marker("Muzzle", (0.07, -0.51, 0.36), body)]
 
 
 def rocket_infantry():
@@ -1005,7 +1008,8 @@ def rocket_infantry():
         cyl(0.078, 0.07, (0.14, -0.3, 0.55), "Dark", 10, rot=ALONG_Y),
         cyl(0.05, 0.1, (0.14, -0.37, 0.55), "Hazard", 8, top=0.0, rot=(math.pi / 2, 0, 0), bevel=0),
         cyl(0.075, 0.08, (0.14, 0.24, 0.55), "Dark", 10, rot=ALONG_Y)]
-    return [join("Body", p)]
+    body = join("Body", p)
+    return [body, marker("Muzzle", (0.14, -0.43, 0.55), body)]
 
 
 def ore():
