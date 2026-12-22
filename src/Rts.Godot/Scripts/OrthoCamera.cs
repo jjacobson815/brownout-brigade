@@ -4,7 +4,8 @@ namespace Rts.GodotApp;
 
 /// <summary>
 /// 45-degree isometric orthographic camera with arrow/WASD/edge pan, middle-mouse drag,
-/// smooth cursor-centered zoom, and Space/Home snap-to-base.
+/// smooth cursor-centered zoom, and Space/Home snap-to-base. Also keeps the mouse inside the window (F10 toggles), so that
+/// overshooting an edge does not stop the panning.
 /// </summary>
 public partial class OrthoCamera : Camera3D
 {
@@ -14,6 +15,7 @@ public partial class OrthoCamera : Camera3D
     private const float DeadzoneVerticalMarginRatio = 0.18f;
     private const float RightEdgePanDelaySeconds = 0.25f;
     private const float SidebarWidthPx = 240f;
+    private const float WindowEdgePx = 4f;
     private const float MinZoom = 10f;
     private const float MaxZoom = 48f;
     private const float ZoomStep = 3.0f;
@@ -29,6 +31,7 @@ public partial class OrthoCamera : Camera3D
     private bool _hasZoomAnchor;
     private bool _isMiddleDragging;
     private float _rightEdgeHoverTimer;
+    private bool _isMouseTrapEnabled = true;
     private SimDriver _sim = null!;
 
     public override void _Ready()
@@ -41,6 +44,31 @@ public partial class OrthoCamera : Camera3D
         Far = 200f;
         RotationDegrees = new Vector3(-45f, 45f, 0f);
         UpdateTransform();
+    }
+
+    public override void _Notification(int what)
+    {
+        if (what == NotificationWMWindowFocusOut)
+        {
+            Input.MouseMode = Input.MouseModeEnum.Visible;
+        }
+    }
+
+    /// <summary>
+    /// Traps the mouse once it is inside the focused window. Trapping it on focus alone would snatch it away from a player who
+    /// is moving or resizing the window by its frame.
+    /// </summary>
+    private void UpdateMouseTrap()
+    {
+        if (!_isMouseTrapEnabled || Input.MouseMode == Input.MouseModeEnum.Confined) return;
+
+        Window window = GetWindow();
+        if (window.HasFocus() &&
+            new Rect2I(window.Position, window.Size).HasPoint(DisplayServer.MouseGetPosition()) &&
+            !Input.IsMouseButtonPressed(MouseButton.Left))
+        {
+            Input.MouseMode = Input.MouseModeEnum.Confined;
+        }
     }
 
     public void FocusOnWorldPosition(Vector3 worldFocus, bool setAsHome = true)
@@ -61,6 +89,14 @@ public partial class OrthoCamera : Camera3D
             {
                 _focusPoint = _homeFocusPoint;
                 UpdateTransform();
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+
+            if (key.Keycode == Key.F10)
+            {
+                _isMouseTrapEnabled = !_isMouseTrapEnabled;
+                Input.MouseMode = Input.MouseModeEnum.Visible; // UpdateMouseTrap takes it from here
                 GetViewport().SetInputAsHandled();
                 return;
             }
@@ -120,6 +156,8 @@ public partial class OrthoCamera : Camera3D
 
     public override void _Process(double delta)
     {
+        UpdateMouseTrap();
+
         float dt = (float)delta;
         bool transformDirty = false;
 
@@ -160,7 +198,19 @@ public partial class OrthoCamera : Camera3D
         Vector2 mouse = viewport.GetMousePosition();
         float playWidth = Mathf.Max(1f, viewSize.X - SidebarWidthPx);
 
-        // Pan whenever the cursor leaves the centered deadzone box inside the gameplay area (not over the sidebar).
+        // Over the sidebar the map rests, except in two cases that mean the player is reaching for the right edge: dragging a
+        // selection box there, or pushing a trapped mouse against the window border.
+        bool isAtWindowEdge = Input.MouseMode == Input.MouseModeEnum.Confined && mouse.X >= viewSize.X - WindowEdgePx;
+        if (_sim.IsBoxSelecting)
+        {
+            mouse = mouse.Clamp(Vector2.Zero, new Vector2(playWidth - 1f, viewSize.Y));
+        }
+        else if (isAtWindowEdge)
+        {
+            mouse.X = playWidth - 1f;
+        }
+
+        // Pan whenever the cursor leaves the centered deadzone box inside the gameplay area.
         if (!_isMiddleDragging &&
             mouse.X >= 0f && mouse.X < playWidth &&
             mouse.Y >= 0f && mouse.Y <= viewSize.Y)

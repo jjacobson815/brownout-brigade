@@ -17,13 +17,21 @@ public enum CursorMode
     Sell
 }
 
-/// <summary>What a right-click means while only jets are selected.</summary>
-public enum JetOrder
+/// <summary>What a left-click on the playfield means for the current selection, while no tool is active.</summary>
+public enum ClickAction
 {
+    Deselect,
+    SelectUnit,
+    SelectBuilding,
+    Move,
     Attack,
     Bomb,
-    ReturnToBase
+    ReturnToBase,
+    SetRallyPoint
 }
+
+/// <summary>A click on a ground point. <paramref name="EntityId"/> is what it selects or attacks, or 0.</summary>
+public readonly record struct ClickIntent(ClickAction Action, Vector3 Point, int EntityId = 0);
 
 /// <summary>
 /// Thin Godot view/input adapter that drives SimWorld at a fixed 20 Hz tick,
@@ -36,6 +44,11 @@ public partial class SimDriver : Node3D
     // Long enough to start above every building; only the part above the ground matters.
     private const float PickRayLength = 50f;
     private const float UnitPickSlack = 0.15f;
+
+    // How far from a small moving unit a click still means it. The pixel limits keep units clickable when zoomed out.
+    private const float NearPickTiles = 0.6f;
+    private const float MinNearPickPx = 18f;
+    private const float MinDirectPickPx = 8f;
 
     private static readonly Color SelectionColor = new(0.2f, 1f, 0.3f);
     private static readonly Color ToolTargetColor = new(1f, 0.55f, 0.1f);
@@ -103,8 +116,11 @@ public partial class SimDriver : Node3D
 
     public IEnumerable<UnitSnapshot> SelectedUnits => _snapshot.Units.Where(u => _selectedUnitIds.Contains(u.Id));
 
-    /// <summary>What a right-click at the mouse position would order the selected jets to do. Null outside the playfield.</summary>
-    public JetOrder? HoveredJetOrder => _hoveredPoint is { } point ? ResolveJetOrder(point, out _) : null;
+    /// <summary>What a left-click at the mouse position would do. Null outside the playfield.</summary>
+    public ClickIntent? HoveredClick { get; private set; }
+
+    /// <summary>True while a selection box is being dragged.</summary>
+    public bool IsBoxSelecting { get; set; }
 
     /// <summary>True when there is a selection and every unit in it flies.</summary>
     public bool IsOnlyAircraftSelected => _selectedUnitIds.Count > 0 && SelectedUnits.All(u => u.Aircraft is not null);
@@ -228,6 +244,7 @@ public partial class SimDriver : Node3D
     {
         _hoveredPoint = groundPoint;
         _hoveredTile = groundPoint is { } p ? new Int2(Mathf.FloorToInt(p.X), Mathf.FloorToInt(p.Z)) : null;
+        HoveredClick = groundPoint is { } point ? ResolveClick(point) : null;
     }
 
     public void SetSelectedUnits(IEnumerable<int> unitIds)
@@ -253,27 +270,101 @@ public partial class SimDriver : Node3D
         TryPickVisibleBuilding(worldPoint, out buildingId, out int ownerId) && ownerId == LocalPlayerId;
 
     /// <summary>
-    /// Finds the enemy unit or building drawn over a ground point. Unlike <see cref="TryPickEnemyEntityAtWorldPoint"/>,
-    /// the cursor has to be on the target, not just near it.
+    /// Decides what a left-click on a ground point does. The cursor, the hint line and the click itself all use this, so they
+    /// always agree.
     /// </summary>
-    public bool TryPickEnemyUnderCursor(Vector3 worldPoint, out int entityId)
+    public ClickIntent ResolveClick(Vector3 worldPoint)
     {
-        return TryPickUnitUnderCursor(worldPoint, u => u.OwnerId != LocalPlayerId && IsReachable(u), out entityId) ||
-               (TryPickVisibleBuilding(worldPoint, out entityId, out int ownerId) && ownerId != LocalPlayerId);
+        int id;
+        if (_selectedUnitIds.Count == 0)
+        {
+            bool setsRally = SelectedBuilding is { IsProducer: true } producer && !_rules.GetBuilding(producer.DefId).IsAirfield;
+            // Nothing else competes for the click unless it can set a rally point, so it may miss a unit by a little.
+            if (TryPickUnit(worldPoint, u => u.OwnerId == LocalPlayerId, isNearEnough: !setsRally, out id))
+            {
+                return new ClickIntent(ClickAction.SelectUnit, worldPoint, id);
+            }
+            if (TryPickOwnBuildingAtWorldPoint(worldPoint, out id))
+            {
+                return new ClickIntent(ClickAction.SelectBuilding, worldPoint, id);
+            }
+            return new ClickIntent(setsRally ? ClickAction.SetRallyPoint : ClickAction.Deselect, worldPoint);
+        }
+
+        if (TryPickEnemyUnderCursor(worldPoint, out id))
+        {
+            return new ClickIntent(ClickAction.Attack, worldPoint, id);
+        }
+
+        // Own jets in the air do not count: one flying over the target must not block another strike on it.
+        if (TryPickUnit(worldPoint, u => u.OwnerId == LocalPlayerId && u.AltitudeMilli == 0, isNearEnough: false, out id))
+        {
+            return new ClickIntent(ClickAction.SelectUnit, worldPoint, id);
+        }
+        if (TryPickOwnBuildingAtWorldPoint(worldPoint, out id))
+        {
+            return new ClickIntent(ClickAction.SelectBuilding, worldPoint, id);
+        }
+        if (TryPickEnemyNear(worldPoint, out id))
+        {
+            return new ClickIntent(ClickAction.Attack, worldPoint, id);
+        }
+        if (!IsOnlyAircraftSelected)
+        {
+            return new ClickIntent(ClickAction.Move, worldPoint);
+        }
+
+        // Bombs hurt their owner too. A slip of the mouse next to one's own base calls the jets home instead of flattening it.
+        return new ClickIntent(IsOwnBuildingInBlastOf(worldPoint) ? ClickAction.ReturnToBase : ClickAction.Bomb, worldPoint);
     }
 
     /// <summary>
-    /// False for an enemy in the air that nothing in the selection can shoot. An order on it would be ignored, so the click has
-    /// to mean what is below it.
+    /// Finds the enemy unit or building drawn over a ground point that the selection can hurt. The cursor has to be on the
+    /// target, not just near it.
     /// </summary>
-    private bool IsReachable(UnitSnapshot enemy) =>
-        enemy.AltitudeMilli == 0 ||
-        SelectedUnits.Any(u => _rules.GetUnit(u.DefId).CanHit(TargetLayers.Air, _rules.GetUnit(enemy.DefId).ArmorType));
+    public bool TryPickEnemyUnderCursor(Vector3 worldPoint, out int entityId)
+    {
+        if (TryPickUnit(worldPoint, IsEnemyUnitInReach, isNearEnough: false, out entityId)) return true;
+        return TryPickVisibleBuilding(worldPoint, out entityId, out _) && IsEnemyBuildingInReach(entityId);
+    }
 
-    private bool TryPickUnitUnderCursor(Vector3 worldPoint, Func<UnitSnapshot, bool> isWanted, out int entityId)
+    /// <summary>
+    /// Finds an enemy close to a ground point: small moving units are hard to hit, and the flat parts of a building's plot are
+    /// not part of its model.
+    /// </summary>
+    private bool TryPickEnemyNear(Vector3 worldPoint, out int entityId)
+    {
+        if (TryPickUnit(worldPoint, IsEnemyUnitInReach, isNearEnough: true, out entityId)) return true;
+        entityId = _snapshot.Buildings.FirstOrDefault(b => ContainsWorldPoint(b, worldPoint) && IsEnemyBuildingInReach(b.Id))?.Id ?? 0;
+        return entityId != 0;
+    }
+
+    private bool IsEnemyUnitInReach(UnitSnapshot unit) =>
+        unit.OwnerId != LocalPlayerId &&
+        CanSelectionHurt(unit.AltitudeMilli == 0 ? TargetLayers.Ground : TargetLayers.Air, _rules.GetUnit(unit.DefId).ArmorType);
+
+    private bool IsEnemyBuildingInReach(int buildingId) =>
+        _snapshot.Buildings.Any(b => b.Id == buildingId && b.OwnerId != LocalPlayerId &&
+                                     CanSelectionHurt(TargetLayers.Ground, _rules.GetBuilding(b.DefId).ArmorType));
+
+    /// <summary>
+    /// The simulation ignores an attack order for units that cannot hurt the target. If that is all of them, the click has to
+    /// mean what is below it.
+    /// </summary>
+    private bool CanSelectionHurt(TargetLayers layer, string armorType) =>
+        SelectedUnits.Select(u => _rules.GetUnit(u.DefId)).Any(def =>
+            def.CanHit(layer, armorType) ||
+            (layer == TargetLayers.Ground && def.Bomb is { } bomb && bomb.Warhead.ComputeDamage(bomb.Damage, armorType) > 0));
+
+    /// <summary>
+    /// Finds the unit drawn closest to a ground point as the player sees it. The point has to be on the unit, or with
+    /// <paramref name="isNearEnough"/> just close to it.
+    /// </summary>
+    private bool TryPickUnit(Vector3 worldPoint, Func<UnitSnapshot, bool> isWanted, bool isNearEnough, out int entityId)
     {
         entityId = 0;
         Vector3 viewDir = -_camera.GlobalBasis.Z;
+        float tilesPerPx = _camera.Size / GetViewport().GetVisibleRect().Size.Y;
         float alpha = (float)(_accumulator / _tickIntervalSeconds);
         float bestDistSq = float.MaxValue;
 
@@ -281,10 +372,16 @@ public partial class SimDriver : Node3D
         {
             if (!isWanted(u)) continue;
 
-            float radius = (float)_rules.GetUnit(u.DefId).RadiusMilli / _snapshot.MilliPerTile + UnitPickSlack;
+            float reach = Mathf.Max(
+                (float)_rules.GetUnit(u.DefId).RadiusMilli / _snapshot.MilliPerTile + UnitPickSlack,
+                MinDirectPickPx * tilesPerPx);
+            if (isNearEnough)
+            {
+                reach = Mathf.Max(reach, Mathf.Max(NearPickTiles, MinNearPickPx * tilesPerPx));
+            }
             Vector3 toUnit = InterpolatedUnitPos(u, alpha) + new Vector3(0f, 0.3f, 0f) - worldPoint;
             float dSq = (toUnit - viewDir * toUnit.Dot(viewDir)).LengthSquared();
-            if (dSq <= radius * radius && dSq < bestDistSq)
+            if (dSq <= reach * reach && dSq < bestDistSq)
             {
                 bestDistSq = dSq;
                 entityId = u.Id;
@@ -292,22 +389,6 @@ public partial class SimDriver : Node3D
         }
 
         return entityId != 0;
-    }
-
-    /// <summary>What a right-click on a point means for a selection of jets only.</summary>
-    public JetOrder ResolveJetOrder(Vector3 worldPoint, out int targetEntityId)
-    {
-        if (TryPickEnemyUnderCursor(worldPoint, out targetEntityId)) return JetOrder.Attack;
-
-        // Bombs hurt their owner too. A slip of the mouse in one's own base calls the jets home instead of flattening it.
-        // Own jets do not count: one flying over the target must not block another strike on it.
-        if (TryPickOwnBuildingAtWorldPoint(worldPoint, out _) ||
-            TryPickUnitUnderCursor(worldPoint, u => u.OwnerId == LocalPlayerId && u.Aircraft is null, out _))
-        {
-            return JetOrder.ReturnToBase;
-        }
-        if (TryPickEnemyEntityAtWorldPoint(worldPoint, out targetEntityId)) return JetOrder.Attack;
-        return IsOwnBuildingInBlastOf(worldPoint) ? JetOrder.ReturnToBase : JetOrder.Bomb;
     }
 
     /// <summary>The tile jets bomb for a click on a ground point: the nearest one on the map.</summary>
@@ -374,67 +455,10 @@ public partial class SimDriver : Node3D
         worldPoint.X >= b.OriginTile.X && worldPoint.X <= b.OriginTile.X + b.Footprint.X &&
         worldPoint.Z >= b.OriginTile.Y && worldPoint.Z <= b.OriginTile.Y + b.Footprint.Y;
 
-    /// <summary>
-    /// Finds the enemy a right-click means: the one under the cursor, or else a unit close to it, since small moving units are
-    /// hard to hit.
-    /// </summary>
-    public bool TryPickEnemyEntityAtWorldPoint(Vector3 worldPoint, out int entityId)
-    {
-        if (TryPickEnemyUnderCursor(worldPoint, out entityId)) return true;
-
-        entityId = 0;
-        float bestDistSq = 1.6f * 1.6f;
-
-        foreach (var u in _snapshot.Units)
-        {
-            if (u.OwnerId == LocalPlayerId || !IsReachable(u)) continue;
-
-            // Something in the air is drawn away from the ground below it, so compare it with the line of sight instead.
-            Vector3 offset = MilliToWorld(u.Pos, u.AltitudeMilli) - worldPoint;
-            Vector3 viewDir = -_camera.GlobalBasis.Z;
-            float dSq = u.AltitudeMilli > 0
-                ? (offset - viewDir * offset.Dot(viewDir)).LengthSquared()
-                : offset.LengthSquared();
-            if (dSq < bestDistSq)
-            {
-                bestDistSq = dSq;
-                entityId = u.Id;
-            }
-        }
-
-        if (entityId != 0)
-        {
-            return true;
-        }
-
-        foreach (var b in _snapshot.Buildings)
-        {
-            if (b.OwnerId == LocalPlayerId) continue;
-            if (ContainsWorldPoint(b, worldPoint))
-            {
-                entityId = b.Id;
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /// <summary>The player's unit drawn closest to a screen point, if any is within reach.</summary>
-    public int? PickPlayerUnitNear(Vector2 screenPoint, float reachPx, Camera3D camera)
-    {
-        var reach = new Vector2(reachPx, reachPx);
-        float alpha = (float)(_accumulator / _tickIntervalSeconds);
-        return GetPlayerUnitsInScreenRect(new Rect2(screenPoint - reach, reach * 2f), camera)
-            .Select(id => _snapshot.Units.First(u => u.Id == id))
-            .OrderBy(u => ScreenPosition(u, alpha, camera).DistanceSquaredTo(screenPoint))
-            .Select(u => (int?)u.Id)
-            .FirstOrDefault();
-    }
-
     private Vector2 ScreenPosition(UnitSnapshot u, float alpha, Camera3D camera) =>
         camera.UnprojectPosition(InterpolatedUnitPos(u, alpha) + new Vector3(0f, 0.3f, 0f));
 
+    /// <summary>The player's units in a screen rectangle, which may reach beyond the screen after panning.</summary>
     public List<int> GetPlayerUnitsInScreenRect(Rect2 screenRect, Camera3D camera)
     {
         var result = new List<int>();
@@ -443,7 +467,6 @@ public partial class SimDriver : Node3D
         foreach (var u in _snapshot.Units)
         {
             if (u.OwnerId != LocalPlayerId) continue;
-            if (camera.IsPositionBehind(InterpolatedUnitPos(u, alpha))) continue;
             if (screenRect.HasPoint(ScreenPosition(u, alpha, camera)))
             {
                 result.Add(u.Id);

@@ -226,7 +226,7 @@ public partial class SidebarUI : PanelContainer
         {
             string name = _sim.Rules.GetBuilding(building.DefId).DisplayName;
             return building.IsProducer && !_sim.Rules.GetBuilding(building.DefId).IsAirfield
-                ? $"{name} | R-Click: Set rally point"
+                ? $"{name} | L-Click: Set rally point | R-Click: Deselect"
                 : name;
         }
 
@@ -234,14 +234,15 @@ public partial class SidebarUI : PanelContainer
         {
             var jets = _sim.SelectedUnits.Select(u => u.Aircraft!).ToArray();
             string state = jets.Length == 1 ? DescribeJet(jets[0]) : $"{jets.Count(j => j.Ammo == j.MaxAmmo)} of {jets.Length} jets armed";
-            string click = _sim.HoveredJetOrder switch
+            string click = _sim.HoveredClick?.Action switch
             {
-                JetOrder.Attack => "Bomb this enemy",
-                JetOrder.Bomb => "Bomb here",
-                JetOrder.ReturnToBase => "Return to base (A: Bomb anyway)",
+                ClickAction.Attack => "Bomb this enemy",
+                ClickAction.Bomb => "Bomb here",
+                ClickAction.ReturnToBase => "Return to base (A: Bomb anyway)",
+                ClickAction.SelectUnit or ClickAction.SelectBuilding => "Select this instead",
                 _ => "Bomb ground or enemy"
             };
-            return $"{state} | R-Click: {click} | S: Return to base";
+            return $"{state} | L-Click: {click} | S: Return to base";
         }
 
         if (_activeTab == ProductionTab.Aircraft && _sim.CurrentSnapshot.GetPlayer(SimDriver.LocalPlayerId) is { } player)
@@ -253,8 +254,8 @@ public partial class SidebarUI : PanelContainer
         }
 
         return _sim.SelectedUnitIds.Count > 0
-            ? $"{_sim.SelectedUnitIds.Count} selected | A: Attack-move | S: Stop"
-            : "L-Click: Build/Place | R-Click: Cancel";
+            ? $"{_sim.SelectedUnitIds.Count} selected | L-Click: Move/Attack | R-Click: Deselect | A: Attack-move | S: Stop"
+            : "L-Click: Build/Place | R-Click: Cancel | F10: Free or trap the mouse";
     }
 
     private static int QueuedCount(ProductionQueueSnapshot queue) =>

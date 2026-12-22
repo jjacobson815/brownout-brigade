@@ -5,57 +5,88 @@ using Rts.Core.Simulation;
 namespace Rts.GodotApp;
 
 /// <summary>
-/// Handles the green selection box, building placement, attack-move/repair/sell clicks, order hotkeys,
-/// and right-click move/attack/air strike/rally orders.
+/// Handles everything the left button does on the playfield (selection box, selecting, orders, building placement,
+/// attack-move/repair/sell clicks), right-click to cancel or deselect, order hotkeys, and the cursor that announces a click.
 /// </summary>
 public partial class BoxSelector : Control
 {
     private const float SidebarWidthPx = 240f;
     private const float DragThresholdPx = 6f;
-    private const float MinClickReachPx = 18f;
-    private const float ClickReachTiles = 0.6f;
+    private const double MaxClickSeconds = 0.25;
 
     private SimDriver _sim = null!;
     private Camera3D _camera = null!;
-    private bool _isDragging;
-    private Vector2 _dragStart;
-    private Vector2 _dragEnd;
+
+    // The left button is down on the playfield. Until this becomes a selection box, releasing it is a click.
+    private bool _isPressed;
+    private double _pressedSeconds;
+    private Vector2 _pressScreenPos;
+    private ClickIntent _pressedClick;
+
+    // The box runs from a point on the ground, which stays put while the camera moves, to the cursor.
+    private Vector3 _boxAnchor;
+    private Vector2 _boxEnd;
+
+    private bool IsBoxSelecting
+    {
+        get => _sim.IsBoxSelecting;
+        set => _sim.IsBoxSelecting = value;
+    }
 
     public override void _Ready()
     {
         MouseFilter = MouseFilterEnum.Ignore;
         _sim = GetParent<SimDriver>();
         _camera = _sim.GetNode<Camera3D>("Camera3D");
+        MouseCursors.Load();
+    }
+
+    public override void _Notification(int what)
+    {
+        // The button release never arrives if the player switches away mid-drag.
+        if (what == NotificationWMWindowFocusOut && _isPressed)
+        {
+            EndPress();
+        }
     }
 
     public override void _Process(double delta)
     {
         Vector2 mouse = GetViewport().GetMousePosition();
-        if (!IsInPlayfield(mouse))
+
+        // Every frame, not just on mouse motion: the box also grows when the map scrolls under a resting cursor.
+        if (_isPressed)
         {
-            _sim.UpdateHoveredTile(null);
-            return;
+            _pressedSeconds += delta;
+            UpdatePress(mouse);
         }
 
-        if (RaycastGround(mouse, out Vector3 hit))
+        _sim.UpdateHoveredTile(IsInPlayfield(mouse) && RaycastGround(mouse, out Vector3 hit) ? hit : null);
+        MouseCursors.Show(ChooseCursor());
+    }
+
+    private PlayfieldCursor ChooseCursor()
+    {
+        if (IsBoxSelecting || _sim.PlacingBuildingDefId is not null || _sim.HoveredClick is not { } click)
         {
-            _sim.UpdateHoveredTile(hit);
+            return PlayfieldCursor.Arrow;
         }
-        else
+
+        return _sim.CursorMode switch
         {
-            _sim.UpdateHoveredTile(null);
-        }
+            CursorMode.AttackMove => PlayfieldCursor.Attack,
+            CursorMode.Repair or CursorMode.Sell => PlayfieldCursor.Arrow,
+            _ => click.Action switch
+            {
+                ClickAction.Attack or ClickAction.Bomb => PlayfieldCursor.Attack,
+                ClickAction.Move or ClickAction.ReturnToBase or ClickAction.SetRallyPoint => PlayfieldCursor.Move,
+                _ => PlayfieldCursor.Arrow
+            }
+        };
     }
 
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (@event is InputEventMouseMotion mm && _isDragging)
-        {
-            _dragEnd = ClampToPlayfield(mm.Position);
-            QueueRedraw();
-            return;
-        }
-
         if (@event is InputEventKey { Pressed: true, Echo: false } key)
         {
             if (TryHandleHotkey(key.Keycode))
@@ -70,7 +101,7 @@ public partial class BoxSelector : Control
             return;
         }
 
-        if (!IsInPlayfield(mb.Position) && !_isDragging)
+        if (!IsInPlayfield(mb.Position) && !_isPressed)
         {
             return;
         }
@@ -99,67 +130,114 @@ public partial class BoxSelector : Control
                     return;
                 }
 
-                _isDragging = true;
-                _dragStart = mb.Position;
-                _dragEnd = mb.Position;
-                QueueRedraw();
+                BeginPress(mb.Position);
             }
-            else if (_isDragging)
+            else if (_isPressed)
             {
-                _isDragging = false;
-                _dragEnd = ClampToPlayfield(mb.Position);
-                FinishSelection();
-                QueueRedraw();
+                UpdatePress(mb.Position);
+                if (IsBoxSelecting)
+                {
+                    SelectUnitsInBox();
+                }
+                else
+                {
+                    ExecuteClick(_pressedClick);
+                }
+                EndPress();
             }
         }
         else if (mb.ButtonIndex == MouseButton.Right && mb.Pressed)
         {
-            if (_sim.PlacingBuildingDefId is not null)
+            if (_isPressed)
+            {
+                EndPress();
+            }
+            else if (_sim.PlacingBuildingDefId is not null)
             {
                 _sim.CancelPlacementMode();
-                return;
             }
-
-            if (_sim.CursorMode != CursorMode.Select)
+            else if (_sim.CursorMode != CursorMode.Select)
             {
                 _sim.SetCursorMode(CursorMode.Select);
-                return;
-            }
-
-            if (!RaycastGround(mb.Position, out Vector3 hit))
-            {
-                return;
-            }
-
-            if (_sim.SelectedBuilding is { IsProducer: true } producer && !_sim.Rules.GetBuilding(producer.DefId).IsAirfield)
-            {
-                _sim.SubmitCommand(new SetRallyPointCommand(SimDriver.LocalPlayerId, producer.Id, ToTile(hit)));
-                return;
-            }
-
-            if (_sim.SelectedUnitIds.Count == 0)
-            {
-                return;
-            }
-
-            int[] unitIds = _sim.SelectedUnitIds.ToArray();
-            if (_sim.IsOnlyAircraftSelected)
-            {
-                _sim.SubmitCommand(_sim.ResolveJetOrder(hit, out int strikeTargetId) switch
-                {
-                    JetOrder.Attack => new AttackTargetCommand(SimDriver.LocalPlayerId, unitIds, strikeTargetId),
-                    JetOrder.Bomb => new AirStrikeCommand(SimDriver.LocalPlayerId, unitIds, _sim.ToStrikeTile(hit)),
-                    _ => new StopCommand(SimDriver.LocalPlayerId, unitIds)
-                });
-            }
-            else if (_sim.TryPickEnemyEntityAtWorldPoint(hit, out int targetEntityId))
-            {
-                _sim.SubmitCommand(new AttackTargetCommand(SimDriver.LocalPlayerId, unitIds, targetEntityId));
             }
             else
             {
-                _sim.SubmitCommand(new MoveUnitsCommand(SimDriver.LocalPlayerId, unitIds, ToTile(hit)));
+                _sim.SetSelectedUnits([]);
             }
+        }
+    }
+
+    private void BeginPress(Vector2 screenPos)
+    {
+        if (!RaycastGround(screenPos, out Vector3 hit)) return;
+
+        _isPressed = true;
+        _pressedSeconds = 0;
+        _pressScreenPos = screenPos;
+        _boxAnchor = hit;
+        // Decided now, because by the time the button comes up the map may have scrolled under the cursor.
+        _pressedClick = _sim.ResolveClick(hit);
+    }
+
+    /// <summary>Follows the cursor, and turns the press into a selection box once it is no longer a click.</summary>
+    private void UpdatePress(Vector2 mouse)
+    {
+        _boxEnd = ClampToPlayfield(mouse);
+
+        // Scrolling alone also opens a box, but only after a while: near the screen edge the map moves during any click.
+        IsBoxSelecting |= mouse.DistanceTo(_pressScreenPos) >= DragThresholdPx ||
+                          (_pressedSeconds >= MaxClickSeconds && BoxOnScreen().Size.Length() >= DragThresholdPx);
+        QueueRedraw();
+    }
+
+    private void EndPress()
+    {
+        _isPressed = false;
+        IsBoxSelecting = false;
+        QueueRedraw();
+    }
+
+    private Rect2 BoxOnScreen() => MakeNormalizedRect(_camera.UnprojectPosition(_boxAnchor), _boxEnd);
+
+    private void SelectUnitsInBox()
+    {
+        // An empty box is usually a slipped click. It should not cost the player the selection.
+        var unitIds = _sim.GetPlayerUnitsInScreenRect(BoxOnScreen(), _camera);
+        if (unitIds.Count > 0)
+        {
+            _sim.SetSelectedUnits(unitIds);
+        }
+    }
+
+    private void ExecuteClick(ClickIntent click)
+    {
+        int[] unitIds = _sim.SelectedUnitIds.ToArray();
+        switch (click.Action)
+        {
+            case ClickAction.Deselect:
+                _sim.SetSelectedUnits([]);
+                break;
+            case ClickAction.SelectUnit:
+                _sim.SetSelectedUnits([click.EntityId]);
+                break;
+            case ClickAction.SelectBuilding:
+                _sim.SelectBuilding(click.EntityId);
+                break;
+            case ClickAction.SetRallyPoint when _sim.SelectedBuilding is { } producer:
+                _sim.SubmitCommand(new SetRallyPointCommand(SimDriver.LocalPlayerId, producer.Id, ToTile(click.Point)));
+                break;
+            case ClickAction.Move:
+                _sim.SubmitCommand(new MoveUnitsCommand(SimDriver.LocalPlayerId, unitIds, ToTile(click.Point)));
+                break;
+            case ClickAction.Attack:
+                _sim.SubmitCommand(new AttackTargetCommand(SimDriver.LocalPlayerId, unitIds, click.EntityId));
+                break;
+            case ClickAction.Bomb:
+                _sim.SubmitCommand(new AirStrikeCommand(SimDriver.LocalPlayerId, unitIds, _sim.ToStrikeTile(click.Point)));
+                break;
+            case ClickAction.ReturnToBase:
+                _sim.SubmitCommand(new StopCommand(SimDriver.LocalPlayerId, unitIds));
+                break;
         }
     }
 
@@ -225,38 +303,11 @@ public partial class BoxSelector : Control
 
     public override void _Draw()
     {
-        if (!_isDragging) return;
+        if (!IsBoxSelecting) return;
 
-        Rect2 rect = MakeNormalizedRect(_dragStart, _dragEnd);
+        Rect2 rect = BoxOnScreen();
         DrawRect(rect, new Color(0.15f, 0.95f, 0.25f, 0.16f), filled: true);
         DrawRect(rect, new Color(0.2f, 1.0f, 0.3f, 0.9f), filled: false, width: 2f);
-    }
-
-    private void FinishSelection()
-    {
-        Rect2 rect = MakeNormalizedRect(_dragStart, _dragEnd);
-        if (rect.Size.X < DragThresholdPx && rect.Size.Y < DragThresholdPx)
-        {
-            float pxPerTile = GetViewport().GetVisibleRect().Size.Y / _camera.Size;
-            float reach = Mathf.Max(MinClickReachPx, ClickReachTiles * pxPerTile);
-            if (_sim.PickPlayerUnitNear(_dragEnd, reach, _camera) is { } unitId)
-            {
-                _sim.SetSelectedUnits([unitId]);
-            }
-            else if (RaycastGround(_dragEnd, out Vector3 hit) &&
-                     _sim.TryPickOwnBuildingAtWorldPoint(hit, out int buildingId))
-            {
-                _sim.SelectBuilding(buildingId);
-            }
-            else
-            {
-                _sim.SetSelectedUnits([]);
-            }
-            return;
-        }
-
-        var selected = _sim.GetPlayerUnitsInScreenRect(rect, _camera);
-        _sim.SetSelectedUnits(selected);
     }
 
     private bool RaycastGround(Vector2 screenPos, out Vector3 hitPoint)

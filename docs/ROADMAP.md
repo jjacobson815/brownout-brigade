@@ -82,6 +82,6 @@ This roadmap sequences seven self-contained milestones that evolve `rts_prototyp
 
 **Goal**: Expose Milestones 1–6 inside the playable Godot 4.7.2 orthographic 3D shell while preserving strict view/input separation.
 - **Sidebar & HUD (`SidebarUI.cs`)**: 4 production tabs (`Buildings`, `Defenses`, `Infantry`, `Vehicles`), Repair/Sell cursor modes, Primary Building indicator, and Victory/Defeat overlay.
-- **Controls (`BoxSelector.cs`, `OrthoCamera.cs`)**: `A`+Click Attack-Move, `S` Stop, `Ctrl+1..9` / `1..9` control groups, right-click rally point placement, and interactive clickable Minimap.
+- **Controls (`BoxSelector.cs`, `OrthoCamera.cs`)**: `A`+Click Attack-Move, `S` Stop, `Ctrl+1..9` / `1..9` control groups, left-click rally point placement, and interactive clickable Minimap.
 - **Visuals (`SimDriver.cs`)**: Per-unit/building graybox silhouettes for new roster, Fog-of-War / Shroud ground overlay driven by `CreateSnapshotForPlayer(LocalPlayerId)`, turret rotation/tracers, and live `SkirmishAiController` driving Player 2.
 - **Acceptance**: `dotnet build ra2-proto.sln --nologo` succeeds with 0 warnings, zero gameplay logic leaks into `src/Rts.Godot`, and manual/headless smoke launch works cleanly.
