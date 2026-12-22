@@ -86,7 +86,7 @@ public sealed class TacticalOrderTests
     {
         var world = new SimWorld(TestRules.Load());
         var tank = world.SpawnUnitDirect(1, "light_tank", new Int2(5, 5));
-        var enemy = world.SpawnUnitDirect(2, "harvester", new Int2(40, 40));
+        var enemy = world.SpawnUnitDirect(2, "harvester", new Int2(11, 5));
 
         world.Execute(new AttackMoveCommand(1, [tank.Id], new Int2(20, 5)));
         Assert.NotNull(tank.Combat!.AttackMoveGoal);
@@ -104,6 +104,7 @@ public sealed class TacticalOrderTests
     {
         var world = new SimWorld(TestRules.Load());
         var tank = world.SpawnUnitDirect(1, "light_tank", new Int2(5, 5));
+        world.SpawnBuildingDirect(1, "power_plant", new Int2(38, 5)); // spots far enemy so AttackTargetCommand is legal
         var far = world.SpawnUnitDirect(2, "harvester", new Int2(40, 5));
 
         world.EnqueueCommand(new AttackTargetCommand(1, [tank.Id], far.Id));

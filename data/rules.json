@@ -39,6 +39,7 @@
       "armorType": "structure",
       "footprint": [3, 3],
       "power": 0,
+      "sightRangeTiles": 8,
       "providesBuildRadius": true,
       "prerequisites": []
     },
@@ -50,6 +51,7 @@
       "armorType": "structure",
       "footprint": [2, 2],
       "power": 100,
+      "sightRangeTiles": 5,
       "prerequisites": ["conyard"]
     },
     "refinery": {
@@ -60,6 +62,7 @@
       "armorType": "structure",
       "footprint": [3, 2],
       "power": -50,
+      "sightRangeTiles": 6,
       "spawnsUnitOnPlace": "harvester",
       "dockOffset": [1, 2],
       "prerequisites": ["power_plant"]
@@ -72,6 +75,7 @@
       "armorType": "structure",
       "footprint": [2, 2],
       "power": -10,
+      "sightRangeTiles": 6,
       "producesCategory": "infantry",
       "rallyOffset": [0, 2],
       "prerequisites": ["power_plant"]
@@ -84,6 +88,7 @@
       "armorType": "structure",
       "footprint": [3, 3],
       "power": -50,
+      "sightRangeTiles": 6,
       "producesCategory": "vehicle",
       "rallyOffset": [1, 3],
       "prerequisites": ["refinery"]
@@ -97,6 +102,7 @@
       "armorType": "structure",
       "footprint": [1, 1],
       "power": 0,
+      "sightRangeTiles": 7,
       "attackRangeMilli": 5000,
       "attackDamage": 20,
       "reloadTicks": 10,
@@ -113,6 +119,7 @@
       "armorType": "structure",
       "footprint": [1, 1],
       "power": -25,
+      "sightRangeTiles": 8,
       "attackRangeMilli": 6500,
       "attackDamage": 45,
       "reloadTicks": 35,
@@ -131,6 +138,7 @@
       "armorType": "heavy",
       "speedMilliPerTick": 75,
       "radiusMilli": 420,
+      "sightRangeTiles": 6,
       "carryCapacity": 1000,
       "unloadTicks": 40,
       "prerequisites": ["refinery"]
@@ -144,6 +152,7 @@
       "armorType": "light",
       "speedMilliPerTick": 110,
       "radiusMilli": 380,
+      "sightRangeTiles": 7,
       "attackRangeMilli": 5000,
       "attackDamage": 35,
       "reloadTicks": 30,
@@ -159,6 +168,7 @@
       "armorType": "heavy",
       "speedMilliPerTick": 85,
       "radiusMilli": 420,
+      "sightRangeTiles": 7,
       "attackRangeMilli": 5500,
       "attackDamage": 55,
       "reloadTicks": 40,
@@ -174,6 +184,7 @@
       "armorType": "infantry",
       "speedMilliPerTick": 60,
       "radiusMilli": 200,
+      "sightRangeTiles": 6,
       "attackRangeMilli": 4000,
       "attackDamage": 15,
       "reloadTicks": 15,
@@ -189,6 +200,7 @@
       "armorType": "infantry",
       "speedMilliPerTick": 50,
       "radiusMilli": 200,
+      "sightRangeTiles": 7,
       "attackRangeMilli": 5500,
       "attackDamage": 40,
       "reloadTicks": 50,

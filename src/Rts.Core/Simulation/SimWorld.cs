@@ -2,6 +2,7 @@ using Rts.Core.Math;
 using Rts.Core.Progression;
 using Rts.Core.Rules;
 using Rts.Core.Units;
+using Rts.Core.Vision;
 using Rts.Core.World;
 
 namespace Rts.Core.Simulation;
@@ -13,6 +14,7 @@ public sealed class SimWorld
 {
     private readonly Dictionary<int, PlayerState> _players = new();
     private readonly List<PlayerState> _orderedPlayers = new();
+    private readonly Dictionary<int, VisibilityGrid> _visibilityByPlayer = new();
     private readonly List<BuildingEntity> _buildings = new();
     private readonly List<UnitEntity> _units = new();
     private readonly List<ISimCommand> _tickCommands = new();
@@ -24,6 +26,8 @@ public sealed class SimWorld
     private readonly SpatialHash _spatialHash;
     private int _nextEntityId = 1;
     private long _commandsProcessedCount;
+    private bool _visionDirty = true;
+    private int _lastVisionTopologyVersion = -1;
 
     public RulesDatabase Rules { get; }
     public SimRng Rng { get; }
@@ -53,7 +57,33 @@ public sealed class SimWorld
             var player = new PlayerState(id, rules.Sim.StartingCredits);
             _players[id] = player;
             _orderedPlayers.Add(player);
+            _visibilityByPlayer[id] = new VisibilityGrid(mapWidth, mapHeight);
         }
+    }
+
+    public VisibilityGrid GetVisibility(int playerId)
+    {
+        EnsureVisionCurrent();
+        if (!_visibilityByPlayer.TryGetValue(playerId, out var grid))
+        {
+            throw new KeyNotFoundException($"Unknown player ID {playerId}.");
+        }
+        return grid;
+    }
+
+    private void EnsureVisionCurrent()
+    {
+        if (_visionDirty || _lastVisionTopologyVersion != Map.TopologyVersion)
+        {
+            RefreshVision();
+        }
+    }
+
+    private void RefreshVision()
+    {
+        VisionSystem.UpdateAll(_orderedPlayers, _visibilityByPlayer, _units, _buildings, Map, Rules.Sim.MilliPerTile);
+        _visionDirty = false;
+        _lastVisionTopologyVersion = Map.TopologyVersion;
     }
 
     public int AllocateEntityId()
@@ -115,6 +145,7 @@ public sealed class SimWorld
             SpawnUnitDirect(playerId, def.SpawnsUnitOnPlace, spawnTile);
         }
 
+        _visionDirty = true;
         return building;
     }
 
@@ -132,6 +163,7 @@ public sealed class SimWorld
         var unit = new UnitEntity(id, player.PlayerId, defId, def, pos);
         _units.Add(unit);
         player.HasOwnedUnit = true;
+        _visionDirty = true;
         return unit;
     }
 
@@ -201,6 +233,8 @@ public sealed class SimWorld
     {
         _lastTickAttacks.Clear();
 
+        EnsureVisionCurrent();
+
         _tickCommands.Clear();
         CommandQueue.DrainInto(_tickCommands);
 
@@ -236,18 +270,21 @@ public sealed class SimWorld
             }
         }
 
+        EnsureVisionCurrent();
+
         _spatialHash.Rebuild(_units);
 
         CombatSystem.StepCombat(
             _units, _buildings, Map, _pathfinder, Rules, _scratchWaypoints, _lastTickAttacks,
-            _spatialHash, _scratchNeighbors);
+            _spatialHash, _scratchNeighbors, _visibilityByPlayer);
 
         int milliPerTile = Rules.Sim.MilliPerTile;
         for (int i = 0; i < _orderedPlayers.Count; i++)
         {
+            var player = _orderedPlayers[i];
             TurretSystem.StepTurrets(
-                _orderedPlayers[i], _buildings, _units, milliPerTile, _lastTickAttacks,
-                _spatialHash, _scratchNeighbors);
+                player, _buildings, _units, milliPerTile, _lastTickAttacks,
+                _spatialHash, _scratchNeighbors, _visibilityByPlayer[player.PlayerId]);
         }
 
         for (int i = 0; i < _units.Count; i++)
@@ -266,6 +303,8 @@ public sealed class SimWorld
             // Defeat destroys the loser's leftover units.
             SweepDestroyedEntities();
         }
+
+        RefreshVision();
 
         CurrentTick++;
     }
@@ -359,6 +398,7 @@ public sealed class SimWorld
                 if (FindOwnedBuilding(player, sell.BuildingId) is { } toSell)
                 {
                     BaseManagement.Sell(player, toSell, Rules);
+                    _visionDirty = true;
                 }
                 break;
 
@@ -393,7 +433,7 @@ public sealed class SimWorld
                 break;
 
             case AttackTargetCommand a:
-                CombatSystem.IssueAttackCommand(a, _units, _buildings);
+                CombatSystem.IssueAttackCommand(a, _units, _buildings, Rules, Rules.Sim.MilliPerTile, _visibilityByPlayer);
                 break;
         }
     }
@@ -454,90 +494,26 @@ public sealed class SimWorld
     }
 
     /// <summary>
-    /// Builds an immutable read-only snapshot of the current simulation state.
+    /// Builds an immutable omniscient read-only snapshot of the current simulation state.
     /// </summary>
     public SimSnapshot CreateSnapshot()
     {
         var playerSnapshots = new List<PlayerSnapshot>(_orderedPlayers.Count);
         for (int i = 0; i < _orderedPlayers.Count; i++)
         {
-            var p = _orderedPlayers[i];
-            var availableBuildings = new List<TechItemSnapshot>();
-            bool hasBuildRadius = ProductionQueue.HasBuildRadiusProvider(p.PlayerId, _buildings);
-            foreach (string id in Rules.BuildingIds)
-            {
-                var def = Rules.GetBuilding(id);
-                if (def.ProvidesBuildRadius) continue;
-                bool unlocked = hasBuildRadius && ProductionQueue.HasPrerequisites(p.PlayerId, def.Prerequisites, _buildings);
-                availableBuildings.Add(new TechItemSnapshot(id, def.DisplayName, def.Cost, def.Power, unlocked,
-                    ProductionQueue.TabForBuilding(def)));
-            }
-
-            var availableUnits = new List<TechItemSnapshot>();
-            foreach (string id in Rules.UnitIds)
-            {
-                var def = Rules.GetUnit(id);
-                bool hasProducer = ProductionQueue.FindProducerBuilding(p.PlayerId, def.Category, _buildings) is not null;
-                bool unlocked = hasProducer && ProductionQueue.HasPrerequisites(p.PlayerId, def.Prerequisites, _buildings);
-                availableUnits.Add(new TechItemSnapshot(id, def.DisplayName, def.Cost, 0, unlocked,
-                    ProductionQueue.TabForUnitCategory(def.Category)));
-            }
-
-            playerSnapshots.Add(new PlayerSnapshot(
-                p.PlayerId,
-                p.Credits,
-                p.PowerProduced,
-                p.PowerConsumed,
-                p.IsLowPower,
-                SnapshotQueue(p.BuildingQueue),
-                SnapshotQueue(p.VehicleQueue),
-                availableBuildings,
-                availableUnits,
-                SnapshotQueue(p.InfantryQueue),
-                p.IsDefeated,
-                SnapshotQueue(p.DefenseQueue)));
+            playerSnapshots.Add(CreateFullPlayerSnapshot(_orderedPlayers[i]));
         }
 
         var buildingSnapshots = new List<BuildingSnapshot>(_buildings.Count);
         for (int i = 0; i < _buildings.Count; i++)
         {
-            var b = _buildings[i];
-            buildingSnapshots.Add(new BuildingSnapshot(
-                b.Id,
-                b.OwnerId,
-                b.DefId,
-                b.OriginTile,
-                b.Def.Footprint,
-                b.Hp,
-                b.MaxHp,
-                b.Def.ProvidesBuildRadius,
-                b.IsRepairing,
-                b.IsRepairPausedNoCredits,
-                b.Def.ProducesCategory is not null,
-                b.IsPrimary,
-                b.RallyPoint,
-                b.Def.IsArmed,
-                b.Def.IsArmed && TurretSystem.IsOnline(b, GetPlayer(b.OwnerId)),
-                b.TargetEntityId));
+            buildingSnapshots.Add(CreateFullBuildingSnapshot(_buildings[i]));
         }
 
         var unitSnapshots = new List<UnitSnapshot>(_units.Count);
         for (int i = 0; i < _units.Count; i++)
         {
-            var u = _units[i];
-            unitSnapshots.Add(new UnitSnapshot(
-                u.Id,
-                u.OwnerId,
-                u.DefId,
-                u.PrevPos,
-                u.Pos,
-                u.Hp,
-                u.MaxHp,
-                u.Harvester?.State,
-                u.Harvester?.Cargo ?? 0,
-                u.Def.CarryCapacity,
-                u.Combat?.TargetEntityId,
-                u.Combat?.AttackMoveGoal));
+            unitSnapshots.Add(CreateFullUnitSnapshot(_units[i]));
         }
 
         var oreTiles = new List<OreTileSnapshot>();
@@ -568,6 +544,250 @@ public sealed class SimWorld
             new MatchSnapshot(Match.Phase, Match.WinnerPlayerId, Match.EndedAtTick));
     }
 
+    /// <summary>
+    /// Builds an immutable fog-filtered snapshot for <paramref name="viewerPlayerId"/> without leaking
+    /// hidden enemy units, unexplored ore, unseen attacks, or enemy economic/production internals.
+    /// </summary>
+    public SimSnapshot CreateSnapshotForPlayer(int viewerPlayerId)
+    {
+        _ = GetPlayer(viewerPlayerId);
+        EnsureVisionCurrent();
+        var viewerGrid = _visibilityByPlayer[viewerPlayerId];
+        int milliPerTile = Rules.Sim.MilliPerTile;
+
+        var playerSnapshots = new List<PlayerSnapshot>(_orderedPlayers.Count);
+        for (int i = 0; i < _orderedPlayers.Count; i++)
+        {
+            var p = _orderedPlayers[i];
+            playerSnapshots.Add(p.PlayerId == viewerPlayerId
+                ? CreateFullPlayerSnapshot(p)
+                : CreateRedactedPlayerSnapshot(p));
+        }
+
+        var buildingSnapshots = new List<BuildingSnapshot>(_buildings.Count + viewerGrid.RememberedBuildings.Count);
+        var visibleEnemyBuildingIds = new HashSet<int>();
+        for (int i = 0; i < _buildings.Count; i++)
+        {
+            var b = _buildings[i];
+            if (b.OwnerId == viewerPlayerId)
+            {
+                buildingSnapshots.Add(CreateFullBuildingSnapshot(b));
+            }
+            else if (VisionSystem.IsBuildingVisibleTo(viewerPlayerId, viewerGrid, b))
+            {
+                visibleEnemyBuildingIds.Add(b.Id);
+                buildingSnapshots.Add(new BuildingSnapshot(
+                    b.Id,
+                    b.OwnerId,
+                    b.DefId,
+                    b.OriginTile,
+                    b.Def.Footprint,
+                    b.Hp,
+                    b.MaxHp,
+                    b.Def.ProvidesBuildRadius,
+                    IsRepairing: false,
+                    IsRepairPausedNoCredits: false,
+                    IsProducer: b.Def.ProducesCategory is not null,
+                    IsPrimary: false,
+                    RallyPoint: null,
+                    IsArmed: b.Def.IsArmed,
+                    IsWeaponOnline: false,
+                    TargetEntityId: null,
+                    IsRemembered: false));
+            }
+        }
+
+        var remembered = viewerGrid.RememberedBuildings;
+        for (int i = 0; i < remembered.Count; i++)
+        {
+            var r = remembered[i];
+            if (!visibleEnemyBuildingIds.Contains(r.Id))
+            {
+                buildingSnapshots.Add(new BuildingSnapshot(
+                    r.Id,
+                    r.OwnerId,
+                    r.DefId,
+                    r.OriginTile,
+                    r.Footprint,
+                    r.Hp,
+                    r.MaxHp,
+                    r.ProvidesBuildRadius,
+                    IsRepairing: false,
+                    IsRepairPausedNoCredits: false,
+                    IsProducer: r.IsProducer,
+                    IsPrimary: false,
+                    RallyPoint: null,
+                    IsArmed: r.IsArmed,
+                    IsWeaponOnline: false,
+                    TargetEntityId: null,
+                    IsRemembered: true));
+            }
+        }
+
+        var unitSnapshots = new List<UnitSnapshot>(_units.Count);
+        for (int i = 0; i < _units.Count; i++)
+        {
+            var u = _units[i];
+            if (u.OwnerId == viewerPlayerId)
+            {
+                unitSnapshots.Add(CreateFullUnitSnapshot(u));
+            }
+            else if (VisionSystem.IsUnitVisibleTo(viewerPlayerId, viewerGrid, u, milliPerTile))
+            {
+                unitSnapshots.Add(new UnitSnapshot(
+                    u.Id,
+                    u.OwnerId,
+                    u.DefId,
+                    u.PrevPos,
+                    u.Pos,
+                    u.Hp,
+                    u.MaxHp,
+                    u.Harvester?.State,
+                    u.Harvester?.Cargo ?? 0,
+                    u.Def.CarryCapacity,
+                    TargetEntityId: null,
+                    AttackMoveGoal: null));
+            }
+        }
+
+        var oreTiles = new List<OreTileSnapshot>();
+        for (int y = 0; y < Map.Height; y++)
+        {
+            for (int x = 0; x < Map.Width; x++)
+            {
+                var tile = new Int2(x, y);
+                if (!viewerGrid.IsExplored(tile))
+                {
+                    continue;
+                }
+                int amount = Map.GetOre(tile);
+                if (amount > 0)
+                {
+                    oreTiles.Add(new OreTileSnapshot(tile, amount, Map.MaxOrePerTile));
+                }
+            }
+        }
+
+        var visibleAttacks = new List<AttackEventSnapshot>(_lastTickAttacks.Count);
+        for (int i = 0; i < _lastTickAttacks.Count; i++)
+        {
+            var atk = _lastTickAttacks[i];
+            if (atk.AttackerOwnerId == viewerPlayerId ||
+                viewerGrid.IsVisible(atk.FromPos.ToTile(milliPerTile)) ||
+                viewerGrid.IsVisible(atk.ToPos.ToTile(milliPerTile)))
+            {
+                visibleAttacks.Add(atk);
+            }
+        }
+
+        var visibility = new VisibilitySnapshot(Map.Width, Map.Height, viewerGrid.CopyStates());
+
+        return new SimSnapshot(
+            CurrentTick,
+            Map.Width,
+            Map.Height,
+            milliPerTile,
+            Rules.Sim.BuildRadiusTiles,
+            playerSnapshots,
+            buildingSnapshots,
+            unitSnapshots,
+            oreTiles,
+            visibleAttacks,
+            new MatchSnapshot(Match.Phase, Match.WinnerPlayerId, Match.EndedAtTick),
+            viewerPlayerId,
+            visibility);
+    }
+
+    private PlayerSnapshot CreateFullPlayerSnapshot(PlayerState p)
+    {
+        var availableBuildings = new List<TechItemSnapshot>();
+        bool hasBuildRadius = ProductionQueue.HasBuildRadiusProvider(p.PlayerId, _buildings);
+        foreach (string id in Rules.BuildingIds)
+        {
+            var def = Rules.GetBuilding(id);
+            if (def.ProvidesBuildRadius) continue;
+            bool unlocked = hasBuildRadius && ProductionQueue.HasPrerequisites(p.PlayerId, def.Prerequisites, _buildings);
+            availableBuildings.Add(new TechItemSnapshot(id, def.DisplayName, def.Cost, def.Power, unlocked,
+                ProductionQueue.TabForBuilding(def)));
+        }
+
+        var availableUnits = new List<TechItemSnapshot>();
+        foreach (string id in Rules.UnitIds)
+        {
+            var def = Rules.GetUnit(id);
+            bool hasProducer = ProductionQueue.FindProducerBuilding(p.PlayerId, def.Category, _buildings) is not null;
+            bool unlocked = hasProducer && ProductionQueue.HasPrerequisites(p.PlayerId, def.Prerequisites, _buildings);
+            availableUnits.Add(new TechItemSnapshot(id, def.DisplayName, def.Cost, 0, unlocked,
+                ProductionQueue.TabForUnitCategory(def.Category)));
+        }
+
+        return new PlayerSnapshot(
+            p.PlayerId,
+            p.Credits,
+            p.PowerProduced,
+            p.PowerConsumed,
+            p.IsLowPower,
+            SnapshotQueue(p.BuildingQueue),
+            SnapshotQueue(p.VehicleQueue),
+            availableBuildings,
+            availableUnits,
+            SnapshotQueue(p.InfantryQueue),
+            p.IsDefeated,
+            SnapshotQueue(p.DefenseQueue));
+    }
+
+    private static PlayerSnapshot CreateRedactedPlayerSnapshot(PlayerState p) =>
+        new(
+            p.PlayerId,
+            0,
+            0,
+            0,
+            false,
+            EmptyQueueSnapshot(ProductionTab.Buildings),
+            EmptyQueueSnapshot(ProductionTab.Vehicles),
+            Array.Empty<TechItemSnapshot>(),
+            Array.Empty<TechItemSnapshot>(),
+            EmptyQueueSnapshot(ProductionTab.Infantry),
+            p.IsDefeated,
+            EmptyQueueSnapshot(ProductionTab.Defenses));
+
+    private static ProductionQueueSnapshot EmptyQueueSnapshot(ProductionTab tab) =>
+        new(tab, null, 0, 0, false, false, Array.Empty<string>());
+
+    private BuildingSnapshot CreateFullBuildingSnapshot(BuildingEntity b) =>
+        new(
+            b.Id,
+            b.OwnerId,
+            b.DefId,
+            b.OriginTile,
+            b.Def.Footprint,
+            b.Hp,
+            b.MaxHp,
+            b.Def.ProvidesBuildRadius,
+            b.IsRepairing,
+            b.IsRepairPausedNoCredits,
+            b.Def.ProducesCategory is not null,
+            b.IsPrimary,
+            b.RallyPoint,
+            b.Def.IsArmed,
+            b.Def.IsArmed && TurretSystem.IsOnline(b, GetPlayer(b.OwnerId)),
+            b.TargetEntityId);
+
+    private static UnitSnapshot CreateFullUnitSnapshot(UnitEntity u) =>
+        new(
+            u.Id,
+            u.OwnerId,
+            u.DefId,
+            u.PrevPos,
+            u.Pos,
+            u.Hp,
+            u.MaxHp,
+            u.Harvester?.State,
+            u.Harvester?.Cargo ?? 0,
+            u.Def.CarryCapacity,
+            u.Combat?.TargetEntityId,
+            u.Combat?.AttackMoveGoal);
+
     private static ProductionQueueSnapshot SnapshotQueue(ProductionQueue q)
     {
         if (q.Active is null)
@@ -590,6 +810,8 @@ public sealed class SimWorld
     /// </summary>
     public ulong ComputeStateHash()
     {
+        EnsureVisionCurrent();
+
         const ulong offsetBasis = 14695981039346656037UL;
         const ulong prime = 1099511628211UL;
 
@@ -674,6 +896,33 @@ public sealed class SimWorld
             hash = MixInt(hash, player.IsDefeated ? 1 : 0);
             hash = MixInt(hash, player.HasOwnedBuilding ? 1 : 0);
             hash = MixInt(hash, player.HasOwnedUnit ? 1 : 0);
+
+            var grid = _visibilityByPlayer[player.PlayerId];
+            var states = grid.RawStates;
+            for (int i = 0; i < states.Length; i++)
+            {
+                hash ^= states[i];
+                hash *= prime;
+            }
+
+            var remembered = grid.RememberedBuildings;
+            hash = MixInt(hash, remembered.Count);
+            for (int i = 0; i < remembered.Count; i++)
+            {
+                var r = remembered[i];
+                hash = MixInt(hash, r.Id);
+                hash = MixInt(hash, r.OwnerId);
+                hash = MixString(hash, r.DefId);
+                hash = MixInt(hash, r.OriginTile.X);
+                hash = MixInt(hash, r.OriginTile.Y);
+                hash = MixInt(hash, r.Footprint.X);
+                hash = MixInt(hash, r.Footprint.Y);
+                hash = MixInt(hash, r.Hp);
+                hash = MixInt(hash, r.MaxHp);
+                hash = MixInt(hash, r.ProvidesBuildRadius ? 1 : 0);
+                hash = MixInt(hash, r.IsProducer ? 1 : 0);
+                hash = MixInt(hash, r.IsArmed ? 1 : 0);
+            }
         }
 
         hash = MixInt(hash, (int)Match.Phase);
@@ -731,10 +980,25 @@ public sealed class SimWorld
                 hash = MixTile(hash, c.AttackMoveGoal);
                 hash = MixInt(hash, c.IsAttackMovePaused ? 1 : 0);
                 hash = MixInt(hash, c.AttackMoveUseFlowField ? 1 : 0);
+                hash = MixTile(hash, c.LastKnownTargetTile);
+                hash = MixInt(hash, c.TargetIsBuilding ? 1 : 0);
+                hash = MixInt(hash, c.IsPursuingLastKnownTile ? 1 : 0);
             }
         }
 
         hash = MixLong(hash, Map.GetTotalOre());
+        hash = MixInt(hash, Map.OpaqueTileCount);
+        if (Map.HasOpaqueTerrain)
+        {
+            var opaque = Map.TerrainOpaqueSpan;
+            for (int i = 0; i < opaque.Length; i++)
+            {
+                if (opaque[i])
+                {
+                    hash = MixInt(hash, i);
+                }
+            }
+        }
 
         return hash;
     }

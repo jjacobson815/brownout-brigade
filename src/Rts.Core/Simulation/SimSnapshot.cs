@@ -1,5 +1,6 @@
 using Rts.Core.Math;
 using Rts.Core.Units;
+using Rts.Core.Vision;
 
 namespace Rts.Core.Simulation;
 
@@ -55,7 +56,8 @@ public sealed record BuildingSnapshot(
     Int2? RallyPoint,
     bool IsArmed,
     bool IsWeaponOnline,
-    int? TargetEntityId);
+    int? TargetEntityId,
+    bool IsRemembered = false);
 
 public sealed record UnitSnapshot(
     int Id,
@@ -76,6 +78,17 @@ public sealed record OreTileSnapshot(
     int Amount,
     int MaxAmount);
 
+public sealed record VisibilitySnapshot(
+    int Width,
+    int Height,
+    IReadOnlyList<VisibilityState> States)
+{
+    public VisibilityState GetState(Int2 tile) =>
+        tile.X >= 0 && tile.X < Width && tile.Y >= 0 && tile.Y < Height
+            ? States[tile.Y * Width + tile.X]
+            : VisibilityState.Unexplored;
+}
+
 /// <summary>
 /// Immutable read-only simulation snapshot for presentation layers (Godot) and test assertions.
 /// </summary>
@@ -90,7 +103,9 @@ public sealed record SimSnapshot(
     IReadOnlyList<UnitSnapshot> Units,
     IReadOnlyList<OreTileSnapshot> OreTiles,
     IReadOnlyList<AttackEventSnapshot> RecentAttacks,
-    MatchSnapshot Match)
+    MatchSnapshot Match,
+    int? ViewerPlayerId = null,
+    VisibilitySnapshot? Visibility = null)
 {
     public PlayerSnapshot? GetPlayer(int playerId)
     {

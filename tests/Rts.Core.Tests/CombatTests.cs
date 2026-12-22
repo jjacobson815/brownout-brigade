@@ -54,14 +54,14 @@ public sealed class CombatTests
         var world = new SimWorld(rules, seed: 21);
 
         var p1Tank = world.SpawnUnitDirect(1, "light_tank", new Int2(5, 5));
-        var p2Tank = world.SpawnUnitDirect(2, "light_tank", new Int2(20, 5));
+        var p2Tank = world.SpawnUnitDirect(2, "light_tank", new Int2(16, 5));
 
-        // First move P1 tank to (10, 5)
+        // First move P1 tank to (10, 5) — target at (16, 5) is visible (dist 6 <= sight 7) but out of weapon range (5).
         world.EnqueueCommand(new MoveUnitsCommand(1, [p1Tank.Id], new Int2(10, 5)));
         for (int i = 0; i < 60; i++) world.Step();
         Assert.Equal(new Int2(10, 5), p1Tank.Pos.ToTile(rules.Sim.MilliPerTile));
 
-        // Now issue AttackTargetCommand on out-of-range enemy tank at (20, 5)
+        // Now issue AttackTargetCommand on visible out-of-range enemy tank at (16, 5)
         world.EnqueueCommand(new AttackTargetCommand(1, [p1Tank.Id], p2Tank.Id));
         for (int i = 0; i < 500; i++)
         {

@@ -11,7 +11,7 @@ public sealed class MatchLifecycleTests
     {
         var world = new SimWorld(TestRules.Load());
         world.SpawnBuildingDirect(1, "conyard", new Int2(5, 5));
-        var tank = world.SpawnUnitDirect(1, "light_tank", new Int2(30, 40));
+        var tank = world.SpawnUnitDirect(1, "light_tank", new Int2(36, 40));
         var plant = world.SpawnBuildingDirect(2, "power_plant", new Int2(43, 40));
         var straggler = world.SpawnUnitDirect(2, "harvester", new Int2(10, 60));
 

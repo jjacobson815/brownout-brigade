@@ -40,12 +40,24 @@ public sealed class CombatState
     /// <summary>True when the active attack-move uses shared group flow-field navigation.</summary>
     public bool AttackMoveUseFlowField { get; internal set; }
 
+    /// <summary>Last observed tile of an explicit attack target, used to pursue into fog before dropping.</summary>
+    public Int2? LastKnownTargetTile { get; internal set; }
+
+    /// <summary>True when TargetEntityId refers to an enemy building (live or remembered in fog).</summary>
+    public bool TargetIsBuilding { get; internal set; }
+
+    /// <summary>True while pursuing a target's last-known tile after losing direct vision.</summary>
+    public bool IsPursuingLastKnownTile { get; internal set; }
+
     internal void ClearOrders()
     {
         TargetEntityId = null;
         AttackMoveGoal = null;
         IsAttackMovePaused = false;
         AttackMoveUseFlowField = false;
+        LastKnownTargetTile = null;
+        TargetIsBuilding = false;
+        IsPursuingLastKnownTile = false;
     }
 }
 

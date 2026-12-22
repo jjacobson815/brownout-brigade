@@ -403,6 +403,10 @@ public sealed class RulesDatabase
         {
             throw new RulesValidationException($"Building '{id}' maxHp must be positive (got {dto.MaxHp}).");
         }
+        if (dto.SightRangeTiles <= 0)
+        {
+            throw new RulesValidationException($"Building '{id}' sightRangeTiles must be positive (got {dto.SightRangeTiles}).");
+        }
         if (dto.Footprint is null || dto.Footprint.Length != 2 || dto.Footprint[0] <= 0 || dto.Footprint[1] <= 0)
         {
             throw new RulesValidationException($"Building '{id}' footprint must be a 2-element array of positive integers.");
@@ -457,7 +461,8 @@ public sealed class RulesDatabase
             dto.ReloadTicks,
             warhead,
             dto.RequiresPower,
-            category);
+            category,
+            dto.SightRangeTiles);
     }
 
     private static UnitDef ValidateUnit(
@@ -498,6 +503,10 @@ public sealed class RulesDatabase
         {
             throw new RulesValidationException($"Unit '{id}' radiusMilli must be positive (got {dto.RadiusMilli}).");
         }
+        if (dto.SightRangeTiles <= 0)
+        {
+            throw new RulesValidationException($"Unit '{id}' sightRangeTiles must be positive (got {dto.SightRangeTiles}).");
+        }
         if (dto.CarryCapacity < 0)
         {
             throw new RulesValidationException($"Unit '{id}' carryCapacity cannot be negative (got {dto.CarryCapacity}).");
@@ -535,7 +544,8 @@ public sealed class RulesDatabase
             dto.ReloadTicks,
             prereqs.ToArray(),
             armorType,
-            warhead);
+            warhead,
+            dto.SightRangeTiles);
     }
 
     private static Int2? ParseOptionalOffset(int[]? values, string label)
@@ -636,6 +646,7 @@ public sealed class RulesDatabase
         public int MaxHp { get; set; }
         public int[]? Footprint { get; set; }
         public int Power { get; set; }
+        public int SightRangeTiles { get; set; }
         public bool ProvidesBuildRadius { get; set; }
         public string? SpawnsUnitOnPlace { get; set; }
         public int[]? DockOffset { get; set; }
@@ -660,6 +671,7 @@ public sealed class RulesDatabase
         public int MaxHp { get; set; }
         public int SpeedMilliPerTick { get; set; }
         public int RadiusMilli { get; set; }
+        public int SightRangeTiles { get; set; }
         public string? ArmorType { get; set; }
         public string? Warhead { get; set; }
         public int CarryCapacity { get; set; }

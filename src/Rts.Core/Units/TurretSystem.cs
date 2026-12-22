@@ -1,5 +1,6 @@
 using Rts.Core.Math;
 using Rts.Core.Simulation;
+using Rts.Core.Vision;
 using Rts.Core.World;
 
 namespace Rts.Core.Units;
@@ -22,7 +23,8 @@ public static class TurretSystem
         int milliPerTile,
         List<AttackEventSnapshot> tickAttacks,
         SpatialHash? spatialHash = null,
-        List<UnitEntity>? scratchNeighbors = null)
+        List<UnitEntity>? scratchNeighbors = null,
+        VisibilityGrid? ownerVisibility = null)
     {
         for (int i = 0; i < buildings.Count; i++)
         {
@@ -38,7 +40,7 @@ public static class TurretSystem
             }
 
             var target = IsOnline(turret, owner)
-                ? FindNearestTarget(turret, units, milliPerTile, spatialHash, scratchNeighbors)
+                ? FindNearestTarget(turret, units, milliPerTile, spatialHash, scratchNeighbors, ownerVisibility)
                 : null;
             turret.TargetEntityId = target?.Id;
 
@@ -60,7 +62,8 @@ public static class TurretSystem
         IReadOnlyList<UnitEntity> units,
         int milliPerTile,
         SpatialHash? spatialHash,
-        List<UnitEntity>? scratchNeighbors)
+        List<UnitEntity>? scratchNeighbors,
+        VisibilityGrid? ownerVisibility)
     {
         IReadOnlyList<UnitEntity> candidates;
         if (spatialHash is not null && scratchNeighbors is not null)
@@ -88,6 +91,11 @@ public static class TurretSystem
             if (candidate.IsDestroyed ||
                 candidate.OwnerId == turret.OwnerId ||
                 turret.Def.DamageAgainst(candidate.Def.ArmorType) == 0)
+            {
+                continue;
+            }
+
+            if (ownerVisibility is not null && !VisionSystem.IsUnitVisibleTo(turret.OwnerId, ownerVisibility, candidate, milliPerTile))
             {
                 continue;
             }

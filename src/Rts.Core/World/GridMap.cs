@@ -9,12 +9,17 @@ namespace Rts.Core.World;
 public sealed class GridMap
 {
     private readonly bool[] _terrainBlocked;
+    private readonly bool[] _terrainOpaque;
     private readonly int[] _buildingOccupancy;
     private readonly int[] _oreAmount;
+    private int _opaqueTileCount;
 
     public int Width { get; }
     public int Height { get; }
     public int MaxOrePerTile { get; }
+    public bool HasOpaqueTerrain => _opaqueTileCount > 0;
+    public int OpaqueTileCount => _opaqueTileCount;
+    public ReadOnlySpan<bool> TerrainOpaqueSpan => _terrainOpaque;
 
     /// <summary>
     /// Monotonically incremented whenever terrain or building passability changes, used to invalidate flow-field caches.
@@ -32,6 +37,7 @@ public sealed class GridMap
         MaxOrePerTile = maxOrePerTile;
         int count = width * height;
         _terrainBlocked = new bool[count];
+        _terrainOpaque = new bool[count];
         _buildingOccupancy = new int[count];
         _oreAmount = new int[count];
     }
@@ -55,6 +61,23 @@ public sealed class GridMap
         if (_terrainBlocked[idx] != blocked)
         {
             _terrainBlocked[idx] = blocked;
+            TopologyVersion++;
+        }
+    }
+
+    public bool IsTerrainOpaque(Int2 tile) => InBounds(tile) && _terrainOpaque[ToIndex(tile)];
+
+    public void SetTerrainOpaque(Int2 tile, bool opaque)
+    {
+        if (!InBounds(tile))
+        {
+            throw new ArgumentOutOfRangeException(nameof(tile), $"Tile {tile} is outside map bounds.");
+        }
+        int idx = ToIndex(tile);
+        if (_terrainOpaque[idx] != opaque)
+        {
+            _terrainOpaque[idx] = opaque;
+            _opaqueTileCount += opaque ? 1 : -1;
             TopologyVersion++;
         }
     }

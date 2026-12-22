@@ -38,6 +38,17 @@ public sealed class RulesDatabaseTests
         Assert.Equal(5000, tank.AttackRangeMilli);
         Assert.Equal(35, tank.AttackDamage);
         Assert.Equal(30, tank.ReloadTicks);
+        Assert.Equal(7, tank.SightRangeTiles);
+
+        foreach (var b in db.Buildings.Values)
+        {
+            Assert.True(b.SightRangeTiles > 0, $"Building '{b.Id}' should have positive sightRangeTiles.");
+        }
+
+        foreach (var u in db.Units.Values)
+        {
+            Assert.True(u.SightRangeTiles > 0, $"Unit '{u.Id}' should have positive sightRangeTiles.");
+        }
     }
 
     [Fact]
@@ -86,5 +97,26 @@ public sealed class RulesDatabaseTests
         var ex = Assert.Throws<RulesValidationException>(() => RulesDatabase.LoadFromJson(json));
         Assert.Contains("spawnsUnitOnPlace", ex.Message);
         Assert.Contains("ufo", ex.Message);
+    }
+
+    [Fact]
+    public void LoadFromJson_MissingBuildingSightRange_ThrowsDescriptiveException()
+    {
+        string json = File.ReadAllText(GetRulesPath())
+            .Replace("\"sightRangeTiles\": 8,", "");
+
+        var ex = Assert.Throws<RulesValidationException>(() => RulesDatabase.LoadFromJson(json));
+        Assert.Contains("sightRangeTiles", ex.Message);
+    }
+
+    [Fact]
+    public void LoadFromJson_NonPositiveUnitSightRange_ThrowsDescriptiveException()
+    {
+        string json = File.ReadAllText(GetRulesPath())
+            .Replace("\"sightRangeTiles\": 6,\n      \"attackRangeMilli\": 4000", "\"sightRangeTiles\": 0,\n      \"attackRangeMilli\": 4000")
+            .Replace("\"sightRangeTiles\": 6,\r\n      \"attackRangeMilli\": 4000", "\"sightRangeTiles\": 0,\r\n      \"attackRangeMilli\": 4000");
+
+        var ex = Assert.Throws<RulesValidationException>(() => RulesDatabase.LoadFromJson(json));
+        Assert.Contains("sightRangeTiles", ex.Message);
     }
 }

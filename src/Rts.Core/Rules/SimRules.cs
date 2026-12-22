@@ -101,7 +101,8 @@ public sealed record BuildingDef(
     int ReloadTicks,
     WarheadDef? Warhead,
     bool RequiresPower,
-    string Category = BuildingCategories.Base)
+    string Category = BuildingCategories.Base,
+    int SightRangeTiles = 6)
 {
     public bool IsArmed => AttackDamage > 0;
 
@@ -125,7 +126,8 @@ public sealed record UnitDef(
     int ReloadTicks,
     IReadOnlyList<string> Prerequisites,
     string ArmorType,
-    WarheadDef? Warhead)
+    WarheadDef? Warhead,
+    int SightRangeTiles = 6)
 {
     public bool IsArmed => AttackDamage > 0;
 
