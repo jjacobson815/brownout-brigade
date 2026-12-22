@@ -349,8 +349,9 @@ public static class CombatSystem
                         }
                         else
                         {
-                            // Unit target moved out of vision or died.
-                            bool diedInSight = targetUnit is null &&
+                            // Unit target moved out of vision or died. Once it is in fog its death must not show, so
+                            // a unit already chasing the last known tile carries on regardless.
+                            bool diedInSight = targetUnit is null && !combat.IsPursuingLastKnownTile &&
                                                (combat.LastKnownTargetTile is not { } lt || ownerGrid.IsVisible(lt));
                             targetUnit = null;
                             targetBuilding = null;

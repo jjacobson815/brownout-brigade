@@ -193,4 +193,21 @@ public sealed class CombatVisionTests
         Assert.False(tank.HasPath);
         Assert.True(tank.Pos.ToTile(rules.Sim.MilliPerTile).X >= 17);
     }
+
+    [Fact]
+    public void ChasingATargetThatDiesInFog_DoesNotStopEarly()
+    {
+        var world = new SimWorld(TestRules.Load());
+        var tank = world.SpawnUnitDirect(1, "light_tank", new Int2(20, 20));
+        var target = world.SpawnUnitDirect(2, "harvester", new Int2(26, 20));
+        world.EnqueueCommand(new AttackTargetCommand(1, [tank.Id], target.Id));
+        world.Step();
+        target.Teleport(new Int2(60, 60));
+        world.Step();
+        Assert.True(tank.Combat!.IsPursuingLastKnownTile);
+
+        target.Damage(target.Hp);
+        world.Run(3);
+        Assert.True(tank.Combat.IsPursuingLastKnownTile, "Stopping would tell the owner that the hidden target died.");
+    }
 }

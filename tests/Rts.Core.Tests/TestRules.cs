@@ -1,3 +1,4 @@
+using Rts.Core.Math;
 using Rts.Core.Rules;
 using Rts.Core.Simulation;
 using Rts.Core.Units;
@@ -38,4 +39,10 @@ internal static class TestRules
     public static void Damage(this BuildingEntity building, int amount) => building.Hp -= amount;
 
     public static void Damage(this UnitEntity unit, int amount) => unit.Hp -= amount;
+
+    public static void Teleport(this UnitEntity unit, Int2 tile)
+    {
+        unit.Pos = MilliPos.FromTileCenter(tile, 1000);
+        unit.PrevPos = unit.Pos;
+    }
 }
