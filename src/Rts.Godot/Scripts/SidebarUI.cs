@@ -29,6 +29,8 @@ public partial class SidebarUI : PanelContainer
     private Button _repairBtn = null!;
     private Button _sellBtn = null!;
     private Button _primaryBtn = null!;
+    private Button _fullScreenBtn = null!;
+    private DisplaySettings _display = null!;
     private GridContainer _grid = null!;
     private Label _hintLabel = null!;
 
@@ -38,6 +40,7 @@ public partial class SidebarUI : PanelContainer
     public override void _Ready()
     {
         _sim = GetTree().Root.GetNode<SimDriver>("Main");
+        _display = _sim.GetNode<DisplaySettings>("DisplaySettings");
         BuildLayout();
     }
 
@@ -163,6 +166,11 @@ public partial class SidebarUI : PanelContainer
         };
         _hintLabel.AddThemeFontSizeOverride("font_size", 11);
         mainCol.AddChild(_hintLabel);
+
+        _fullScreenBtn = CreateRowButton("Full Screen (F11)", toggle: true);
+        _fullScreenBtn.SizeFlagsVertical = SizeFlags.ShrinkEnd;
+        _fullScreenBtn.Toggled += _display.SetFullScreen;
+        mainCol.AddChild(_fullScreenBtn);
     }
 
     private void SwitchTab(ProductionTab tab)
@@ -202,6 +210,7 @@ public partial class SidebarUI : PanelContainer
 
     private void UpdateTools()
     {
+        _fullScreenBtn.SetPressedNoSignal(_display.IsFullScreen);
         _repairBtn.SetPressedNoSignal(_sim.CursorMode == CursorMode.Repair);
         _sellBtn.SetPressedNoSignal(_sim.CursorMode == CursorMode.Sell);
         _primaryBtn.Disabled = _sim.SelectedBuilding is not { IsProducer: true, IsPrimary: false };

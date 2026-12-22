@@ -102,6 +102,7 @@ To grow the vertical slice into a complete, replayable RA2-style skirmish game, 
 | **WASD / Arrows / Screen Edges / Mid-Drag** | Pan 45° orthographic camera (WASD only while no units are selected) | Minimap click-to-pan |
 | **Mouse Wheel** | Cursor-anchored orthographic zoom | — |
 | **Space / Home** | Snap camera to home base | — |
+| **F11 / Alt+Enter / Sidebar Full Screen** | Borderless full screen, remembered between launches. The UI scales with the window | — |
 | **F10** | Free or trap the mouse. Trapped inside the window by default, and always free while another window has focus | — |
 | **Left-Click (own unit / building) / Drag** | Single select or green box-select. The box is anchored to the map; an empty one keeps the selection | Double-click select same type; `Ctrl+1..9` / `1..9` control groups |
 | **Left-Click (Ground / Enemy)** | `MoveUnitsCommand` (green cursor) / `AttackTargetCommand` (red cursor, only on enemies the selection can hurt); sets the rally point when a producer is selected | — |
