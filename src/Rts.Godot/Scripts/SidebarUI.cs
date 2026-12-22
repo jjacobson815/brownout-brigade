@@ -338,7 +338,11 @@ public partial class SidebarUI : PanelContainer
 
             var btn = new Button
             {
-                CustomMinimumSize = new Vector2(80, 72),
+                CustomMinimumSize = new Vector2(80, 124),
+                Icon = ModelLibrary.Icon(item.DefId),
+                ExpandIcon = true,
+                IconAlignment = HorizontalAlignment.Center,
+                VerticalIconAlignment = VerticalAlignment.Top,
                 SizeFlagsHorizontal = SizeFlags.ExpandFill,
                 AutowrapMode = TextServer.AutowrapMode.WordSmart,
                 FocusMode = FocusModeEnum.None,
@@ -371,6 +375,8 @@ public partial class SidebarUI : PanelContainer
                 AnchorBottom = 0.25f
             };
             statusLabel.AddThemeFontSizeOverride("font_size", 11);
+            statusLabel.AddThemeConstantOverride("outline_size", 6);
+            statusLabel.AddThemeColorOverride("font_outline_color", Colors.Black);
             btn.AddChild(statusLabel);
 
             string defId = item.DefId;

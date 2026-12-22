@@ -18,7 +18,7 @@ public enum CursorMode
 
 /// <summary>
 /// Thin Godot view/input adapter that drives SimWorld at a fixed 20 Hz tick,
-/// interpolates unit transforms, and renders graybox 3D visuals from SimSnapshot.
+/// interpolates unit transforms, and renders 3D models from SimSnapshot.
 /// </summary>
 public partial class SimDriver : Node3D
 {
@@ -48,8 +48,8 @@ public partial class SimDriver : Node3D
     private sealed class UnitVisual
     {
         public required Node3D Root { get; init; }
-        public required MeshInstance3D BodyMesh { get; init; }
-        public required MeshInstance3D TurretMesh { get; init; }
+        public required Node3D Model { get; init; }
+        public Node3D? Cargo { get; init; }
         public required MeshInstance3D SelectionRing { get; init; }
         public required MeshInstance3D HpFill { get; init; }
         public required StandardMaterial3D HpMaterial { get; init; }
@@ -68,7 +68,7 @@ public partial class SimDriver : Node3D
     private double _accumulator;
     private double _tickIntervalSeconds;
 
-    private PackedScene? _unitVisualScene;
+    private PackedScene _unitVisualScene = null!;
     private Node3D _buildingsLayer = null!;
     private Node3D _unitsLayer = null!;
     private Node3D _oreLayer = null!;
@@ -79,7 +79,7 @@ public partial class SimDriver : Node3D
 
     private readonly Dictionary<int, BuildingVisual> _buildingVisuals = new();
     private readonly Dictionary<int, UnitVisual> _unitVisuals = new();
-    private readonly Dictionary<Int2, MeshInstance3D> _oreVisuals = new();
+    private readonly Dictionary<Int2, Node3D> _oreVisuals = new();
     private readonly List<TracerVisual> _tracers = new();
     private readonly HashSet<int> _selectedUnitIds = new();
 
@@ -110,7 +110,7 @@ public partial class SimDriver : Node3D
         InitializeSkirmishMap();
         _snapshot = _world.CreateSnapshot();
 
-        _unitVisualScene = ResourceLoader.Load<PackedScene>("res://Scenes/UnitVisual.tscn");
+        _unitVisualScene = GD.Load<PackedScene>("res://Scenes/UnitVisual.tscn");
 
         _buildingsLayer = new Node3D { Name = "BuildingsLayer" };
         _unitsLayer = new Node3D { Name = "UnitsLayer" };
@@ -490,17 +490,17 @@ public partial class SimDriver : Node3D
             Vector3 delta = curr - prev;
             if (delta.LengthSquared() > 0.0001f)
             {
-                vis.BodyMesh.Rotation = new Vector3(0f, Mathf.Atan2(delta.X, delta.Z), 0f);
-                vis.TurretMesh.Rotation = vis.BodyMesh.Rotation;
+                vis.Model.Rotation = new Vector3(0f, Mathf.Atan2(delta.X, delta.Z), 0f);
             }
 
             vis.Root.Position = pos;
             vis.SelectionRing.Visible = _selectedUnitIds.Contains(u.Id);
 
-            if (u.DefId == "harvester" && u.CarryCapacity > 0)
+            if (vis.Cargo is not null && u.CarryCapacity > 0)
             {
                 float fill = (float)u.Cargo / u.CarryCapacity;
-                vis.TurretMesh.Scale = new Vector3(1f, 0.25f + fill * 0.95f, 1f);
+                vis.Cargo.Visible = u.Cargo > 0;
+                vis.Cargo.Scale = new Vector3(1f, 0.25f + fill * 0.75f, 1f);
             }
 
             float hpRatio = u.MaxHp > 0 ? (float)u.Hp / u.MaxHp : 1f;
@@ -527,21 +527,16 @@ public partial class SimDriver : Node3D
             seen.Add(ore.Tile);
             if (!_oreVisuals.TryGetValue(ore.Tile, out var mesh))
             {
-                mesh = new MeshInstance3D
-                {
-                    Mesh = new BoxMesh { Size = new Vector3(0.75f, 0.35f, 0.75f) },
-                    MaterialOverride = new StandardMaterial3D
-                    {
-                        AlbedoColor = new Color(0.95f, 0.78f, 0.14f)
-                    },
-                    Position = new Vector3(ore.Tile.X + 0.5f, 0.175f, ore.Tile.Y + 0.5f)
-                };
+                mesh = ModelLibrary.Instantiate("ore");
+                mesh.Position = new Vector3(ore.Tile.X + 0.5f, 0f, ore.Tile.Y + 0.5f);
+                // A fixed per-tile spin keeps the field from looking stamped out.
+                mesh.Rotation = new Vector3(0f, (ore.Tile.X * 7 + ore.Tile.Y * 13) % 6, 0f);
                 _oreLayer.AddChild(mesh);
                 _oreVisuals[ore.Tile] = mesh;
             }
 
             float density = ore.MaxAmount > 0 ? Mathf.Clamp((float)ore.Amount / ore.MaxAmount, 0.15f, 1f) : 0.2f;
-            mesh.Scale = new Vector3(0.55f + 0.45f * density, 0.25f + 0.95f * density, 0.55f + 0.45f * density);
+            mesh.Scale = new Vector3(0.8f + 0.4f * density, 0.35f + 0.75f * density, 0.8f + 0.4f * density);
         }
 
         var toRemove = new List<Int2>();
@@ -566,97 +561,13 @@ public partial class SimDriver : Node3D
                 b.OriginTile.Y + b.Footprint.Y * 0.5f)
         };
 
-        Color teamColor = GetTeamColor(b.OwnerId);
-        var baseMat = new StandardMaterial3D { AlbedoColor = teamColor };
-        var accentMat = new StandardMaterial3D { AlbedoColor = teamColor.Lightened(0.25f) };
+        Node3D model = ModelLibrary.Instantiate(b.DefId, GetTeamColor(b.OwnerId));
+        root.AddChild(model);
+        float height = ModelLibrary.Height(model);
+        Node3D? turretPivot = model.GetNodeOrNull<Node3D>("Turret");
 
-        float w = b.Footprint.X * 0.9f;
-        float d = b.Footprint.Y * 0.9f;
-        float baseH = b.DefId switch
-        {
-            "conyard" => 0.95f,
-            "power_plant" => 0.75f,
-            "refinery" => 0.85f,
-            "war_factory" => 1.0f,
-            "barracks" => 0.7f,
-            "pillbox" => 0.45f,
-            "gun_turret" => 0.5f,
-            _ => 0.8f
-        };
-
-        var mainMesh = new MeshInstance3D
-        {
-            Mesh = new BoxMesh { Size = new Vector3(w, baseH, d) },
-            MaterialOverride = baseMat,
-            Position = new Vector3(0f, baseH * 0.5f, 0f)
-        };
-        root.AddChild(mainMesh);
-
-        if (b.DefId == "conyard")
-        {
-            var crane = new MeshInstance3D
-            {
-                Mesh = new BoxMesh { Size = new Vector3(w * 0.45f, 0.7f, d * 0.45f) },
-                MaterialOverride = accentMat,
-                Position = new Vector3(-w * 0.15f, baseH + 0.35f, -d * 0.15f)
-            };
-            root.AddChild(crane);
-        }
-        else if (b.DefId == "power_plant")
-        {
-            for (int i = -1; i <= 1; i += 2)
-            {
-                var stack = new MeshInstance3D
-                {
-                    Mesh = new CylinderMesh { TopRadius = 0.25f, BottomRadius = 0.35f, Height = 0.9f },
-                    MaterialOverride = accentMat,
-                    Position = new Vector3(i * 0.42f, baseH + 0.45f, 0f)
-                };
-                root.AddChild(stack);
-            }
-        }
-        else if (b.DefId == "refinery")
-        {
-            var silo = new MeshInstance3D
-            {
-                Mesh = new CylinderMesh { TopRadius = 0.45f, BottomRadius = 0.5f, Height = 1.1f },
-                MaterialOverride = new StandardMaterial3D { AlbedoColor = new Color(0.85f, 0.7f, 0.2f) },
-                Position = new Vector3(w * 0.25f, baseH * 0.5f + 0.3f, 0f)
-            };
-            root.AddChild(silo);
-        }
-        else if (b.DefId == "war_factory")
-        {
-            var roof = new MeshInstance3D
-            {
-                Mesh = new BoxMesh { Size = new Vector3(w * 0.85f, 0.45f, d * 0.6f) },
-                MaterialOverride = accentMat,
-                Position = new Vector3(0f, baseH + 0.22f, -d * 0.1f)
-            };
-            root.AddChild(roof);
-        }
-
-        else if (b.DefId == "barracks")
-        {
-            var roof = new MeshInstance3D
-            {
-                Mesh = new PrismMesh { Size = new Vector3(w, 0.55f, d) },
-                MaterialOverride = accentMat,
-                Position = new Vector3(0f, baseH + 0.275f, 0f)
-            };
-            root.AddChild(roof);
-        }
-
-        Node3D? turretPivot = null;
-        if (b.IsArmed)
-        {
-            turretPivot = CreateTurretPivot(b.DefId, baseH, accentMat);
-            root.AddChild(turretPivot);
-        }
-
-        // Everything added so far is the model itself; the plate, label and HP bar below are not clickable.
-        var pickShapes = root.FindChildren("*", nameof(MeshInstance3D), recursive: true, owned: false)
-            .Cast<MeshInstance3D>()
+        // Only the model is clickable; the plate, label and HP bar below are not.
+        var pickShapes = ModelLibrary.Meshes(model)
             .Select(part => (part, part.Mesh.GenerateTriangleMesh()))
             .ToArray();
 
@@ -682,11 +593,11 @@ public partial class SimDriver : Node3D
             OutlineSize = 14,
             PixelSize = 0.01f,
             Modulate = new Color(1f, 0.9f, 0.35f),
-            Position = new Vector3(0f, baseH + 1.4f, 0f)
+            Position = new Vector3(0f, height + 0.65f, 0f)
         };
         root.AddChild(statusLabel);
 
-        var (hpBg, hpFill, hpMat) = CreateHpBarNodes(b.Footprint.X * 0.85f, baseH + 0.9f);
+        var (hpBg, hpFill, hpMat) = CreateHpBarNodes(b.Footprint.X * 0.85f, height + 0.25f);
         root.AddChild(hpBg);
         root.AddChild(hpFill);
 
@@ -703,115 +614,23 @@ public partial class SimDriver : Node3D
         };
     }
 
-    /// <summary>Rotating gun whose barrel points along +Z at zero rotation.</summary>
-    private static Node3D CreateTurretPivot(string defId, float baseHeight, Material headMaterial)
-    {
-        bool isLight = defId == "pillbox";
-        float barrelLength = isLight ? 0.45f : 0.85f;
-        float barrelWidth = isLight ? 0.08f : 0.14f;
-
-        var pivot = new Node3D { Position = new Vector3(0f, baseHeight + 0.14f, 0f) };
-        pivot.AddChild(new MeshInstance3D
-        {
-            Mesh = new CylinderMesh { TopRadius = 0.24f, BottomRadius = 0.32f, Height = 0.28f },
-            MaterialOverride = headMaterial
-        });
-        pivot.AddChild(new MeshInstance3D
-        {
-            Mesh = new BoxMesh { Size = new Vector3(barrelWidth, barrelWidth, barrelLength) },
-            MaterialOverride = new StandardMaterial3D { AlbedoColor = new Color(0.16f, 0.17f, 0.2f) },
-            Position = new Vector3(0f, 0.02f, 0.2f + barrelLength * 0.5f)
-        });
-        return pivot;
-    }
-
     private UnitVisual CreateUnitVisual(UnitSnapshot u)
     {
-        Node3D root;
-        MeshInstance3D bodyMesh;
-        MeshInstance3D turretMesh;
-        MeshInstance3D selectionRing;
-        MeshInstance3D hpFill;
+        var root = _unitVisualScene.Instantiate<Node3D>();
+        var selectionRing = root.GetNode<MeshInstance3D>("SelectionRing");
+        var hpFill = root.GetNode<MeshInstance3D>("HpFill");
 
-        if (_unitVisualScene is not null)
-        {
-            root = _unitVisualScene.Instantiate<Node3D>();
-            bodyMesh = root.GetNode<MeshInstance3D>("BodyMesh");
-            turretMesh = root.GetNode<MeshInstance3D>("TurretMesh");
-            selectionRing = root.GetNode<MeshInstance3D>("SelectionRing");
-            hpFill = root.GetNode<MeshInstance3D>("HpFill");
-        }
-        else
-        {
-            root = new Node3D();
-            bodyMesh = new MeshInstance3D { Name = "BodyMesh" };
-            turretMesh = new MeshInstance3D { Name = "TurretMesh" };
-            selectionRing = new MeshInstance3D { Name = "SelectionRing" };
-            var (bg, fill, _) = CreateHpBarNodes(0.85f, 1.0f);
-            hpFill = fill;
-            root.AddChild(bodyMesh);
-            root.AddChild(turretMesh);
-            root.AddChild(selectionRing);
-            root.AddChild(bg);
-            root.AddChild(hpFill);
-        }
+        Node3D model = ModelLibrary.Instantiate(u.DefId, GetTeamColor(u.OwnerId));
+        root.AddChild(model);
 
-        Color teamColor = GetTeamColor(u.OwnerId);
-        if (u.DefId == "harvester")
+        if (_rules.GetUnit(u.DefId).Category == UnitCategories.Infantry)
         {
-            bodyMesh.Mesh = new BoxMesh { Size = new Vector3(0.72f, 0.42f, 0.92f) };
-            bodyMesh.Position = new Vector3(0f, 0.21f, 0f);
-            bodyMesh.MaterialOverride = new StandardMaterial3D { AlbedoColor = teamColor.Lerp(new Color(0.95f, 0.65f, 0.15f), 0.45f) };
-
-            turretMesh.Mesh = new BoxMesh { Size = new Vector3(0.54f, 0.36f, 0.54f) };
-            turretMesh.Position = new Vector3(0f, 0.55f, -0.1f);
-            turretMesh.MaterialOverride = new StandardMaterial3D { AlbedoColor = new Color(0.92f, 0.78f, 0.16f) };
-        }
-        else if (_rules.GetUnit(u.DefId).Category == UnitCategories.Infantry)
-        {
-            bodyMesh.Mesh = new CapsuleMesh { Radius = 0.14f, Height = 0.55f };
-            bodyMesh.Position = new Vector3(0f, 0.28f, 0f);
-            bodyMesh.MaterialOverride = new StandardMaterial3D { AlbedoColor = teamColor };
-
-            // The "turret" is the carried weapon: a slim rifle, or a bulky shoulder launcher.
-            bool isRocket = u.DefId == "rocket_infantry";
-            turretMesh.Mesh = new BoxMesh
-            {
-                Size = isRocket ? new Vector3(0.14f, 0.14f, 0.6f) : new Vector3(0.05f, 0.05f, 0.42f)
-            };
-            turretMesh.Position = new Vector3(0f, isRocket ? 0.56f : 0.36f, 0f);
-            turretMesh.MaterialOverride = new StandardMaterial3D
-            {
-                AlbedoColor = isRocket ? new Color(0.85f, 0.75f, 0.3f) : new Color(0.14f, 0.14f, 0.16f)
-            };
             selectionRing.Scale = new Vector3(0.55f, 1f, 0.55f);
+            model.Scale = Vector3.One * 1.35f; // true to scale, soldiers are too small to read
         }
         else if (u.DefId == "heavy_tank")
         {
-            bodyMesh.Mesh = new BoxMesh { Size = new Vector3(0.76f, 0.36f, 0.96f) };
-            bodyMesh.Position = new Vector3(0f, 0.18f, 0f);
-            bodyMesh.MaterialOverride = new StandardMaterial3D { AlbedoColor = teamColor.Darkened(0.18f) };
-
-            turretMesh.Mesh = new BoxMesh { Size = new Vector3(0.48f, 0.28f, 0.56f) };
-            turretMesh.Position = new Vector3(0f, 0.48f, -0.04f);
-            turretMesh.MaterialOverride = new StandardMaterial3D { AlbedoColor = teamColor.Lightened(0.12f) };
-            turretMesh.AddChild(new MeshInstance3D
-            {
-                Mesh = new BoxMesh { Size = new Vector3(0.12f, 0.12f, 0.65f) },
-                MaterialOverride = new StandardMaterial3D { AlbedoColor = new Color(0.16f, 0.17f, 0.2f) },
-                Position = new Vector3(0f, 0.02f, 0.45f)
-            });
             selectionRing.Scale = new Vector3(1.15f, 1f, 1.15f);
-        }
-        else
-        {
-            bodyMesh.Mesh = new BoxMesh { Size = new Vector3(0.58f, 0.28f, 0.78f) };
-            bodyMesh.Position = new Vector3(0f, 0.14f, 0f);
-            bodyMesh.MaterialOverride = new StandardMaterial3D { AlbedoColor = teamColor };
-
-            turretMesh.Mesh = new BoxMesh { Size = new Vector3(0.36f, 0.22f, 0.42f) };
-            turretMesh.Position = new Vector3(0f, 0.36f, 0f);
-            turretMesh.MaterialOverride = new StandardMaterial3D { AlbedoColor = teamColor.Lightened(0.22f) };
         }
 
         var hpMat = new StandardMaterial3D
@@ -824,8 +643,8 @@ public partial class SimDriver : Node3D
         return new UnitVisual
         {
             Root = root,
-            BodyMesh = bodyMesh,
-            TurretMesh = turretMesh,
+            Model = model,
+            Cargo = model.GetNodeOrNull<Node3D>("Cargo"),
             SelectionRing = selectionRing,
             HpFill = hpFill,
             HpMaterial = hpMat,
