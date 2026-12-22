@@ -14,7 +14,8 @@ internal static class TestRules
     /// <summary>Loads the workspace rules with a text replacement, failing loudly if the text is not there.</summary>
     public static RulesDatabase LoadWith(string oldText, string newText)
     {
-        string json = File.ReadAllText(RulesPath);
+        // Git may check rules.json out with CRLF on Windows, which would hide multi-line matches.
+        string json = File.ReadAllText(RulesPath).ReplaceLineEndings("\n");
         if (!json.Contains(oldText, StringComparison.Ordinal))
         {
             throw new InvalidOperationException($"rules.json does not contain '{oldText}'.");
