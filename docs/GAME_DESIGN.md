@@ -104,6 +104,6 @@ To grow the vertical slice into a complete, replayable RA2-style skirmish game, 
 | **Space / Home** | Snap camera to home base | — |
 | **Left-Click / Drag** | Single select or green box-select | Double-click select same type; `Ctrl+1..9` / `1..9` control groups |
 | **Right-Click (Ground / Enemy)** | `MoveUnitsCommand` / `AttackTargetCommand`; sets the rally point when a producer is selected | — |
-| **Right-Click (only jets selected)** | `AirStrikeCommand` on the ground, `AttackTargetCommand` on an enemy; `StopCommand` (return to base) on your own units and on or right beside your own buildings, so a slip does not bomb them. The hint line shows which one a click would do | — |
+| **Right-Click (only jets selected)** | `AirStrikeCommand` on the ground, `AttackTargetCommand` on an enemy; `StopCommand` (return to base) on your own units and on or near your own buildings, so a slip does not bomb them. The hint line shows which one a click would do | — |
 | **Hotkeys (`A`, `S`)** | `A` + Left-Click Attack-Move, or air strike for jets; `S` Stop, or return to base for jets | — |
 | **Sidebar L-Click / R-Click** | Queue/Place building or unit; Cancel & refund; 5 tabs (`Buildings`, `Defenses`, `Infantry`, `Vehicles`, `Aircraft`); Repair/Sell/Primary tools | — |

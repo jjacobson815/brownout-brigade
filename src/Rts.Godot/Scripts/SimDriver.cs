@@ -258,9 +258,17 @@ public partial class SimDriver : Node3D
     /// </summary>
     public bool TryPickEnemyUnderCursor(Vector3 worldPoint, out int entityId)
     {
-        return TryPickUnitUnderCursor(worldPoint, u => u.OwnerId != LocalPlayerId, out entityId) ||
+        return TryPickUnitUnderCursor(worldPoint, u => u.OwnerId != LocalPlayerId && IsReachable(u), out entityId) ||
                (TryPickVisibleBuilding(worldPoint, out entityId, out int ownerId) && ownerId != LocalPlayerId);
     }
+
+    /// <summary>
+    /// False for an enemy in the air that nothing in the selection can shoot. An order on it would be ignored, so the click has
+    /// to mean what is below it.
+    /// </summary>
+    private bool IsReachable(UnitSnapshot enemy) =>
+        enemy.AltitudeMilli == 0 ||
+        SelectedUnits.Any(u => _rules.GetUnit(u.DefId).CanHit(TargetLayers.Air, _rules.GetUnit(enemy.DefId).ArmorType));
 
     private bool TryPickUnitUnderCursor(Vector3 worldPoint, Func<UnitSnapshot, bool> isWanted, out int entityId)
     {
@@ -302,19 +310,28 @@ public partial class SimDriver : Node3D
         return IsOwnBuildingInBlastOf(worldPoint) ? JetOrder.ReturnToBase : JetOrder.Bomb;
     }
 
+    /// <summary>The tile jets bomb for a click on a ground point: the nearest one on the map.</summary>
+    public Int2 ToStrikeTile(Vector3 worldPoint) => new(
+        Mathf.Clamp(Mathf.FloorToInt(worldPoint.X), 0, _snapshot.MapWidth - 1),
+        Mathf.Clamp(Mathf.FloorToInt(worldPoint.Z), 0, _snapshot.MapHeight - 1));
+
     private bool IsOwnBuildingInBlastOf(Vector3 worldPoint)
     {
-        float blast = SelectedUnits
-            .Select(u => _rules.GetUnit(u.DefId).Bomb?.BlastRadiusMilli ?? 0)
+        // The bombs fall in a line centered on the aim point, so the reach is half that line plus the blast of the last bomb.
+        float reach = SelectedUnits
+            .Select(u => _rules.GetUnit(u.DefId))
+            .Select(def => def is { Bomb: { } bomb, Aircraft: { } aircraft }
+                ? bomb.BlastRadiusMilli + (aircraft.MaxAmmo - 1) * bomb.ReleaseIntervalTicks * def.SpeedMilliPerTick / 2
+                : 0)
             .DefaultIfEmpty(0)
             .Max() / (float)_snapshot.MilliPerTile;
-        // Bombs are aimed at the middle of the clicked tile.
-        var aim = new Vector2(Mathf.Floor(worldPoint.X) + 0.5f, Mathf.Floor(worldPoint.Z) + 0.5f);
+        Int2 tile = ToStrikeTile(worldPoint);
+        var aim = new Vector2(tile.X + 0.5f, tile.Y + 0.5f);
         return _snapshot.Buildings.Any(b =>
         {
             var origin = new Vector2(b.OriginTile.X, b.OriginTile.Y);
             Vector2 nearest = aim.Clamp(origin, origin + new Vector2(b.Footprint.X, b.Footprint.Y));
-            return b.OwnerId == LocalPlayerId && aim.DistanceTo(nearest) <= blast;
+            return b.OwnerId == LocalPlayerId && aim.DistanceTo(nearest) <= reach;
         });
     }
 
@@ -370,7 +387,7 @@ public partial class SimDriver : Node3D
 
         foreach (var u in _snapshot.Units)
         {
-            if (u.OwnerId == LocalPlayerId) continue;
+            if (u.OwnerId == LocalPlayerId || !IsReachable(u)) continue;
 
             // Something in the air is drawn away from the ground below it, so compare it with the line of sight instead.
             Vector3 offset = MilliToWorld(u.Pos, u.AltitudeMilli) - worldPoint;

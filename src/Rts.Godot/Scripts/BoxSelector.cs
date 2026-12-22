@@ -12,7 +12,8 @@ public partial class BoxSelector : Control
 {
     private const float SidebarWidthPx = 240f;
     private const float DragThresholdPx = 6f;
-    private const float ClickReachPx = 18f;
+    private const float MinClickReachPx = 18f;
+    private const float ClickReachTiles = 0.6f;
 
     private SimDriver _sim = null!;
     private Camera3D _camera = null!;
@@ -147,7 +148,7 @@ public partial class BoxSelector : Control
                 _sim.SubmitCommand(_sim.ResolveJetOrder(hit, out int strikeTargetId) switch
                 {
                     JetOrder.Attack => new AttackTargetCommand(SimDriver.LocalPlayerId, unitIds, strikeTargetId),
-                    JetOrder.Bomb => new AirStrikeCommand(SimDriver.LocalPlayerId, unitIds, ToTile(hit)),
+                    JetOrder.Bomb => new AirStrikeCommand(SimDriver.LocalPlayerId, unitIds, _sim.ToStrikeTile(hit)),
                     _ => new StopCommand(SimDriver.LocalPlayerId, unitIds)
                 });
             }
@@ -204,7 +205,7 @@ public partial class BoxSelector : Control
             {
                 // Each command only reaches the units that can carry it out: jets bomb the spot, the rest advance on it.
                 _sim.SubmitCommand(new AttackMoveCommand(SimDriver.LocalPlayerId, unitIds, ToTile(hit)));
-                _sim.SubmitCommand(new AirStrikeCommand(SimDriver.LocalPlayerId, unitIds, ToTile(hit)));
+                _sim.SubmitCommand(new AirStrikeCommand(SimDriver.LocalPlayerId, unitIds, _sim.ToStrikeTile(hit)));
             }
             _sim.SetCursorMode(CursorMode.Select);
             return;
@@ -236,7 +237,9 @@ public partial class BoxSelector : Control
         Rect2 rect = MakeNormalizedRect(_dragStart, _dragEnd);
         if (rect.Size.X < DragThresholdPx && rect.Size.Y < DragThresholdPx)
         {
-            if (_sim.PickPlayerUnitNear(_dragEnd, ClickReachPx, _camera) is { } unitId)
+            float pxPerTile = GetViewport().GetVisibleRect().Size.Y / _camera.Size;
+            float reach = Mathf.Max(MinClickReachPx, ClickReachTiles * pxPerTile);
+            if (_sim.PickPlayerUnitNear(_dragEnd, reach, _camera) is { } unitId)
             {
                 _sim.SetSelectedUnits([unitId]);
             }
