@@ -118,6 +118,18 @@ public static class UnitMover
         }
     }
 
+    /// <summary>
+    /// Points the hull along this tick's movement. Small nudges are ignored so a settling unit does not twitch.
+    /// </summary>
+    public static void UpdateHeading(UnitEntity unit)
+    {
+        long moved = unit.Pos.DistanceSquared(unit.PrevPos);
+        if (moved * 16 >= (long)unit.Def.SpeedMilliPerTick * unit.Def.SpeedMilliPerTick)
+        {
+            unit.Heading = Heading.Between(unit.PrevPos, unit.Pos, unit.Heading);
+        }
+    }
+
     private static void StepFlowUnit(
         UnitEntity unit,
         Int2 goalTile,
@@ -271,7 +283,7 @@ public static class UnitMover
             for (int i = 0; i < neighbors.Count; i++)
             {
                 var other = neighbors[i];
-                if (other.IsDestroyed || other.Id == unit.Id)
+                if (other.IsDestroyed || other.Id == unit.Id || other.Aircraft is not null)
                 {
                     continue;
                 }
@@ -388,7 +400,7 @@ public static class UnitMover
                 for (int i = 0; i < units.Count; i++)
                 {
                     var a = units[i];
-                    if (a.IsDestroyed || a.Def.RadiusMilli <= 0)
+                    if (!CanCollide(a))
                     {
                         continue;
                     }
@@ -400,7 +412,7 @@ public static class UnitMover
                     for (int n = 0; n < scratchNeighbors.Count; n++)
                     {
                         var b = scratchNeighbors[n];
-                        if (b.Id <= a.Id || b.IsDestroyed || b.Def.RadiusMilli <= 0)
+                        if (b.Id <= a.Id || !CanCollide(b))
                         {
                             continue;
                         }
@@ -414,7 +426,7 @@ public static class UnitMover
                 for (int i = 0; i < units.Count; i++)
                 {
                     var a = units[i];
-                    if (a.IsDestroyed || a.Def.RadiusMilli <= 0)
+                    if (!CanCollide(a))
                     {
                         continue;
                     }
@@ -422,7 +434,7 @@ public static class UnitMover
                     for (int j = i + 1; j < units.Count; j++)
                     {
                         var b = units[j];
-                        if (b.IsDestroyed || b.Def.RadiusMilli <= 0)
+                        if (!CanCollide(b))
                         {
                             continue;
                         }
@@ -433,6 +445,9 @@ public static class UnitMover
             }
         }
     }
+
+    private static bool CanCollide(UnitEntity unit) =>
+        !unit.IsDestroyed && unit.Def.RadiusMilli > 0 && unit.Aircraft is null;
 
     private static void ResolvePair(UnitEntity a, UnitEntity b, GridMap map, int milliPerTile)
     {
@@ -543,7 +558,7 @@ public static class UnitMover
         for (int i = 0; i < candidates.Count; i++)
         {
             var other = candidates[i];
-            if (other.IsDestroyed || other.Id == unit.Id)
+            if (other.IsDestroyed || other.Id == unit.Id || other.Aircraft is not null)
             {
                 continue;
             }

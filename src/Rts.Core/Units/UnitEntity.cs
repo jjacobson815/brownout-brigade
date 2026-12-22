@@ -31,6 +31,13 @@ public sealed class CombatState
     public int? TargetEntityId { get; internal set; }
     public int ReloadCooldownTicks { get; internal set; }
 
+    /// <summary>
+    /// Where the weapon points, independent of the hull. A turret swings at its turn rate and only fires once on target;
+    /// a unit without one aims instantly by turning its whole body.
+    /// </summary>
+    public Heading AimHeading { get; internal set; } = Heading.South;
+    public Heading PrevAimHeading { get; internal set; } = Heading.South;
+
     /// <summary>Destination of an attack-move in progress, or null.</summary>
     public Int2? AttackMoveGoal { get; internal set; }
 
@@ -97,8 +104,17 @@ public sealed class UnitEntity : ITierable
     internal MilliPos LastFlowTickPos { get; set; }
     internal bool HasLastFlowTickPos { get; set; }
 
+    /// <summary>Which way the hull points: the direction of travel for ground units, the flight direction for aircraft.</summary>
+    public Heading Heading { get; internal set; } = Heading.South;
+    public Heading PrevHeading { get; internal set; } = Heading.South;
+
     public HarvesterState? Harvester { get; }
     public CombatState? Combat { get; }
+    public AircraftState? Aircraft { get; }
+
+    /// <summary>False for aircraft on their pad, which can be hit like any ground unit.</summary>
+    public bool IsAirborne => Aircraft is { AltitudeMilli: > 0 };
+    public TargetLayers Layer => IsAirborne ? TargetLayers.Air : TargetLayers.Ground;
 
     public UnitEntity(int id, int ownerId, string defId, UnitDef def, MilliPos spawnPos)
     {
@@ -117,6 +133,19 @@ public sealed class UnitEntity : ITierable
         if (def.AttackDamage > 0)
         {
             Combat = new CombatState();
+        }
+        if (def.Aircraft is { } aircraft)
+        {
+            // In the air until it is given a pad.
+            Aircraft = new AircraftState
+            {
+                Phase = AircraftPhase.Holding,
+                AltitudeMilli = aircraft.CruiseAltitudeMilli,
+                PrevAltitudeMilli = aircraft.CruiseAltitudeMilli,
+                SpeedMilli = def.SpeedMilliPerTick,
+                Ammo = aircraft.MaxAmmo,
+                HomePos = spawnPos
+            };
         }
     }
 

@@ -44,6 +44,13 @@ public sealed class VisibilityGrid
     public bool IsVisible(Int2 tile) =>
         InBounds(tile) && _states[tile.Y * Width + tile.X] == (byte)VisibilityState.Visible;
 
+    /// <summary>
+    /// Like <see cref="IsVisible"/>, but judges a position past the map edge by the nearest tile on the map, so aircraft
+    /// cannot hide out there.
+    /// </summary>
+    public bool IsAirspaceVisible(Int2 tile) =>
+        IsVisible(new Int2(IntMath.Clamp(tile.X, 0, Width - 1), IntMath.Clamp(tile.Y, 0, Height - 1)));
+
     public bool IsExplored(Int2 tile) =>
         InBounds(tile) && _states[tile.Y * Width + tile.X] != (byte)VisibilityState.Unexplored;
 

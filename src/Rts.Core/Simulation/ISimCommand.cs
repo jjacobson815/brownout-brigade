@@ -16,14 +16,25 @@ public sealed record CancelBuildCommand(int PlayerId, string DefId) : ISimComman
 
 public sealed record PlaceBuildingCommand(int PlayerId, string DefId, Int2 OriginTile) : ISimCommand;
 
+/// <summary>Move to a tile. Aircraft ignore this; they only fly strikes.</summary>
 public sealed record MoveUnitsCommand(int PlayerId, IReadOnlyList<int> UnitIds, Int2 TargetTile) : ISimCommand;
 
 public sealed record AttackTargetCommand(int PlayerId, IReadOnlyList<int> UnitIds, int TargetEntityId) : ISimCommand;
 
-/// <summary>Advance to a tile, stopping to fight anything that comes into weapon range on the way.</summary>
+/// <summary>
+/// Advance to a tile, stopping to fight anything that comes into weapon range on the way. Aircraft ignore this.
+/// </summary>
 public sealed record AttackMoveCommand(int PlayerId, IReadOnlyList<int> UnitIds, Int2 TargetTile) : ISimCommand;
 
-/// <summary>Drop all orders. Combat units still defend themselves; harvesters stay put until ordered to move.</summary>
+/// <summary>
+/// Send aircraft to bomb a ground tile, seen or not. Other units ignore it. To bomb an enemy, use
+/// <see cref="AttackTargetCommand"/>.
+/// </summary>
+public sealed record AirStrikeCommand(int PlayerId, IReadOnlyList<int> UnitIds, Int2 TargetTile) : ISimCommand;
+
+/// <summary>
+/// Drop all orders. Combat units still defend themselves; harvesters stay put until ordered to move; aircraft return to base.
+/// </summary>
 public sealed record StopCommand(int PlayerId, IReadOnlyList<int> UnitIds) : ISimCommand;
 
 /// <summary>Remove an owned building for a partial credit refund.</summary>

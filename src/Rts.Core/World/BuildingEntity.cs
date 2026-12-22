@@ -32,6 +32,12 @@ public sealed class BuildingEntity : ITierable
     public int ReloadCooldownTicks { get; internal set; }
     public int? TargetEntityId { get; internal set; }
 
+    /// <summary>Where an armed building's weapon points. It stays put when there is nothing to shoot at.</summary>
+    public Heading AimHeading { get; internal set; } = Heading.South;
+
+    /// <summary>Set when the owner sold it, so its removal is not mistaken for destruction.</summary>
+    internal bool IsSold { get; set; }
+
     public Int2 DockTile => Def.DockOffset is { } d ? OriginTile + d : OriginTile;
 
     /// <summary>Exit tile where completed units spawn.</summary>

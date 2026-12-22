@@ -6,12 +6,19 @@ using Rts.Core.World;
 
 namespace Rts.Core.Units;
 
+/// <param name="IsFromHidden">In a player's snapshot, true when the shooter is in fog. Everything about it is then blank.</param>
+/// <param name="IsToHidden">In a player's snapshot, true when the victim is in fog. Everything about it is then blank.</param>
 public sealed record AttackEventSnapshot(
     int AttackerId,
     int AttackerOwnerId,
     MilliPos FromPos,
     MilliPos ToPos,
-    int Damage);
+    int Damage,
+    int TargetOwnerId,
+    string WarheadId,
+    int ToAltitudeMilli,
+    bool IsFromHidden = false,
+    bool IsToHidden = false);
 
 /// <summary>
 /// Handles combat unit target acquisition, chasing, firing, and reload cooldowns.
@@ -33,7 +40,9 @@ public static class CombatSystem
         int milliPerTile,
         List<Int2> scratchWaypoints)
     {
+        // Aircraft only take strike orders.
         var ownedUnits = CollectOwnedUnits(playerId, unitIds, units);
+        ownedUnits.RemoveAll(u => u.Aircraft is not null);
         if (ownedUnits.Count == 0) return;
 
         Int2 baseGoal = map.FindNearestPassableTile(targetTile) ?? targetTile;
@@ -111,6 +120,10 @@ public static class CombatSystem
         {
             unit.ClearPath();
             unit.Combat?.ClearOrders();
+            if (unit.Aircraft is { } air)
+            {
+                AircraftSystem.CancelStrike(air);
+            }
 
             if (unit.Harvester is { } h)
             {
@@ -144,7 +157,7 @@ public static class CombatSystem
         for (int i = 0; i < units.Count; i++)
         {
             var other = units[i];
-            if (!other.IsDestroyed && other.Id != unit.Id)
+            if (!other.IsDestroyed && other.Id != unit.Id && other.Aircraft is null)
             {
                 taken.Add(other.PathGoalTile ?? other.Pos.ToTile(milliPerTile));
             }
@@ -154,7 +167,8 @@ public static class CombatSystem
         UnitMover.AssignPath(unit, goal, map, pathfinder, milliPerTile, scratchWaypoints);
     }
 
-    private static List<UnitEntity> CollectOwnedUnits(
+    /// <summary>The player's living units among the given IDs, in ascending ID order.</summary>
+    internal static List<UnitEntity> CollectOwnedUnits(
         int playerId,
         IReadOnlyList<int> unitIds,
         IReadOnlyList<UnitEntity> units)
@@ -189,6 +203,7 @@ public static class CombatSystem
 
         string? armorType = null;
         bool isBuilding = false;
+        var layer = TargetLayers.Ground;
         Int2 unitTargetTile = default;
         Int2 buildingOrigin = default;
         Int2 buildingFootprint = default;
@@ -200,6 +215,7 @@ public static class CombatSystem
                 return;
             }
             armorType = targetUnit.Def.ArmorType;
+            layer = targetUnit.Layer;
             unitTargetTile = targetUnit.Pos.ToTile(milliPerTile);
         }
         else if (targetBuilding is not null)
@@ -233,10 +249,21 @@ public static class CombatSystem
             return;
         }
 
-        foreach (var unit in CollectOwnedUnits(cmd.PlayerId, cmd.UnitIds, units))
+        var attackers = CollectOwnedUnits(cmd.PlayerId, cmd.UnitIds, units);
+        if (layer == TargetLayers.Ground)
+        {
+            MilliPos aim = targetUnit?.Pos ?? new MilliPos(
+                buildingOrigin.X * milliPerTile + buildingFootprint.X * milliPerTile / 2,
+                buildingOrigin.Y * milliPerTile + buildingFootprint.Y * milliPerTile / 2);
+            AircraftSystem.AssignStrike(
+                attackers.FindAll(u => u.Def.Bomb is { } bomb && bomb.Warhead.ComputeDamage(bomb.Damage, armorType) > 0),
+                StrikeOrder.On(cmd.TargetEntityId, isBuilding, aim));
+        }
+
+        foreach (var unit in attackers)
         {
             // Ignore the order for units whose weapon cannot hurt this target at all.
-            if (unit.Combat is null || unit.Def.DamageAgainst(armorType) == 0)
+            if (unit.Combat is null || !unit.Def.CanHit(layer, armorType))
             {
                 continue;
             }
@@ -338,7 +365,13 @@ public static class CombatSystem
                         if (targetUnit is not null && VisionSystem.IsUnitVisibleTo(unit.OwnerId, ownerGrid, targetUnit, milliPerTile))
                         {
                             combat.IsPursuingLastKnownTile = false;
-                            combat.LastKnownTargetTile = targetUnit.Pos.ToTile(milliPerTile);
+                            combat.LastKnownTargetTile = map.ClampToBounds(targetUnit.Pos.ToTile(milliPerTile));
+                            if (!unit.Def.CanHit(targetUnit.Layer, targetUnit.Def.ArmorType))
+                            {
+                                // A parked jet that has taken off is out of reach for ground weapons.
+                                targetUnit = null;
+                                DropExplicitTarget(unit, combat);
+                            }
                         }
                         else if (targetBuilding is not null && VisionSystem.IsBuildingVisibleTo(unit.OwnerId, ownerGrid, targetBuilding))
                         {
@@ -395,6 +428,7 @@ public static class CombatSystem
 
             if (handledFogPursuit)
             {
+                RestTurret(unit, combat);
                 continue;
             }
 
@@ -413,6 +447,7 @@ public static class CombatSystem
             if (targetUnit is null && targetBuilding is null)
             {
                 ContinueAttackMove(unit, combat, map, pathfinder, milliPerTile, scratchWaypoints);
+                RestTurret(unit, combat);
                 continue;
             }
 
@@ -426,6 +461,7 @@ public static class CombatSystem
                 ? targetUnit.Pos
                 : targetBuilding!.NearestPointMilli(unit.Pos, milliPerTile);
 
+            bool isOnTarget = Aim(unit, combat, Heading.Between(unit.Pos, targetPos, combat.AimHeading));
             long distSq = unit.Pos.DistanceSquared(targetPos);
             long rangeSq = (long)unit.Def.AttackRangeMilli * unit.Def.AttackRangeMilli;
 
@@ -436,7 +472,7 @@ public static class CombatSystem
                     unit.ClearPath();
                 }
 
-                if (combat.ReloadCooldownTicks == 0)
+                if (combat.ReloadCooldownTicks == 0 && isOnTarget)
                 {
                     int damage;
                     if (targetUnit is not null)
@@ -456,7 +492,10 @@ public static class CombatSystem
                         unit.OwnerId,
                         unit.Pos,
                         targetPos,
-                        damage));
+                        damage,
+                        targetUnit?.OwnerId ?? targetBuilding!.OwnerId,
+                        unit.Def.Warhead!.Id,
+                        targetUnit?.Aircraft?.AltitudeMilli ?? 0));
                 }
             }
             else if (hasExplicitTarget)
@@ -465,8 +504,9 @@ public static class CombatSystem
                 bool allowAdjacent;
                 if (targetUnit is not null)
                 {
-                    goalTile = targetUnit.Pos.ToTile(milliPerTile);
-                    allowAdjacent = false;
+                    // A jet can be over a building or on its pad, where no ground unit can stand.
+                    goalTile = map.ClampToBounds(targetUnit.Pos.ToTile(milliPerTile));
+                    allowAdjacent = targetUnit.Aircraft is not null && !map.IsPassable(goalTile);
                 }
                 else
                 {
@@ -481,6 +521,18 @@ public static class CombatSystem
             }
         }
     }
+
+    /// <summary>Swings the weapon toward a direction. True once it points there.</summary>
+    private static bool Aim(UnitEntity unit, CombatState combat, Heading desired)
+    {
+        combat.AimHeading = unit.Def.TurretTurnRate > 0
+            ? combat.AimHeading.TurnToward(desired, unit.Def.TurretTurnRate)
+            : desired;
+        return combat.AimHeading == desired;
+    }
+
+    /// <summary>With nothing to shoot at, a turret swings back to face the way the hull does.</summary>
+    private static void RestTurret(UnitEntity unit, CombatState combat) => Aim(unit, combat, unit.Heading);
 
     /// <summary>
     /// With nothing left to shoot, resumes a paused attack-move, or ends it once the mover has finished the path.
@@ -592,7 +644,7 @@ public static class CombatSystem
             var candidate = candidates[i];
             if (candidate.IsDestroyed ||
                 candidate.OwnerId == attacker.OwnerId ||
-                attacker.Def.DamageAgainst(candidate.Def.ArmorType) == 0)
+                !attacker.Def.CanHit(candidate.Layer, candidate.Def.ArmorType))
             {
                 continue;
             }
@@ -631,7 +683,7 @@ public static class CombatSystem
             var candidate = buildings[i];
             if (candidate.IsDestroyed ||
                 candidate.OwnerId == attacker.OwnerId ||
-                attacker.Def.DamageAgainst(candidate.Def.ArmorType) == 0)
+                !attacker.Def.CanHit(TargetLayers.Ground, candidate.Def.ArmorType))
             {
                 continue;
             }

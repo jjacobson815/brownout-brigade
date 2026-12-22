@@ -134,7 +134,7 @@ public sealed class RulesDatabase
             {
                 throw new RulesValidationException($"Building '{id}' definition cannot be null.");
             }
-            buildings[id] = ValidateBuilding(id, dto, armorTypes, warheads);
+            buildings[id] = ValidateBuilding(id, dto, sim.MilliPerTile, armorTypes, warheads);
         }
 
         var units = new Dictionary<string, UnitDef>(StringComparer.Ordinal);
@@ -381,9 +381,148 @@ public sealed class RulesDatabase
         return warhead;
     }
 
+    /// <summary>
+    /// Parses what an armed unit or building can shoot at. Omitted means ground only.
+    /// </summary>
+    private static TargetLayers ValidateTargets(string label, string[]? targets, int attackDamage)
+    {
+        if (attackDamage == 0)
+        {
+            return targets is null
+                ? TargetLayers.None
+                : throw new RulesValidationException($"{label} specifies targets but has no attackDamage.");
+        }
+        if (targets is null)
+        {
+            return TargetLayers.Ground;
+        }
+        if (targets.Length == 0)
+        {
+            throw new RulesValidationException($"{label} targets cannot be empty.");
+        }
+
+        var layers = TargetLayers.None;
+        foreach (string target in targets)
+        {
+            layers |= target switch
+            {
+                "ground" => TargetLayers.Ground,
+                "air" => TargetLayers.Air,
+                _ => throw new RulesValidationException($"{label} targets must be 'ground' or 'air' (got '{target}').")
+            };
+        }
+        return layers;
+    }
+
+    private static MilliPos[] ValidatePads(string id, int[][]? pads, bool producesAircraft, Int2 footprint, int milliPerTile)
+    {
+        if (!producesAircraft)
+        {
+            return pads is null
+                ? []
+                : throw new RulesValidationException($"Building '{id}' has padsMilli but does not produce aircraft.");
+        }
+        if (pads is null || pads.Length == 0)
+        {
+            throw new RulesValidationException($"Building '{id}' produces aircraft, so it must list at least one pad in padsMilli.");
+        }
+
+        var parsed = new MilliPos[pads.Length];
+        for (int i = 0; i < pads.Length; i++)
+        {
+            int[]? pad = pads[i];
+            if (pad is null || pad.Length != 2 ||
+                pad[0] < 0 || pad[0] >= footprint.X * milliPerTile ||
+                pad[1] < 0 || pad[1] >= footprint.Y * milliPerTile)
+            {
+                throw new RulesValidationException($"Building '{id}' padsMilli[{i}] must be an [x, y] offset inside its footprint.");
+            }
+            parsed[i] = new MilliPos(pad[0], pad[1]);
+        }
+        return parsed;
+    }
+
+    private static AircraftDef? ValidateAircraft(string id, UnitDto dto)
+    {
+        bool isAircraft = dto.Category == UnitCategories.Aircraft;
+        if (isAircraft != (dto.Aircraft is not null) || isAircraft != (dto.Bomb is not null))
+        {
+            throw new RulesValidationException(
+                $"Unit '{id}' must have both an 'aircraft' and a 'bomb' section if its category is 'aircraft', and neither otherwise.");
+        }
+        if (dto.Aircraft is not { } a)
+        {
+            return null;
+        }
+        if (dto.AttackDamage > 0 || dto.CarryCapacity > 0 || dto.SpeedMilliPerTick <= 0)
+        {
+            throw new RulesValidationException(
+                $"Unit '{id}' is an aircraft, so it needs a positive speedMilliPerTick and cannot have attackDamage or carryCapacity.");
+        }
+
+        RequirePositive($"Unit '{id}' aircraft.cruiseAltitudeMilli", a.CruiseAltitudeMilli);
+        RequirePositive($"Unit '{id}' aircraft.climbMilliPerTick", a.ClimbMilliPerTick);
+        RequirePositive($"Unit '{id}' aircraft.accelMilliPerTick", a.AccelMilliPerTick);
+        RequirePositive($"Unit '{id}' aircraft.turnRate", a.TurnRate);
+        RequirePositive($"Unit '{id}' aircraft.maxAmmo", a.MaxAmmo);
+        RequirePositive($"Unit '{id}' aircraft.rearmTicksPerBomb", a.RearmTicksPerBomb);
+        RequireNonNegative($"Unit '{id}' aircraft.takeoffIntervalTicks", a.TakeoffIntervalTicks);
+        RequirePositive($"Unit '{id}' aircraft.maxHomelessTicks", a.MaxHomelessTicks);
+        return new AircraftDef(
+            a.CruiseAltitudeMilli,
+            a.ClimbMilliPerTick,
+            a.AccelMilliPerTick,
+            a.TurnRate,
+            a.MaxAmmo,
+            a.RearmTicksPerBomb,
+            a.TakeoffIntervalTicks,
+            a.MaxHomelessTicks);
+    }
+
+    private static BombDef? ValidateBomb(string id, BombDto? b, Dictionary<string, WarheadDef> warheads)
+    {
+        if (b is null)
+        {
+            return null;
+        }
+        if (b.Warhead is null || !warheads.TryGetValue(b.Warhead, out var warhead))
+        {
+            throw new RulesValidationException($"Unit '{id}' bomb references unknown warhead '{b.Warhead}'.");
+        }
+        if (b.EdgeDamagePct < 0 || b.EdgeDamagePct > 100)
+        {
+            throw new RulesValidationException($"Unit '{id}' bomb.edgeDamagePct must be in 0..100 (got {b.EdgeDamagePct}).");
+        }
+
+        RequirePositive($"Unit '{id}' bomb.damage", b.Damage);
+        RequirePositive($"Unit '{id}' bomb.blastRadiusMilli", b.BlastRadiusMilli);
+        RequirePositive($"Unit '{id}' bomb.releaseIntervalTicks", b.ReleaseIntervalTicks);
+        RequirePositive($"Unit '{id}' bomb.fallTicks", b.FallTicks);
+        RequireNonNegative($"Unit '{id}' bomb.throwMilli", b.ThrowMilli);
+        return new BombDef(
+            b.Damage, warhead, b.BlastRadiusMilli, b.EdgeDamagePct, b.ReleaseIntervalTicks, b.FallTicks, b.ThrowMilli);
+    }
+
+    private static void RequirePositive(string label, int value)
+    {
+        if (value <= 0)
+        {
+            throw new RulesValidationException($"{label} must be positive (got {value}).");
+        }
+    }
+
+    private static void RequireNonNegative(string label, int value)
+    {
+        if (value < 0)
+        {
+            throw new RulesValidationException($"{label} cannot be negative (got {value}).");
+        }
+    }
+
     private static BuildingDef ValidateBuilding(
         string id,
         BuildingDto dto,
+        int milliPerTile,
         string[] armorTypes,
         Dictionary<string, WarheadDef> warheads)
     {
@@ -441,13 +580,16 @@ public sealed class RulesDatabase
             }
         }
 
+        var footprint = new Int2(dto.Footprint[0], dto.Footprint[1]);
+        bool producesAircraft = dto.ProducesCategory == UnitCategories.Aircraft;
+
         return new BuildingDef(
             id,
             dto.DisplayName,
             dto.Cost,
             dto.BuildTicks,
             dto.MaxHp,
-            new Int2(dto.Footprint[0], dto.Footprint[1]),
+            footprint,
             dto.Power,
             dto.ProvidesBuildRadius,
             string.IsNullOrWhiteSpace(dto.SpawnsUnitOnPlace) ? null : dto.SpawnsUnitOnPlace,
@@ -462,7 +604,9 @@ public sealed class RulesDatabase
             warhead,
             dto.RequiresPower,
             category,
-            dto.SightRangeTiles);
+            dto.SightRangeTiles,
+            ValidateTargets($"Building '{id}'", dto.Targets, dto.AttackDamage),
+            ValidatePads(id, dto.PadsMilli, producesAircraft, footprint, milliPerTile));
     }
 
     private static UnitDef ValidateUnit(
@@ -518,6 +662,10 @@ public sealed class RulesDatabase
         string armorType = ValidateArmorType($"Unit '{id}'", dto.ArmorType, armorTypes);
         var warhead = ValidateWeapon(
             $"Unit '{id}'", dto.AttackRangeMilli, dto.AttackDamage, dto.ReloadTicks, dto.Warhead, warheads);
+        if (dto.TurretTurnRate < 0 || (dto.TurretTurnRate > 0 && dto.AttackDamage == 0))
+        {
+            throw new RulesValidationException($"Unit '{id}' turretTurnRate cannot be negative and only applies to armed units.");
+        }
 
         var prereqs = dto.Prerequisites ?? [];
         foreach (var p in prereqs)
@@ -545,7 +693,11 @@ public sealed class RulesDatabase
             prereqs.ToArray(),
             armorType,
             warhead,
-            dto.SightRangeTiles);
+            dto.SightRangeTiles,
+            ValidateTargets($"Unit '{id}'", dto.Targets, dto.AttackDamage),
+            dto.TurretTurnRate,
+            ValidateAircraft(id, dto),
+            ValidateBomb(id, dto.Bomb, warheads));
     }
 
     private static Int2? ParseOptionalOffset(int[]? values, string label)
@@ -658,6 +810,8 @@ public sealed class RulesDatabase
         public int ReloadTicks { get; set; }
         public string? Warhead { get; set; }
         public bool RequiresPower { get; set; }
+        public string[]? Targets { get; set; }
+        public int[][]? PadsMilli { get; set; }
         public string? Category { get; set; }
         public string[]? Prerequisites { get; set; }
     }
@@ -679,6 +833,33 @@ public sealed class RulesDatabase
         public int AttackRangeMilli { get; set; }
         public int AttackDamage { get; set; }
         public int ReloadTicks { get; set; }
+        public string[]? Targets { get; set; }
+        public int TurretTurnRate { get; set; }
+        public AircraftDto? Aircraft { get; set; }
+        public BombDto? Bomb { get; set; }
         public string[]? Prerequisites { get; set; }
+    }
+
+    private sealed class AircraftDto
+    {
+        public int CruiseAltitudeMilli { get; set; }
+        public int ClimbMilliPerTick { get; set; }
+        public int AccelMilliPerTick { get; set; }
+        public int TurnRate { get; set; }
+        public int MaxAmmo { get; set; }
+        public int RearmTicksPerBomb { get; set; }
+        public int TakeoffIntervalTicks { get; set; }
+        public int MaxHomelessTicks { get; set; }
+    }
+
+    private sealed class BombDto
+    {
+        public int Damage { get; set; }
+        public string? Warhead { get; set; }
+        public int BlastRadiusMilli { get; set; }
+        public int EdgeDamagePct { get; set; }
+        public int ReleaseIntervalTicks { get; set; }
+        public int FallTicks { get; set; }
+        public int ThrowMilli { get; set; }
     }
 }

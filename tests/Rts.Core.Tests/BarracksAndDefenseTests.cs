@@ -63,12 +63,13 @@ public sealed class BarracksAndDefenseTests
     [InlineData("infantry", "light_tank", 6)]
     [InlineData("rocket_infantry", "light_tank", 48)]
     [InlineData("rocket_infantry", "infantry", 10)]
-    [InlineData("light_tank", "infantry", 14)]
+    [InlineData("light_tank", "infantry", 17)]
     public void Warheads_ScaleDamageByArmor(string attackerDef, string targetDef, int expectedDamage)
     {
         var world = new SimWorld(TestRules.Load());
         var attacker = world.SpawnUnitDirect(1, attackerDef, new Int2(10, 10));
         var target = world.SpawnUnitDirect(2, targetDef, new Int2(13, 10));
+        attacker.PreAim(target.Pos);
 
         world.Step();
 

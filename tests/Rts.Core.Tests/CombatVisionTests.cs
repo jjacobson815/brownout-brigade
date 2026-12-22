@@ -29,6 +29,7 @@ public sealed class CombatVisionTests
 
         // Open a sightline through (10, 12) -> both tanks spot each other and immediately exchange fire.
         world.Map.SetTerrainOpaque(new Int2(10, 12), false);
+        p1Tank.PreAim(p2Tank.Pos);
         world.Step();
 
         Assert.True(p1Tank.Hp < p1Tank.MaxHp || p2Tank.Hp < p2Tank.MaxHp);

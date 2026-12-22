@@ -20,7 +20,11 @@ public sealed class SimWorld
     private readonly List<ISimCommand> _tickCommands = new();
     private readonly List<Int2> _scratchWaypoints = new(128);
     private readonly List<UnitEntity> _scratchNeighbors = new(64);
+    private readonly List<BombEntity> _bombs = new();
     private readonly List<AttackEventSnapshot> _lastTickAttacks = new();
+    private readonly List<ExplosionEventSnapshot> _lastTickExplosions = new();
+    private readonly List<DestructionEventSnapshot> _lastTickDestructions = new();
+    private readonly Func<int> _allocateEntityId;
     private readonly AStarPathfinder _pathfinder = new();
     private readonly FlowFieldCache _flowFieldCache = new();
     private readonly SpatialHash _spatialHash;
@@ -41,7 +45,10 @@ public sealed class SimWorld
     public IReadOnlyList<PlayerState> Players => _orderedPlayers;
     public IReadOnlyList<BuildingEntity> Buildings => _buildings;
     public IReadOnlyList<UnitEntity> Units => _units;
+    public IReadOnlyList<BombEntity> Bombs => _bombs;
     public IReadOnlyList<AttackEventSnapshot> LastTickAttacks => _lastTickAttacks;
+    public IReadOnlyList<ExplosionEventSnapshot> LastTickExplosions => _lastTickExplosions;
+    public IReadOnlyList<DestructionEventSnapshot> LastTickDestructions => _lastTickDestructions;
 
     public SimWorld(RulesDatabase rules, ulong seed = 1, int mapWidth = 64, int mapHeight = 64, params int[] playerIds)
     {
@@ -50,6 +57,7 @@ public sealed class SimWorld
         Rng = new SimRng(seed);
         Map = new GridMap(mapWidth, mapHeight, rules.Ore.MaxAmountPerTile);
         _spatialHash = new SpatialHash(mapWidth, mapHeight, rules.Sim.MilliPerTile);
+        _allocateEntityId = AllocateEntityId;
 
         int[] ids = playerIds.Length > 0 ? playerIds : [1, 2];
         foreach (int id in ids.Distinct().OrderBy(x => x))
@@ -150,17 +158,25 @@ public sealed class SimWorld
     }
 
     /// <summary>
-    /// Direct unit setup helper for scenarios and tests.
+    /// Direct unit setup helper for scenarios and tests. Aircraft start on a free pad of the player's lowest-ID airfield that
+    /// has one, or in the air over <paramref name="tile"/> if there is none.
     /// </summary>
-    public UnitEntity SpawnUnitDirect(int playerId, string defId, Int2 tile)
+    public UnitEntity SpawnUnitDirect(int playerId, string defId, Int2 tile) =>
+        SpawnUnit(playerId, defId, tile, AircraftSystem.FindAirfieldWithFreePad(playerId, null, _buildings, _units));
+
+    private UnitEntity SpawnUnit(int playerId, string defId, Int2 tile, BuildingEntity? airfield)
     {
         var player = GetPlayer(playerId);
         var def = Rules.GetUnit(defId);
-        Int2 spawnTile = Map.IsPassable(tile) ? tile : (Map.FindNearestPassableTile(tile) ?? tile);
+        Int2 spawnTile = def.Aircraft is not null || Map.IsPassable(tile) ? tile : (Map.FindNearestPassableTile(tile) ?? tile);
         var pos = MilliPos.FromTileCenter(spawnTile, Rules.Sim.MilliPerTile);
 
         int id = AllocateEntityId();
         var unit = new UnitEntity(id, player.PlayerId, defId, def, pos);
+        if (unit.Aircraft is not null && airfield is not null)
+        {
+            AircraftSystem.TryPark(unit, airfield, _units, Rules.Sim.MilliPerTile);
+        }
         _units.Add(unit);
         player.HasOwnedUnit = true;
         _visionDirty = true;
@@ -197,7 +213,7 @@ public sealed class SimWorld
         for (int i = 0; i < _units.Count; i++)
         {
             var u = _units[i];
-            if (u.IsDestroyed) continue;
+            if (u.IsDestroyed || u.IsAirborne) continue;
             Int2 uTile = u.Pos.ToTile(milliPerTile);
             if (uTile.X >= originTile.X && uTile.X < originTile.X + def.Footprint.X &&
                 uTile.Y >= originTile.Y && uTile.Y < originTile.Y + def.Footprint.Y)
@@ -232,6 +248,8 @@ public sealed class SimWorld
     public void Step()
     {
         _lastTickAttacks.Clear();
+        _lastTickExplosions.Clear();
+        _lastTickDestructions.Clear();
 
         EnsureVisionCurrent();
 
@@ -246,7 +264,17 @@ public sealed class SimWorld
 
         for (int i = 0; i < _units.Count; i++)
         {
-            _units[i].PrevPos = _units[i].Pos;
+            var unit = _units[i];
+            unit.PrevPos = unit.Pos;
+            unit.PrevHeading = unit.Heading;
+            if (unit.Combat is { } combat)
+            {
+                combat.PrevAimHeading = combat.AimHeading;
+            }
+            if (unit.Aircraft is { } aircraft)
+            {
+                aircraft.PrevAltitudeMilli = aircraft.AltitudeMilli;
+            }
         }
 
         for (int i = 0; i < _orderedPlayers.Count; i++)
@@ -254,7 +282,7 @@ public sealed class SimWorld
             var player = _orderedPlayers[i];
             for (int q = 0; q < player.Queues.Count; q++)
             {
-                player.Queues[q].Step(player, Rules, _buildings, SpawnCompletedUnit);
+                player.Queues[q].Step(player, Rules, _buildings, TryDeliverUnit);
             }
             BaseManagement.StepRepairs(player, _buildings, Rules);
         }
@@ -292,7 +320,12 @@ public sealed class SimWorld
             UnitMover.StepUnit(
                 _units[i], Map, _pathfinder, milliPerTile, _scratchWaypoints,
                 _units, _spatialHash, _scratchNeighbors, _flowFieldCache, CurrentTick);
+            UnitMover.UpdateHeading(_units[i]);
         }
+
+        AircraftSystem.Step(
+            _units, _buildings, _visibilityByPlayer, milliPerTile, CurrentTick, _allocateEntityId, _bombs);
+        BombSystem.Step(_bombs, _units, _buildings, milliPerTile, CurrentTick, _lastTickExplosions);
 
         UnitMover.ResolveCollisions(_units, Map, milliPerTile, _spatialHash, _scratchNeighbors);
 
@@ -309,8 +342,19 @@ public sealed class SimWorld
         CurrentTick++;
     }
 
-    private void SpawnCompletedUnit(int playerId, string unitDefId, BuildingEntity producer)
+    private bool TryDeliverUnit(int playerId, string unitDefId, BuildingEntity producer)
     {
+        if (producer.Def.IsAirfield)
+        {
+            var airfield = AircraftSystem.FindAirfieldWithFreePad(playerId, producer, _buildings, _units);
+            if (airfield is null)
+            {
+                return false;
+            }
+            SpawnUnit(playerId, unitDefId, airfield.OriginTile, airfield);
+            return true;
+        }
+
         Int2 spawnTile = Map.FindNearestPassableTile(producer.RallyTile) ?? producer.RallyTile;
         var unit = SpawnUnitDirect(playerId, unitDefId, spawnTile);
 
@@ -319,14 +363,19 @@ public sealed class SimWorld
             CombatSystem.SendToRallyPoint(
                 unit, rallyPoint, _units, Map, _pathfinder, Rules.Sim.MilliPerTile, _scratchWaypoints);
         }
+        return true;
     }
 
     private void SweepDestroyedEntities()
     {
         for (int i = _units.Count - 1; i >= 0; i--)
         {
-            if (_units[i].IsDestroyed)
+            var u = _units[i];
+            if (u.IsDestroyed)
             {
+                _lastTickDestructions.Add(new DestructionEventSnapshot(
+                    u.Id, u.OwnerId, u.DefId, IsBuilding: false, u.Pos, u.Aircraft?.AltitudeMilli ?? 0,
+                    u.Heading, u.Combat?.AimHeading ?? u.Heading));
                 _units.RemoveAt(i);
             }
         }
@@ -337,6 +386,12 @@ public sealed class SimWorld
             var b = _buildings[i];
             if (b.IsDestroyed)
             {
+                if (!b.IsSold)
+                {
+                    _lastTickDestructions.Add(new DestructionEventSnapshot(
+                        b.Id, b.OwnerId, b.DefId, IsBuilding: true, b.CenterPos(Rules.Sim.MilliPerTile), 0,
+                        Heading.South, b.AimHeading));
+                }
                 Map.ClearBuildingOccupancy(b.Id, b.OriginTile, b.Def.Footprint);
                 _buildings.RemoveAt(i);
                 anyBuildingDestroyed = true;
@@ -388,6 +443,15 @@ public sealed class SimWorld
                 CombatSystem.IssueMoveOrder(
                     am.PlayerId, am.UnitIds, am.TargetTile, attackMove: true,
                     _units, Map, _pathfinder, Rules.Sim.MilliPerTile, _scratchWaypoints);
+                break;
+
+            case AirStrikeCommand strike:
+                if (Map.InBounds(strike.TargetTile))
+                {
+                    AircraftSystem.AssignStrike(
+                        CombatSystem.CollectOwnedUnits(strike.PlayerId, strike.UnitIds, _units),
+                        StrikeOrder.At(MilliPos.FromTileCenter(strike.TargetTile, Rules.Sim.MilliPerTile)));
+                }
                 break;
 
             case StopCommand s:
@@ -462,6 +526,14 @@ public sealed class SimWorld
         {
             if (ProductionQueue.FindProducerBuilding(player.PlayerId, uDef.Category, _buildings) is null ||
                 !ProductionQueue.HasPrerequisites(player.PlayerId, uDef.Prerequisites, _buildings))
+            {
+                return;
+            }
+
+            // Every aircraft needs a pad of its own, counting the ones still being built.
+            if (uDef.Aircraft is not null &&
+                AircraftSystem.CountAircraft(player.PlayerId, _units) + player.AircraftQueue.Count >=
+                AircraftSystem.CountPads(player.PlayerId, _buildings))
             {
                 return;
             }
@@ -541,6 +613,9 @@ public sealed class SimWorld
             unitSnapshots,
             oreTiles,
             _lastTickAttacks.ToArray(),
+            _bombs.ConvertAll(CreateBombSnapshot),
+            _lastTickExplosions.ToArray(),
+            _lastTickDestructions.ToArray(),
             new MatchSnapshot(Match.Phase, Match.WinnerPlayerId, Match.EndedAtTick));
     }
 
@@ -593,6 +668,7 @@ public sealed class SimWorld
                     IsArmed: b.Def.IsArmed,
                     IsWeaponOnline: false,
                     TargetEntityId: null,
+                    AimHeading: b.AimHeading,
                     IsRemembered: false));
             }
         }
@@ -620,6 +696,7 @@ public sealed class SimWorld
                     IsArmed: r.IsArmed,
                     IsWeaponOnline: false,
                     TargetEntityId: null,
+                    AimHeading: Heading.South,
                     IsRemembered: true));
             }
         }
@@ -646,7 +723,14 @@ public sealed class SimWorld
                     u.Harvester?.Cargo ?? 0,
                     u.Def.CarryCapacity,
                     TargetEntityId: null,
-                    AttackMoveGoal: null));
+                    AttackMoveGoal: null,
+                    u.PrevHeading,
+                    u.Heading,
+                    u.Combat?.PrevAimHeading,
+                    u.Combat?.AimHeading,
+                    u.Aircraft?.PrevAltitudeMilli ?? 0,
+                    u.Aircraft?.AltitudeMilli ?? 0,
+                    Aircraft: null));
             }
         }
 
@@ -672,13 +756,41 @@ public sealed class SimWorld
         for (int i = 0; i < _lastTickAttacks.Count; i++)
         {
             var atk = _lastTickAttacks[i];
-            if (atk.AttackerOwnerId == viewerPlayerId ||
-                viewerGrid.IsVisible(atk.FromPos.ToTile(milliPerTile)) ||
-                viewerGrid.IsVisible(atk.ToPos.ToTile(milliPerTile)))
+            bool isFromKnown = atk.AttackerOwnerId == viewerPlayerId ||
+                               viewerGrid.IsVisible(atk.FromPos.ToTile(milliPerTile));
+            bool isToKnown = atk.AttackerOwnerId == viewerPlayerId || atk.TargetOwnerId == viewerPlayerId ||
+                             viewerGrid.IsAirspaceVisible(atk.ToPos.ToTile(milliPerTile));
+            if (isFromKnown && isToKnown)
             {
                 visibleAttacks.Add(atk);
             }
+            else if (isToKnown)
+            {
+                visibleAttacks.Add(atk with { AttackerId = 0, AttackerOwnerId = 0, FromPos = atk.ToPos, IsFromHidden = true });
+            }
+            else if (isFromKnown)
+            {
+                visibleAttacks.Add(atk with
+                {
+                    ToPos = atk.FromPos, ToAltitudeMilli = 0, Damage = 0, TargetOwnerId = 0, IsToHidden = true
+                });
+            }
         }
+
+        var visibleBombs = new List<BombSnapshot>(_bombs.Count);
+        for (int i = 0; i < _bombs.Count; i++)
+        {
+            var bomb = CreateBombSnapshot(_bombs[i]);
+            if (bomb.OwnerId == viewerPlayerId || viewerGrid.IsAirspaceVisible(bomb.Pos.ToTile(milliPerTile)))
+            {
+                visibleBombs.Add(bomb);
+            }
+        }
+
+        var visibleExplosions = _lastTickExplosions.FindAll(e =>
+            e.OwnerId == viewerPlayerId || viewerGrid.IsAirspaceVisible(e.Pos.ToTile(milliPerTile)));
+        var visibleDestructions = _lastTickDestructions.FindAll(d =>
+            d.OwnerId == viewerPlayerId || viewerGrid.IsAirspaceVisible(d.Pos.ToTile(milliPerTile)));
 
         var visibility = new VisibilitySnapshot(Map.Width, Map.Height, viewerGrid.CopyStates());
 
@@ -693,6 +805,9 @@ public sealed class SimWorld
             unitSnapshots,
             oreTiles,
             visibleAttacks,
+            visibleBombs,
+            visibleExplosions,
+            visibleDestructions,
             new MatchSnapshot(Match.Phase, Match.WinnerPlayerId, Match.EndedAtTick),
             viewerPlayerId,
             visibility);
@@ -733,7 +848,10 @@ public sealed class SimWorld
             availableUnits,
             SnapshotQueue(p.InfantryQueue),
             p.IsDefeated,
-            SnapshotQueue(p.DefenseQueue));
+            SnapshotQueue(p.DefenseQueue),
+            SnapshotQueue(p.AircraftQueue),
+            AircraftSystem.CountAircraft(p.PlayerId, _units),
+            AircraftSystem.CountPads(p.PlayerId, _buildings));
     }
 
     private static PlayerSnapshot CreateRedactedPlayerSnapshot(PlayerState p) =>
@@ -749,7 +867,10 @@ public sealed class SimWorld
             Array.Empty<TechItemSnapshot>(),
             EmptyQueueSnapshot(ProductionTab.Infantry),
             p.IsDefeated,
-            EmptyQueueSnapshot(ProductionTab.Defenses));
+            EmptyQueueSnapshot(ProductionTab.Defenses),
+            EmptyQueueSnapshot(ProductionTab.Aircraft),
+            0,
+            0);
 
     private static ProductionQueueSnapshot EmptyQueueSnapshot(ProductionTab tab) =>
         new(tab, null, 0, 0, false, false, Array.Empty<string>());
@@ -771,7 +892,8 @@ public sealed class SimWorld
             b.RallyPoint,
             b.Def.IsArmed,
             b.Def.IsArmed && TurretSystem.IsOnline(b, GetPlayer(b.OwnerId)),
-            b.TargetEntityId);
+            b.TargetEntityId,
+            b.AimHeading);
 
     private static UnitSnapshot CreateFullUnitSnapshot(UnitEntity u) =>
         new(
@@ -786,7 +908,25 @@ public sealed class SimWorld
             u.Harvester?.Cargo ?? 0,
             u.Def.CarryCapacity,
             u.Combat?.TargetEntityId,
-            u.Combat?.AttackMoveGoal);
+            u.Combat?.AttackMoveGoal,
+            u.PrevHeading,
+            u.Heading,
+            u.Combat?.PrevAimHeading,
+            u.Combat?.AimHeading,
+            u.Aircraft?.PrevAltitudeMilli ?? 0,
+            u.Aircraft?.AltitudeMilli ?? 0,
+            u.Aircraft is { } a
+                ? new AircraftSnapshot(
+                    a.Phase, a.Ammo, u.Def.Aircraft!.MaxAmmo, a.HomeAirfieldId is not null, a.Strike?.Aim, a.Strike?.TargetId)
+                : null);
+
+    private BombSnapshot CreateBombSnapshot(BombEntity bomb)
+    {
+        int fallen = CurrentTick - 1 - bomb.ReleasedAtTick;
+        var (prevPos, prevAltitude) = bomb.At(fallen - 1);
+        var (pos, altitude) = bomb.At(fallen);
+        return new BombSnapshot(bomb.Id, bomb.OwnerId, prevPos, pos, prevAltitude, altitude);
+    }
 
     private static ProductionQueueSnapshot SnapshotQueue(ProductionQueue q)
     {
@@ -802,7 +942,8 @@ public sealed class SimWorld
             q.Active.SpentCredits,
             q.Active.IsReady,
             q.Active.IsPausedNoCredits,
-            q.QueuedDefIds.ToArray());
+            q.QueuedDefIds.ToArray(),
+            q.Active.IsWaitingForPad);
     }
 
     /// <summary>
@@ -855,6 +996,36 @@ public sealed class SimWorld
             return tile is { } t ? MixInt(MixInt(h, t.X), t.Y) : h;
         }
 
+        static ulong MixPos(ulong h, MilliPos pos) => MixInt(MixInt(h, pos.X), pos.Y);
+
+        static ulong MixHeading(ulong h, Heading heading) => MixInt(MixInt(h, heading.X), heading.Y);
+
+        static ulong MixAircraft(ulong h, AircraftState a)
+        {
+            h = MixInt(h, (int)a.Phase);
+            h = MixInt(h, a.AltitudeMilli);
+            h = MixInt(h, a.SpeedMilli);
+            h = MixPos(h, a.HoverVelocity);
+            h = MixInt(h, a.Ammo);
+            h = MixInt(h, a.RearmTicks);
+            h = MixInt(h, a.LaunchDelayTicks);
+            h = MixInt(h, a.BombCooldownTicks);
+            h = MixInt(h, a.HomeAirfieldId ?? -1);
+            h = MixInt(h, a.PadIndex);
+            h = MixPos(h, a.HomePos);
+            h = MixInt(h, a.HomelessTicks);
+            h = MixInt(h, a.Strike.HasValue ? 1 : 0);
+            if (a.Strike is { } s)
+            {
+                h = MixInt(h, s.TargetId ?? -1);
+                h = MixInt(h, s.TargetIsBuilding ? 1 : 0);
+                h = MixPos(h, s.TargetPos);
+                h = MixPos(h, s.Aim);
+                h = MixInt(h, s.IsTargetLost ? 1 : 0);
+            }
+            return h;
+        }
+
         static ulong MixQueue(ulong h, ProductionQueue q)
         {
             if (q.Active is null)
@@ -869,6 +1040,7 @@ public sealed class SimWorld
                 h = MixInt(h, q.Active.SpentCredits);
                 h = MixInt(h, q.Active.IsReady ? 1 : 0);
                 h = MixInt(h, q.Active.IsPausedNoCredits ? 1 : 0);
+                h = MixInt(h, q.Active.IsWaitingForPad ? 1 : 0);
             }
             h = MixInt(h, q.QueuedDefIds.Count);
             for (int i = 0; i < q.QueuedDefIds.Count; i++)
@@ -946,6 +1118,7 @@ public sealed class SimWorld
             hash = MixInt(hash, b.IsPrimary ? 1 : 0);
             hash = MixInt(hash, b.ReloadCooldownTicks);
             hash = MixInt(hash, b.TargetEntityId ?? -1);
+            hash = MixHeading(hash, b.AimHeading);
         }
 
         foreach (var u in _units)
@@ -957,6 +1130,7 @@ public sealed class SimWorld
             hash = MixInt(hash, u.Pos.Y);
             hash = MixInt(hash, u.Hp);
             hash = MixInt(hash, u.Tier);
+            hash = MixHeading(hash, u.Heading);
             hash = MixTile(hash, u.FlowGoalTile);
             hash = MixTile(hash, u.LastSettledFlowGoal);
             hash = MixInt(hash, u.StuckTicks);
@@ -983,7 +1157,23 @@ public sealed class SimWorld
                 hash = MixTile(hash, c.LastKnownTargetTile);
                 hash = MixInt(hash, c.TargetIsBuilding ? 1 : 0);
                 hash = MixInt(hash, c.IsPursuingLastKnownTile ? 1 : 0);
+                hash = MixHeading(hash, c.AimHeading);
             }
+            if (u.Aircraft is { } aircraft)
+            {
+                hash = MixAircraft(hash, aircraft);
+            }
+        }
+
+        hash = MixInt(hash, _bombs.Count);
+        foreach (var bomb in _bombs)
+        {
+            hash = MixInt(hash, bomb.Id);
+            hash = MixInt(hash, bomb.OwnerId);
+            hash = MixPos(hash, bomb.ReleasePos);
+            hash = MixPos(hash, bomb.ImpactPos);
+            hash = MixInt(hash, bomb.ReleaseAltitudeMilli);
+            hash = MixInt(hash, bomb.ReleasedAtTick);
         }
 
         hash = MixLong(hash, Map.GetTotalOre());

@@ -35,8 +35,8 @@ public sealed class TechTreeExpansionTests
     }
 
     [Theory]
-    [InlineData("heavy_tank", "light_tank", 55)]
-    [InlineData("heavy_tank", "heavy_tank", 46)]
+    [InlineData("heavy_tank", "light_tank", 70)]
+    [InlineData("heavy_tank", "heavy_tank", 59)]
     [InlineData("infantry", "heavy_tank", 3)]
     [InlineData("rocket_infantry", "heavy_tank", 44)]
     public void HeavyTank_DamageFollowsArmorMatrix(string attackerDef, string targetDef, int expectedDamage)
@@ -44,6 +44,7 @@ public sealed class TechTreeExpansionTests
         var world = new SimWorld(TestRules.Load());
         var attacker = world.SpawnUnitDirect(1, attackerDef, new Int2(10, 10));
         var target = world.SpawnUnitDirect(2, targetDef, new Int2(13, 10));
+        attacker.PreAim(target.Pos);
 
         world.Step();
 

@@ -11,7 +11,8 @@ public sealed record ProductionQueueSnapshot(
     int SpentCredits,
     bool IsReady,
     bool IsPausedNoCredits,
-    IReadOnlyList<string> QueuedDefIds);
+    IReadOnlyList<string> QueuedDefIds,
+    bool IsWaitingForPad = false);
 
 public sealed record TechItemSnapshot(
     string DefId,
@@ -33,7 +34,10 @@ public sealed record PlayerSnapshot(
     IReadOnlyList<TechItemSnapshot> AvailableUnits,
     ProductionQueueSnapshot InfantryQueue,
     bool IsDefeated,
-    ProductionQueueSnapshot DefenseQueue);
+    ProductionQueueSnapshot DefenseQueue,
+    ProductionQueueSnapshot AircraftQueue,
+    int AircraftCount,
+    int AircraftPads);
 
 public sealed record MatchSnapshot(
     MatchPhase Phase,
@@ -57,6 +61,7 @@ public sealed record BuildingSnapshot(
     bool IsArmed,
     bool IsWeaponOnline,
     int? TargetEntityId,
+    Heading AimHeading,
     bool IsRemembered = false);
 
 public sealed record UnitSnapshot(
@@ -71,7 +76,43 @@ public sealed record UnitSnapshot(
     int Cargo,
     int CarryCapacity,
     int? TargetEntityId,
-    Int2? AttackMoveGoal);
+    Int2? AttackMoveGoal,
+    Heading PrevHeading,
+    Heading Heading,
+    // Null for units without a weapon to aim.
+    Heading? PrevAimHeading,
+    Heading? AimHeading,
+    int PrevAltitudeMilli,
+    int AltitudeMilli,
+    AircraftSnapshot? Aircraft);
+
+/// <summary>What only the owner of an aircraft knows about it.</summary>
+public sealed record AircraftSnapshot(
+    AircraftPhase Phase,
+    int Ammo,
+    int MaxAmmo,
+    bool HasPad,
+    MilliPos? StrikeAim,
+    int? StrikeTargetId);
+
+public sealed record BombSnapshot(
+    int Id,
+    int OwnerId,
+    MilliPos PrevPos,
+    MilliPos Pos,
+    int PrevAltitudeMilli,
+    int AltitudeMilli);
+
+/// <summary>A unit or building that was destroyed this tick. Sold buildings are not reported.</summary>
+public sealed record DestructionEventSnapshot(
+    int EntityId,
+    int OwnerId,
+    string DefId,
+    bool IsBuilding,
+    MilliPos Pos,
+    int AltitudeMilli,
+    Heading Heading,
+    Heading AimHeading);
 
 public sealed record OreTileSnapshot(
     Int2 Tile,
@@ -103,6 +144,9 @@ public sealed record SimSnapshot(
     IReadOnlyList<UnitSnapshot> Units,
     IReadOnlyList<OreTileSnapshot> OreTiles,
     IReadOnlyList<AttackEventSnapshot> RecentAttacks,
+    IReadOnlyList<BombSnapshot> Bombs,
+    IReadOnlyList<ExplosionEventSnapshot> RecentExplosions,
+    IReadOnlyList<DestructionEventSnapshot> RecentDestructions,
     MatchSnapshot Match,
     int? ViewerPlayerId = null,
     VisibilitySnapshot? Visibility = null)

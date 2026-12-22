@@ -50,7 +50,8 @@ public static class VisionSystem
             }
 
             Int2 origin = unit.Pos.ToTile(milliPerTile);
-            StampCircle(grid, map, origin, unit.Def.SightRangeTiles, checkLos);
+            // Nothing on the ground blocks the view from the air.
+            StampCircle(grid, map, origin, unit.Def.SightRangeTiles, checkLos && !unit.IsAirborne);
         }
 
         for (int i = 0; i < buildings.Count; i++)
@@ -77,7 +78,8 @@ public static class VisionSystem
         {
             return true;
         }
-        return viewerGrid.IsVisible(unit.Pos.ToTile(milliPerTile));
+        Int2 tile = unit.Pos.ToTile(milliPerTile);
+        return unit.IsAirborne ? viewerGrid.IsAirspaceVisible(tile) : viewerGrid.IsVisible(tile);
     }
 
     public static bool IsBuildingVisibleTo(int viewerPlayerId, VisibilityGrid viewerGrid, BuildingEntity building)

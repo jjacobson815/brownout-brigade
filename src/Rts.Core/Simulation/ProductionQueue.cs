@@ -9,7 +9,8 @@ public enum ProductionTab
     Buildings = 0,
     Vehicles = 1,
     Infantry = 2,
-    Defenses = 3
+    Defenses = 3,
+    Aircraft = 4
 }
 
 public sealed class ActiveProductionItem
@@ -21,6 +22,9 @@ public sealed class ActiveProductionItem
     public int SpentCredits { get; internal set; }
     public bool IsReady { get; internal set; }
     public bool IsPausedNoCredits { get; internal set; }
+
+    /// <summary>True when an aircraft is finished but every pad is taken. It is delivered once one frees up.</summary>
+    public bool IsWaitingForPad { get; internal set; }
 
     public int ProgressPct => TargetProgress > 0 ? IntMath.Clamp((Progress * 100) / TargetProgress, 0, 100) : 100;
 
@@ -42,6 +46,9 @@ public sealed class ProductionQueue
     public ProductionTab Tab { get; }
     public ActiveProductionItem? Active { get; private set; }
     public IReadOnlyList<string> QueuedDefIds => _queuedDefIds;
+
+    /// <summary>Items in progress or waiting their turn.</summary>
+    public int Count => _queuedDefIds.Count + (Active is null ? 0 : 1);
 
     /// <summary>
     /// True for tabs that build structures: one item at a time, held READY until placed on the map.
@@ -112,11 +119,12 @@ public sealed class ProductionQueue
         PromoteNext(rules);
     }
 
+    /// <param name="tryDeliverUnit">Puts a finished unit on the map. False when it has to wait for room.</param>
     public void Step(
         PlayerState owner,
         RulesDatabase rules,
         IReadOnlyList<BuildingEntity> buildings,
-        Action<int, string, BuildingEntity> onUnitCompleted)
+        Func<int, string, BuildingEntity, bool> tryDeliverUnit)
     {
         if (Active is null)
         {
@@ -200,9 +208,12 @@ public sealed class ProductionQueue
                 return;
             }
 
-            string completedUnitId = Active.DefId;
+            Active.IsWaitingForPad = !tryDeliverUnit(owner.PlayerId, Active.DefId, producer);
+            if (Active.IsWaitingForPad)
+            {
+                return;
+            }
             Active = null;
-            onUnitCompleted(owner.PlayerId, completedUnitId, producer);
             PromoteNext(rules);
         }
     }
@@ -265,6 +276,7 @@ public sealed class ProductionQueue
     {
         UnitCategories.Infantry => ProductionTab.Infantry,
         UnitCategories.Vehicle => ProductionTab.Vehicles,
+        UnitCategories.Aircraft => ProductionTab.Aircraft,
         _ => throw new ArgumentOutOfRangeException(nameof(category), category, "Unknown unit category.")
     };
 
@@ -275,6 +287,7 @@ public sealed class ProductionQueue
     {
         ProductionTab.Infantry => UnitCategories.Infantry,
         ProductionTab.Vehicles => UnitCategories.Vehicle,
+        ProductionTab.Aircraft => UnitCategories.Aircraft,
         _ => throw new ArgumentOutOfRangeException(nameof(tab), tab, "Tab does not produce units.")
     };
 

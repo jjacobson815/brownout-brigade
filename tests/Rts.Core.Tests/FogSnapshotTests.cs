@@ -109,8 +109,9 @@ public sealed class FogSnapshotTests
         world.Map.SetOre(new Int2(30, 30), 800);
 
         // Hidden fight between P2 and P3 far outside P1's sight.
-        world.SpawnUnitDirect(2, "light_tank", new Int2(35, 20));
-        world.SpawnUnitDirect(3, "light_tank", new Int2(37, 20));
+        var p2Tank = world.SpawnUnitDirect(2, "light_tank", new Int2(35, 20));
+        var p3Tank = world.SpawnUnitDirect(3, "light_tank", new Int2(37, 20));
+        p2Tank.PreAim(p3Tank.Pos);
 
         world.Step();
 

@@ -49,7 +49,8 @@ public sealed class ProducerLossTests
         {
             // Killed during the combat phase, after production has already stepped.
             refinery.Damage(refinery.Hp - 1);
-            world.SpawnUnitDirect(2, "light_tank", new Int2(8, 16));
+            var raider = world.SpawnUnitDirect(2, "light_tank", new Int2(8, 16));
+            raider.PreAim(refinery.NearestPointMilli(raider.Pos, world.Rules.Sim.MilliPerTile));
             world.Step();
         }
 

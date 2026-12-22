@@ -36,7 +36,7 @@ public sealed class RulesDatabaseTests
         Assert.Equal(110, tank.SpeedMilliPerTick);
         Assert.Equal(380, tank.RadiusMilli);
         Assert.Equal(5000, tank.AttackRangeMilli);
-        Assert.Equal(35, tank.AttackDamage);
+        Assert.Equal(44, tank.AttackDamage);
         Assert.Equal(30, tank.ReloadTicks);
         Assert.Equal(7, tank.SightRangeTiles);
 

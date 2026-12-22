@@ -16,6 +16,7 @@ public static class BaseManagement
     {
         owner.Credits += (int)((long)building.Def.Cost * rules.Base.SellRefundPct / 100);
         building.Hp = 0;
+        building.IsSold = true;
     }
 
     public static void ToggleRepair(BuildingEntity building)
@@ -28,7 +29,8 @@ public static class BaseManagement
 
     public static void SetRallyPoint(BuildingEntity building, Int2 tile, GridMap map)
     {
-        if (building.Def.ProducesCategory is not null && map.InBounds(tile))
+        // New aircraft stay on their pad, so an airfield has no use for a rally point.
+        if (building.Def.ProducesCategory is not null && !building.Def.IsAirfield && map.InBounds(tile))
         {
             building.RallyPoint = tile;
         }

@@ -40,6 +40,10 @@ internal static class TestRules
 
     public static void Damage(this UnitEntity unit, int amount) => unit.Hp -= amount;
 
+    /// <summary>Points a turret at a spot, so a test that is not about turning can expect a shot on the first tick.</summary>
+    public static void PreAim(this UnitEntity unit, MilliPos target) =>
+        unit.Combat!.AimHeading = Heading.Between(unit.Pos, target, unit.Combat.AimHeading);
+
     public static void Teleport(this UnitEntity unit, Int2 tile)
     {
         unit.Pos = MilliPos.FromTileCenter(tile, 1000);

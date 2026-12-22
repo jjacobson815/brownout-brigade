@@ -45,6 +45,10 @@ public sealed class GridMap
     public bool InBounds(Int2 tile) =>
         tile.X >= 0 && tile.X < Width && tile.Y >= 0 && tile.Y < Height;
 
+    /// <summary>Nearest tile on the map. Aircraft can swing out past the edge while turning.</summary>
+    public Int2 ClampToBounds(Int2 tile) =>
+        new(IntMath.Clamp(tile.X, 0, Width - 1), IntMath.Clamp(tile.Y, 0, Height - 1));
+
     public int ToIndex(Int2 tile) => tile.Y * Width + tile.X;
 
     public Int2 FromIndex(int index) => new(index % Width, index / Width);

@@ -54,7 +54,8 @@ public sealed class TacticalOrderTests
         // The plant is nearer, but the pillbox is the threat.
         var plant = world.SpawnBuildingDirect(2, "power_plant", new Int2(12, 10));
         var pillbox = world.SpawnBuildingDirect(2, "pillbox", new Int2(14, 10));
-        world.SpawnUnitDirect(1, "light_tank", new Int2(10, 10));
+        var tank = world.SpawnUnitDirect(1, "light_tank", new Int2(10, 10));
+        tank.PreAim(pillbox.NearestPointMilli(tank.Pos, world.Rules.Sim.MilliPerTile));
 
         world.Step();
 

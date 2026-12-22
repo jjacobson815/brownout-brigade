@@ -23,12 +23,14 @@
     // "all_buildings_and_units": a player is out only when they own nothing at all.
     "defeatCondition": "all_buildings"
   },
-  "armorTypes": ["infantry", "light", "heavy", "structure"],
+  "armorTypes": ["infantry", "light", "heavy", "structure", "aircraft"],
   "warheads": {
     // Percentage of base damage dealt to each armor type. Every armor type must be listed.
-    "small_arms": { "infantry": 100, "light": 40, "heavy": 20, "structure": 25 },
-    "ap_shell": { "infantry": 40, "light": 100, "heavy": 85, "structure": 60 },
-    "rocket": { "infantry": 25, "light": 120, "heavy": 110, "structure": 75 }
+    "small_arms": { "infantry": 100, "light": 40, "heavy": 20, "structure": 25, "aircraft": 60 },
+    "ap_shell": { "infantry": 40, "light": 100, "heavy": 85, "structure": 60, "aircraft": 100 },
+    "rocket": { "infantry": 25, "light": 120, "heavy": 110, "structure": 75, "aircraft": 120 },
+    "flak": { "infantry": 0, "light": 0, "heavy": 0, "structure": 0, "aircraft": 100 },
+    "bomb": { "infantry": 100, "light": 100, "heavy": 80, "structure": 100, "aircraft": 100 }
   },
   "buildings": {
     "conyard": {
@@ -110,6 +112,20 @@
       "requiresPower": false,
       "prerequisites": ["barracks"]
     },
+    "airfield": {
+      "displayName": "Airfield",
+      "cost": 1200,
+      "buildTicks": 160,
+      "maxHp": 800,
+      "armorType": "structure",
+      "footprint": [5, 3],
+      "power": -40,
+      "sightRangeTiles": 7,
+      "producesCategory": "aircraft",
+      // One aircraft per pad, as offsets from the building's origin corner.
+      "padsMilli": [[700, 1950], [1900, 1950], [3100, 1950], [4300, 1950]],
+      "prerequisites": ["refinery"]
+    },
     "gun_turret": {
       "displayName": "Gun Turret",
       "category": "defense",
@@ -124,6 +140,25 @@
       "attackDamage": 45,
       "reloadTicks": 35,
       "warhead": "ap_shell",
+      "requiresPower": true,
+      "prerequisites": ["barracks"]
+    },
+    "flak_turret": {
+      "displayName": "Flak Turret",
+      "category": "defense",
+      "cost": 700,
+      "buildTicks": 100,
+      "maxHp": 400,
+      "armorType": "structure",
+      "footprint": [1, 1],
+      "power": -25,
+      "sightRangeTiles": 9,
+      "attackRangeMilli": 8000,
+      "attackDamage": 26,
+      "reloadTicks": 10,
+      "warhead": "flak",
+      // "ground", "air" or both. Weapons without this only hit the ground.
+      "targets": ["air"],
       "requiresPower": true,
       "prerequisites": ["barracks"]
     }
@@ -154,9 +189,10 @@
       "radiusMilli": 380,
       "sightRangeTiles": 7,
       "attackRangeMilli": 5000,
-      "attackDamage": 35,
+      "attackDamage": 44,
       "reloadTicks": 30,
       "warhead": "ap_shell",
+      "turretTurnRate": 300,
       "prerequisites": ["war_factory"]
     },
     "heavy_tank": {
@@ -170,9 +206,10 @@
       "radiusMilli": 420,
       "sightRangeTiles": 7,
       "attackRangeMilli": 5500,
-      "attackDamage": 55,
+      "attackDamage": 70,
       "reloadTicks": 40,
       "warhead": "ap_shell",
+      "turretTurnRate": 200,
       "prerequisites": ["war_factory"]
     },
     "infantry": {
@@ -205,7 +242,42 @@
       "attackDamage": 40,
       "reloadTicks": 50,
       "warhead": "rocket",
+      "targets": ["ground", "air"],
       "prerequisites": ["barracks"]
+    },
+    "bomber": {
+      "displayName": "Vulture Bomber",
+      "category": "aircraft",
+      "cost": 1200,
+      "buildTicks": 180,
+      "maxHp": 240,
+      "armorType": "aircraft",
+      "speedMilliPerTick": 300,
+      "radiusMilli": 450,
+      "sightRangeTiles": 6,
+      "aircraft": {
+        "cruiseAltitudeMilli": 2600,
+        "climbMilliPerTick": 130,
+        "accelMilliPerTick": 15,
+        // How far the nose swings per 1000 forward each tick: 110 is about 6 degrees.
+        "turnRate": 110,
+        "maxAmmo": 4,
+        "rearmTicksPerBomb": 40,
+        // Gap between take-offs when several jets get the same order.
+        "takeoffIntervalTicks": 12,
+        // How long a jet can stay up without a pad to return to before it goes down.
+        "maxHomelessTicks": 600
+      },
+      "bomb": {
+        "damage": 130,
+        "warhead": "bomb",
+        "blastRadiusMilli": 1700,
+        "edgeDamagePct": 35,
+        "releaseIntervalTicks": 3,
+        "fallTicks": 14,
+        "throwMilli": 900
+      },
+      "prerequisites": ["airfield"]
     }
   }
 }

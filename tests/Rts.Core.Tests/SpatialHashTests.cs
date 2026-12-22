@@ -123,6 +123,7 @@ public sealed class SpatialHashTests
         var tank = world.SpawnUnitDirect(1, "light_tank", new Int2(7, 12));
         var enemyForTurret = world.SpawnUnitDirect(2, "harvester", new Int2(13, 7));
         var enemyForTank = world.SpawnUnitDirect(2, "harvester", new Int2(12, 12));
+        tank.PreAim(enemyForTank.Pos);
 
         world.Step();
 

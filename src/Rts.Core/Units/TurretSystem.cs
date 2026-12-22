@@ -44,7 +44,13 @@ public static class TurretSystem
                 : null;
             turret.TargetEntityId = target?.Id;
 
-            if (target is null || turret.ReloadCooldownTicks > 0)
+            if (target is null)
+            {
+                continue;
+            }
+            turret.AimHeading = Heading.Between(turret.CenterPos(milliPerTile), target.Pos, turret.AimHeading);
+
+            if (turret.ReloadCooldownTicks > 0)
             {
                 continue;
             }
@@ -53,7 +59,8 @@ public static class TurretSystem
             target.Hp = IntMath.Max(0, target.Hp - damage);
             turret.ReloadCooldownTicks = turret.Def.ReloadTicks;
             tickAttacks.Add(new AttackEventSnapshot(
-                turret.Id, turret.OwnerId, turret.CenterPos(milliPerTile), target.Pos, damage));
+                turret.Id, turret.OwnerId, turret.CenterPos(milliPerTile), target.Pos, damage,
+                target.OwnerId, turret.Def.Warhead!.Id, target.Aircraft?.AltitudeMilli ?? 0));
         }
     }
 
@@ -90,7 +97,7 @@ public static class TurretSystem
             var candidate = candidates[i];
             if (candidate.IsDestroyed ||
                 candidate.OwnerId == turret.OwnerId ||
-                turret.Def.DamageAgainst(candidate.Def.ArmorType) == 0)
+                !turret.Def.CanHit(candidate.Layer, candidate.Def.ArmorType))
             {
                 continue;
             }
