@@ -22,3 +22,7 @@ window/size/viewport_height=720
 [dotnet]
 
 project/assembly_name="Rts.Godot"
+
+[rendering]
+
+anti_aliasing/quality/msaa_3d=2

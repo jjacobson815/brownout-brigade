@@ -2,6 +2,7 @@ using Godot;
 using Rts.Core.Math;
 using Rts.Core.Rules;
 using Rts.Core.Simulation;
+using Rts.Core.Units;
 
 namespace Rts.GodotApp;
 
@@ -16,9 +17,17 @@ public enum CursorMode
     Sell
 }
 
+/// <summary>What a right-click means while only jets are selected.</summary>
+public enum JetOrder
+{
+    Attack,
+    Bomb,
+    ReturnToBase
+}
+
 /// <summary>
 /// Thin Godot view/input adapter that drives SimWorld at a fixed 20 Hz tick,
-/// interpolates unit transforms, and renders 3D models from SimSnapshot.
+/// interpolates unit transforms, and renders 3D models from the local player's fog-filtered SimSnapshot.
 /// </summary>
 public partial class SimDriver : Node3D
 {
@@ -34,6 +43,9 @@ public partial class SimDriver : Node3D
     private sealed class BuildingVisual
     {
         public required Node3D Root { get; init; }
+        public required Node3D Model { get; init; }
+        public required float Height { get; init; }
+        public required MeshInstance3D HpBackground { get; init; }
         public required MeshInstance3D HpFill { get; init; }
         public required StandardMaterial3D HpMaterial { get; init; }
         public required MeshInstance3D SelectionPlate { get; init; }
@@ -42,24 +54,13 @@ public partial class SimDriver : Node3D
 
         /// <summary>The solid parts of the model with their collision shapes, for mouse picking.</summary>
         public required IReadOnlyList<(MeshInstance3D Part, TriangleMesh Shape)> PickShapes { get; init; }
-        public Node3D? TurretPivot { get; init; }
-    }
-
-    private sealed class UnitVisual
-    {
-        public required Node3D Root { get; init; }
-        public required Node3D Model { get; init; }
-        public Node3D? Cargo { get; init; }
-        public required MeshInstance3D SelectionRing { get; init; }
-        public required MeshInstance3D HpFill { get; init; }
-        public required StandardMaterial3D HpMaterial { get; init; }
-        public required string DefId { get; init; }
-    }
-
-    private sealed class TracerVisual
-    {
-        public required MeshInstance3D Mesh { get; init; }
-        public double RemainingSeconds { get; set; }
+        public Node3D? Turret { get; init; }
+        public Node3D? Barrel { get; init; }
+        public Vector3 BarrelRest { get; init; }
+        public required IReadOnlyList<Node3D> Muzzles { get; init; }
+        public Node3D? Radar { get; init; }
+        public float Recoil { get; set; }
+        public float SmokeTimer { get; set; }
     }
 
     private RulesDatabase _rules = null!;
@@ -72,15 +73,19 @@ public partial class SimDriver : Node3D
     private Node3D _buildingsLayer = null!;
     private Node3D _unitsLayer = null!;
     private Node3D _oreLayer = null!;
-    private Node3D _fxLayer = null!;
+    private Node3D _bombsLayer = null!;
+    private BattleEffects _effects = null!;
+    private FogOverlay _fog = null!;
     private MeshInstance3D _placementGhost = null!;
     private StandardMaterial3D _ghostMaterial = null!;
     private Node3D _rallyMarker = null!;
+    private StandardMaterial3D? _strikeMaterial;
 
     private readonly Dictionary<int, BuildingVisual> _buildingVisuals = new();
-    private readonly Dictionary<int, UnitVisual> _unitVisuals = new();
+    private readonly Dictionary<int, UnitView> _unitViews = new();
+    private readonly Dictionary<int, Node3D> _bombVisuals = new();
+    private readonly List<Node3D> _strikeMarkers = new();
     private readonly Dictionary<Int2, Node3D> _oreVisuals = new();
-    private readonly List<TracerVisual> _tracers = new();
     private readonly HashSet<int> _selectedUnitIds = new();
 
     private int? _selectedBuildingId;
@@ -96,6 +101,14 @@ public partial class SimDriver : Node3D
     public IReadOnlyCollection<int> SelectedUnitIds => _selectedUnitIds;
     public CursorMode CursorMode => _cursorMode;
 
+    public IEnumerable<UnitSnapshot> SelectedUnits => _snapshot.Units.Where(u => _selectedUnitIds.Contains(u.Id));
+
+    /// <summary>What a right-click at the mouse position would order the selected jets to do. Null outside the playfield.</summary>
+    public JetOrder? HoveredJetOrder => _hoveredPoint is { } point ? ResolveJetOrder(point, out _) : null;
+
+    /// <summary>True when there is a selection and every unit in it flies.</summary>
+    public bool IsOnlyAircraftSelected => _selectedUnitIds.Count > 0 && SelectedUnits.All(u => u.Aircraft is not null);
+
     public BuildingSnapshot? SelectedBuilding =>
         _selectedBuildingId is { } id ? _snapshot.Buildings.FirstOrDefault(b => b.Id == id) : null;
 
@@ -107,28 +120,33 @@ public partial class SimDriver : Node3D
         _tickIntervalSeconds = 1.0 / _rules.Sim.TickRateHz;
 
         _world = new SimWorld(_rules, seed: 2026, mapWidth: 64, mapHeight: 64, 1, 2);
-        InitializeSkirmishMap();
-        _snapshot = _world.CreateSnapshot();
+        SkirmishMap.Populate(_world);
+        _snapshot = _world.CreateSnapshotForPlayer(LocalPlayerId);
 
         _unitVisualScene = GD.Load<PackedScene>("res://Scenes/UnitVisual.tscn");
 
         _buildingsLayer = new Node3D { Name = "BuildingsLayer" };
         _unitsLayer = new Node3D { Name = "UnitsLayer" };
         _oreLayer = new Node3D { Name = "OreLayer" };
-        _fxLayer = new Node3D { Name = "FxLayer" };
+        _bombsLayer = new Node3D { Name = "BombsLayer" };
+        _effects = new BattleEffects { Name = "BattleEffects" };
+        _fog = new FogOverlay(_world.Map.Width, _world.Map.Height);
         AddChild(_buildingsLayer);
         AddChild(_unitsLayer);
         AddChild(_oreLayer);
-        AddChild(_fxLayer);
+        AddChild(_bombsLayer);
+        AddChild(_effects);
+        AddChild(_fog);
+        _effects.Initialize(_camera, new Vector2(_world.Map.Width, _world.Map.Height));
 
         CreatePlacementGhost();
         CreateRallyMarker();
         AddChild(new MatchOverlay { Name = "MatchOverlay" });
-        SyncStaticAndUnitVisuals(1.0f);
+        SyncVisuals(1f, 1f);
 
         if (GetNodeOrNull<OrthoCamera>("Camera3D") is { } cam)
         {
-            cam.FocusOnWorldPosition(new Vector3(9.5f, 0f, 9.5f));
+            cam.FocusOnWorldPosition(new Vector3(11.5f, 0f, 12.5f));
         }
     }
 
@@ -156,49 +174,24 @@ public partial class SimDriver : Node3D
         throw new FileNotFoundException("Could not locate data/rules.json from Godot project path.");
     }
 
-    private void InitializeSkirmishMap()
-    {
-        // Player 1 base: ConYard + nearby 4x4 ore patch
-        _world.SpawnBuildingDirect(1, "conyard", new Int2(8, 8));
-        for (int y = 8; y <= 11; y++)
-        {
-            for (int x = 15; x <= 18; x++)
-            {
-                _world.Map.SetOre(new Int2(x, y), _rules.Ore.MaxAmountPerTile);
-            }
-        }
-
-        // Player 2 idle dummy base + 2 enemy Light Tanks across the map
-        _world.SpawnBuildingDirect(2, "conyard", new Int2(48, 48));
-        _world.SpawnBuildingDirect(2, "power_plant", new Int2(45, 48));
-        _world.SpawnUnitDirect(2, "light_tank", new Int2(42, 46));
-        _world.SpawnUnitDirect(2, "light_tank", new Int2(42, 49));
-    }
-
     public override void _Process(double delta)
     {
         _accumulator += System.Math.Min(delta, 0.25);
 
-        bool stepped = false;
         while (_accumulator >= _tickIntervalSeconds)
         {
             _accumulator -= _tickIntervalSeconds;
             _world.Step();
-            stepped = true;
-        }
-
-        if (stepped)
-        {
-            _snapshot = _world.CreateSnapshot();
-            SpawnAttackTracers(_snapshot);
+            _snapshot = _world.CreateSnapshotForPlayer(LocalPlayerId);
+            PlayTickEvents();
             PruneDeadSelections();
         }
 
-        float alpha = (float)(_accumulator / _tickIntervalSeconds);
-        SyncStaticAndUnitVisuals(alpha);
-        UpdateTracers(delta);
+        SyncVisuals((float)(_accumulator / _tickIntervalSeconds), (float)delta);
         UpdatePlacementGhost();
         UpdateRallyMarker();
+        UpdateStrikeMarkers();
+        _effects.Advance((float)delta);
     }
 
     public void SubmitCommand(ISimCommand command)
@@ -265,6 +258,12 @@ public partial class SimDriver : Node3D
     /// </summary>
     public bool TryPickEnemyUnderCursor(Vector3 worldPoint, out int entityId)
     {
+        return TryPickUnitUnderCursor(worldPoint, u => u.OwnerId != LocalPlayerId, out entityId) ||
+               (TryPickVisibleBuilding(worldPoint, out entityId, out int ownerId) && ownerId != LocalPlayerId);
+    }
+
+    private bool TryPickUnitUnderCursor(Vector3 worldPoint, Func<UnitSnapshot, bool> isWanted, out int entityId)
+    {
         entityId = 0;
         Vector3 viewDir = -_camera.GlobalBasis.Z;
         float alpha = (float)(_accumulator / _tickIntervalSeconds);
@@ -272,7 +271,7 @@ public partial class SimDriver : Node3D
 
         foreach (var u in _snapshot.Units)
         {
-            if (u.OwnerId == LocalPlayerId) continue;
+            if (!isWanted(u)) continue;
 
             float radius = (float)_rules.GetUnit(u.DefId).RadiusMilli / _snapshot.MilliPerTile + UnitPickSlack;
             Vector3 toUnit = InterpolatedUnitPos(u, alpha) + new Vector3(0f, 0.3f, 0f) - worldPoint;
@@ -284,8 +283,39 @@ public partial class SimDriver : Node3D
             }
         }
 
-        return entityId != 0 ||
-               (TryPickVisibleBuilding(worldPoint, out entityId, out int ownerId) && ownerId != LocalPlayerId);
+        return entityId != 0;
+    }
+
+    /// <summary>What a right-click on a point means for a selection of jets only.</summary>
+    public JetOrder ResolveJetOrder(Vector3 worldPoint, out int targetEntityId)
+    {
+        if (TryPickEnemyUnderCursor(worldPoint, out targetEntityId)) return JetOrder.Attack;
+
+        // Bombs hurt their owner too. A slip of the mouse in one's own base calls the jets home instead of flattening it.
+        // Own jets do not count: one flying over the target must not block another strike on it.
+        if (TryPickOwnBuildingAtWorldPoint(worldPoint, out _) ||
+            TryPickUnitUnderCursor(worldPoint, u => u.OwnerId == LocalPlayerId && u.Aircraft is null, out _))
+        {
+            return JetOrder.ReturnToBase;
+        }
+        if (TryPickEnemyEntityAtWorldPoint(worldPoint, out targetEntityId)) return JetOrder.Attack;
+        return IsOwnBuildingInBlastOf(worldPoint) ? JetOrder.ReturnToBase : JetOrder.Bomb;
+    }
+
+    private bool IsOwnBuildingInBlastOf(Vector3 worldPoint)
+    {
+        float blast = SelectedUnits
+            .Select(u => _rules.GetUnit(u.DefId).Bomb?.BlastRadiusMilli ?? 0)
+            .DefaultIfEmpty(0)
+            .Max() / (float)_snapshot.MilliPerTile;
+        // Bombs are aimed at the middle of the clicked tile.
+        var aim = new Vector2(Mathf.Floor(worldPoint.X) + 0.5f, Mathf.Floor(worldPoint.Z) + 0.5f);
+        return _snapshot.Buildings.Any(b =>
+        {
+            var origin = new Vector2(b.OriginTile.X, b.OriginTile.Y);
+            Vector2 nearest = aim.Clamp(origin, origin + new Vector2(b.Footprint.X, b.Footprint.Y));
+            return b.OwnerId == LocalPlayerId && aim.DistanceTo(nearest) <= blast;
+        });
     }
 
     /// <summary>
@@ -327,18 +357,27 @@ public partial class SimDriver : Node3D
         worldPoint.X >= b.OriginTile.X && worldPoint.X <= b.OriginTile.X + b.Footprint.X &&
         worldPoint.Z >= b.OriginTile.Y && worldPoint.Z <= b.OriginTile.Y + b.Footprint.Y;
 
+    /// <summary>
+    /// Finds the enemy a right-click means: the one under the cursor, or else a unit close to it, since small moving units are
+    /// hard to hit.
+    /// </summary>
     public bool TryPickEnemyEntityAtWorldPoint(Vector3 worldPoint, out int entityId)
     {
+        if (TryPickEnemyUnderCursor(worldPoint, out entityId)) return true;
+
         entityId = 0;
         float bestDistSq = 1.6f * 1.6f;
 
         foreach (var u in _snapshot.Units)
         {
             if (u.OwnerId == LocalPlayerId) continue;
-            Vector3 pos = MilliToWorld(u.Pos, _snapshot.MilliPerTile);
-            float dx = pos.X - worldPoint.X;
-            float dz = pos.Z - worldPoint.Z;
-            float dSq = dx * dx + dz * dz;
+
+            // Something in the air is drawn away from the ground below it, so compare it with the line of sight instead.
+            Vector3 offset = MilliToWorld(u.Pos, u.AltitudeMilli) - worldPoint;
+            Vector3 viewDir = -_camera.GlobalBasis.Z;
+            float dSq = u.AltitudeMilli > 0
+                ? (offset - viewDir * offset.Dot(viewDir)).LengthSquared()
+                : offset.LengthSquared();
             if (dSq < bestDistSq)
             {
                 bestDistSq = dSq;
@@ -364,6 +403,21 @@ public partial class SimDriver : Node3D
         return false;
     }
 
+    /// <summary>The player's unit drawn closest to a screen point, if any is within reach.</summary>
+    public int? PickPlayerUnitNear(Vector2 screenPoint, float reachPx, Camera3D camera)
+    {
+        var reach = new Vector2(reachPx, reachPx);
+        float alpha = (float)(_accumulator / _tickIntervalSeconds);
+        return GetPlayerUnitsInScreenRect(new Rect2(screenPoint - reach, reach * 2f), camera)
+            .Select(id => _snapshot.Units.First(u => u.Id == id))
+            .OrderBy(u => ScreenPosition(u, alpha, camera).DistanceSquaredTo(screenPoint))
+            .Select(u => (int?)u.Id)
+            .FirstOrDefault();
+    }
+
+    private Vector2 ScreenPosition(UnitSnapshot u, float alpha, Camera3D camera) =>
+        camera.UnprojectPosition(InterpolatedUnitPos(u, alpha) + new Vector3(0f, 0.3f, 0f));
+
     public List<int> GetPlayerUnitsInScreenRect(Rect2 screenRect, Camera3D camera)
     {
         var result = new List<int>();
@@ -372,10 +426,8 @@ public partial class SimDriver : Node3D
         foreach (var u in _snapshot.Units)
         {
             if (u.OwnerId != LocalPlayerId) continue;
-            Vector3 worldPos = InterpolatedUnitPos(u, alpha);
-            if (camera.IsPositionBehind(worldPos)) continue;
-            Vector2 screenPos = camera.UnprojectPosition(worldPos + new Vector3(0f, 0.3f, 0f));
-            if (screenRect.HasPoint(screenPos))
+            if (camera.IsPositionBehind(InterpolatedUnitPos(u, alpha))) continue;
+            if (screenRect.HasPoint(ScreenPosition(u, alpha, camera)))
             {
                 result.Add(u.Id);
             }
@@ -407,14 +459,16 @@ public partial class SimDriver : Node3D
         }
     }
 
-    private void SyncStaticAndUnitVisuals(float alpha)
+    private void SyncVisuals(float alpha, float delta)
     {
-        SyncBuildings();
-        SyncUnits(alpha);
+        SyncBuildings(delta);
+        SyncUnits(alpha, delta);
+        SyncBombs(alpha);
         SyncOre();
+        _fog.Advance(_snapshot.Visibility!, delta);
     }
 
-    private void SyncBuildings()
+    private void SyncBuildings(float delta)
     {
         // Mark what a Repair or Sell click would hit, since a sale cannot be undone.
         int? toolTargetId = _cursorMode is CursorMode.Repair or CursorMode.Sell && _hoveredPoint is { } point &&
@@ -434,11 +488,16 @@ public partial class SimDriver : Node3D
             }
 
             float ratio = b.MaxHp > 0 ? (float)b.Hp / b.MaxHp : 1f;
-            UpdateHpBar(vis.HpFill, vis.HpMaterial, ratio, b.Footprint.X * 0.85f);
+            HealthBar.Update(vis.HpFill, vis.HpMaterial, ratio, b.Footprint.X * 0.85f);
+            // A building in fog may have changed since it was seen, so do not claim to know its health.
+            vis.HpFill.Visible = vis.HpBackground.Visible = !b.IsRemembered;
             vis.SelectionPlate.Visible = b.Id == _selectedBuildingId || b.Id == toolTargetId;
             vis.SelectionMaterial.AlbedoColor = b.Id == toolTargetId ? ToolTargetColor : SelectionColor;
             vis.StatusLabel.Text = DescribeBuildingStatus(b);
-            AimTurret(b, vis.TurretPivot);
+            if (!b.IsRemembered)
+            {
+                AnimateBuilding(b, vis, ratio, delta);
+            }
         }
 
         var toRemove = new List<int>();
@@ -455,67 +514,227 @@ public partial class SimDriver : Node3D
 
     private static string DescribeBuildingStatus(BuildingSnapshot b)
     {
+        if (b.OwnerId != LocalPlayerId) return string.Empty;
         if (b.IsRepairing) return b.IsRepairPausedNoCredits ? "REPAIR: NO $" : "REPAIRING";
         if (b.IsArmed && !b.IsWeaponOnline) return "NO POWER";
         return b.IsPrimary ? "PRIMARY" : string.Empty;
     }
 
-    private void AimTurret(BuildingSnapshot b, Node3D? pivot)
+    private void AnimateBuilding(BuildingSnapshot b, BuildingVisual vis, float hpRatio, float delta)
     {
-        if (pivot is null || b.TargetEntityId is not { } targetId) return;
+        const float turretTurnSpeed = 9f;
+        const float recoilDistance = 0.09f;
 
-        var target = _snapshot.Units.FirstOrDefault(u => u.Id == targetId);
-        if (target is null) return;
+        if (vis.Turret is { } turret)
+        {
+            float yaw = Mathf.RotateToward(turret.Rotation.Y, UnitView.Yaw(b.AimHeading), turretTurnSpeed * delta);
+            turret.Rotation = new Vector3(0f, yaw, 0f);
+        }
+        if (vis.Barrel is { } barrel)
+        {
+            vis.Recoil = Mathf.Max(0f, vis.Recoil - delta * 4f);
+            barrel.Position = vis.BarrelRest + new Vector3(0f, 0f, -recoilDistance * vis.Recoil);
+        }
+        vis.Radar?.RotateY(delta * 1.4f);
 
-        Vector3 toTarget = MilliToWorld(target.Pos, _snapshot.MilliPerTile) - pivot.GlobalPosition;
-        pivot.Rotation = new Vector3(0f, Mathf.Atan2(toTarget.X, toTarget.Z), 0f);
+        vis.SmokeTimer -= delta;
+        if (hpRatio < 0.5f && vis.SmokeTimer <= 0f)
+        {
+            vis.SmokeTimer = 0.1f;
+            float spread = Mathf.Min(b.Footprint.X, b.Footprint.Y) * 0.5f;
+            _effects.DamageSmoke(vis.Root.Position + Vector3.Up * vis.Height * 0.6f, spread, burning: hpRatio < 0.25f);
+        }
     }
 
-    private void SyncUnits(float alpha)
+    private void SyncUnits(float alpha, float delta)
     {
         var seen = new HashSet<int>();
         foreach (var u in _snapshot.Units)
         {
             seen.Add(u.Id);
-            if (!_unitVisuals.TryGetValue(u.Id, out var vis))
+            if (!_unitViews.TryGetValue(u.Id, out var view))
             {
-                vis = CreateUnitVisual(u);
-                _unitsLayer.AddChild(vis.Root);
-                _unitVisuals[u.Id] = vis;
+                view = new UnitView(u, _rules.GetUnit(u.DefId), _unitVisualScene, GetTeamColor(u.OwnerId));
+                _unitsLayer.AddChild(view.Root);
+                _unitViews[u.Id] = view;
             }
-
-            Vector3 pos = InterpolatedUnitPos(u, alpha);
-            Vector3 prev = MilliToWorld(u.PrevPos, _snapshot.MilliPerTile);
-            Vector3 curr = MilliToWorld(u.Pos, _snapshot.MilliPerTile);
-            Vector3 delta = curr - prev;
-            if (delta.LengthSquared() > 0.0001f)
-            {
-                vis.Model.Rotation = new Vector3(0f, Mathf.Atan2(delta.X, delta.Z), 0f);
-            }
-
-            vis.Root.Position = pos;
-            vis.SelectionRing.Visible = _selectedUnitIds.Contains(u.Id);
-
-            if (vis.Cargo is not null && u.CarryCapacity > 0)
-            {
-                float fill = (float)u.Cargo / u.CarryCapacity;
-                vis.Cargo.Visible = u.Cargo > 0;
-                vis.Cargo.Scale = new Vector3(1f, 0.25f + fill * 0.75f, 1f);
-            }
-
-            float hpRatio = u.MaxHp > 0 ? (float)u.Hp / u.MaxHp : 1f;
-            UpdateHpBar(vis.HpFill, vis.HpMaterial, hpRatio, 0.85f);
+            view.Update(u, _snapshot.MilliPerTile, alpha, delta, _selectedUnitIds.Contains(u.Id), _effects);
         }
 
-        var toRemove = new List<int>();
-        foreach (int id in _unitVisuals.Keys)
+        foreach (int id in _unitViews.Keys.Where(id => !seen.Contains(id)).ToArray())
         {
-            if (!seen.Contains(id)) toRemove.Add(id);
+            _unitViews[id].Root.QueueFree();
+            _unitViews.Remove(id);
         }
-        foreach (int id in toRemove)
+    }
+
+    private void SyncBombs(float alpha)
+    {
+        var seen = new HashSet<int>();
+        foreach (var bomb in _snapshot.Bombs)
         {
-            _unitVisuals[id].Root.QueueFree();
-            _unitVisuals.Remove(id);
+            seen.Add(bomb.Id);
+            if (!_bombVisuals.TryGetValue(bomb.Id, out var model))
+            {
+                model = ModelLibrary.Instantiate("bomb");
+                model.Scale = Vector3.One * 1.5f; // true to scale, they are hard to see falling
+                _bombsLayer.AddChild(model);
+                _bombVisuals[bomb.Id] = model;
+            }
+
+            Vector3 prev = MilliToWorld(bomb.PrevPos, bomb.PrevAltitudeMilli);
+            Vector3 current = MilliToWorld(bomb.Pos, bomb.AltitudeMilli);
+            model.Position = prev.Lerp(current, alpha);
+            Vector3 way = current - prev;
+            if (way.LengthSquared() > 0.0001f)
+            {
+                model.Rotation = new Vector3(
+                    -Mathf.Atan2(way.Y, new Vector2(way.X, way.Z).Length()), Mathf.Atan2(way.X, way.Z), 0f);
+            }
+        }
+
+        foreach (int id in _bombVisuals.Keys.Where(id => !seen.Contains(id)).ToArray())
+        {
+            _bombVisuals[id].QueueFree();
+            _bombVisuals.Remove(id);
+        }
+    }
+
+    // --- What happened this tick -------------------------------------------
+
+    private void PlayTickEvents()
+    {
+        foreach (var attack in _snapshot.RecentAttacks)
+        {
+            PlayAttack(attack);
+        }
+        foreach (var explosion in _snapshot.RecentExplosions)
+        {
+            _effects.BombExplosion(MilliToWorld(explosion.Pos), (float)explosion.BlastRadiusMilli / _snapshot.MilliPerTile);
+        }
+        foreach (var loss in _snapshot.RecentDestructions)
+        {
+            if (loss.IsBuilding)
+            {
+                PlayBuildingLoss(loss);
+            }
+            else
+            {
+                PlayUnitLoss(loss);
+            }
+        }
+    }
+
+    private void PlayAttack(AttackEventSnapshot attack)
+    {
+        // Fog blanks out one end of an attack. A hidden victim leaves only the shot, a hidden shooter only the hit.
+        IReadOnlyList<Vector3> muzzles = [MilliToWorld(attack.FromPos) + Vector3.Up * 0.5f];
+        Vector3 forward = Vector3.Back;
+        if (attack.IsFromHidden)
+        {
+            Vector3 hit = MilliToWorld(attack.ToPos, attack.ToAltitudeMilli) + Vector3.Up * 0.35f;
+            _effects.SmallExplosion(hit, 0.35f);
+            return;
+        }
+
+        if (_unitViews.TryGetValue(attack.AttackerId, out var shooter))
+        {
+            muzzles = shooter.Fire(_snapshot.Units.FirstOrDefault(u => u.Id == attack.AttackerId)?.AimHeading);
+            forward = shooter.AimDirection;
+        }
+        else if (_buildingVisuals.TryGetValue(attack.AttackerId, out var building))
+        {
+            building.Recoil = 1f;
+            if (building.Turret is { } gun && _snapshot.Buildings.FirstOrDefault(b => b.Id == attack.AttackerId) is { } state)
+            {
+                // Defenses fire the moment they pick a target, so the gun has to point there before the shot leaves it.
+                gun.Rotation = new Vector3(0f, UnitView.Yaw(state.AimHeading), 0f);
+            }
+            if (building.Muzzles.Count > 0)
+            {
+                muzzles = building.Muzzles.Select(m => m.GlobalPosition).ToArray();
+            }
+            if (building.Turret is { } turret)
+            {
+                forward = turret.GlobalBasis.Z.Normalized();
+            }
+        }
+
+        Func<Vector3> target = attack.IsToHidden ? () => muzzles[0] + forward * 3f : TrackTarget(attack);
+        foreach (Vector3 muzzle in muzzles)
+        {
+            switch (attack.WarheadId)
+            {
+                case "small_arms":
+                    _effects.FireBullets(muzzle, target());
+                    break;
+                case "rocket":
+                    _effects.FireRocket(muzzle, target);
+                    break;
+                case "flak":
+                    _effects.FireFlak(muzzle, target);
+                    break;
+                default:
+                    _effects.FireShell(muzzle, target(), 1f);
+                    break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Follows whatever was hit, so rockets and flak burst at a fast jet instead of behind it. Shots are fired before anything
+    /// moves in a tick, so the victim is the unit that started the tick where the shot went.
+    /// </summary>
+    private Func<Vector3> TrackTarget(AttackEventSnapshot attack)
+    {
+        Vector3 last = MilliToWorld(attack.ToPos, attack.ToAltitudeMilli) + Vector3.Up * 0.3f;
+        int? targetId = _snapshot.Units
+            .FirstOrDefault(u => u.OwnerId == attack.TargetOwnerId && u.PrevPos == attack.ToPos)?.Id;
+        return () =>
+        {
+            if (targetId is { } id && _unitViews.TryGetValue(id, out var view))
+            {
+                last = view.Root.GlobalPosition + Vector3.Up * 0.3f;
+            }
+            return last;
+        };
+    }
+
+    private void PlayUnitLoss(DestructionEventSnapshot loss)
+    {
+        Vector3 at = MilliToWorld(loss.Pos, loss.AltitudeMilli);
+        bool isInfantry = _rules.GetUnit(loss.DefId).Category == UnitCategories.Infantry;
+        float size = Mathf.Max(0.85f, _rules.GetUnit(loss.DefId).RadiusMilli / 380f);
+        if (!_unitViews.Remove(loss.EntityId, out var view))
+        {
+            if (!isInfantry) _effects.VehicleExplosion(at, size);
+            return;
+        }
+
+        if (isInfantry)
+        {
+            _effects.LeaveBody(view.Model);
+        }
+        else if (loss.AltitudeMilli > 0)
+        {
+            _effects.CrashJet(view.Model, view.MovePerTick * _rules.Sim.TickRateHz);
+        }
+        else
+        {
+            _effects.VehicleExplosion(at, size);
+            _effects.LeaveVehicleWreck(view.Model, size);
+        }
+        view.Root.QueueFree();
+    }
+
+    private void PlayBuildingLoss(DestructionEventSnapshot loss)
+    {
+        var footprint = _rules.GetBuilding(loss.DefId).Footprint;
+        _effects.BuildingExplosion(MilliToWorld(loss.Pos), new Vector2(footprint.X, footprint.Y));
+        if (_buildingVisuals.Remove(loss.EntityId, out var visual))
+        {
+            _effects.CollapseBuilding(visual.Model, visual.Height);
+            visual.Root.QueueFree();
         }
     }
 
@@ -564,7 +783,7 @@ public partial class SimDriver : Node3D
         Node3D model = ModelLibrary.Instantiate(b.DefId, GetTeamColor(b.OwnerId));
         root.AddChild(model);
         float height = ModelLibrary.Height(model);
-        Node3D? turretPivot = model.GetNodeOrNull<Node3D>("Turret");
+        Node3D? barrel = ModelLibrary.Find(model, "Barrel");
 
         // Only the model is clickable; the plate, label and HP bar below are not.
         var pickShapes = ModelLibrary.Meshes(model)
@@ -598,57 +817,28 @@ public partial class SimDriver : Node3D
         root.AddChild(statusLabel);
 
         var (hpBg, hpFill, hpMat) = CreateHpBarNodes(b.Footprint.X * 0.85f, height + 0.25f);
-        root.AddChild(hpBg);
-        root.AddChild(hpFill);
+        var bars = new Node3D { RotationDegrees = new Vector3(0f, HealthBar.YawDegrees, 0f) };
+        bars.AddChild(hpBg);
+        bars.AddChild(hpFill);
+        root.AddChild(bars);
 
         return new BuildingVisual
         {
             Root = root,
+            Model = model,
+            Height = height,
+            HpBackground = hpBg,
             HpFill = hpFill,
             HpMaterial = hpMat,
             SelectionPlate = selectionPlate,
             SelectionMaterial = selectionMat,
             PickShapes = pickShapes,
             StatusLabel = statusLabel,
-            TurretPivot = turretPivot
-        };
-    }
-
-    private UnitVisual CreateUnitVisual(UnitSnapshot u)
-    {
-        var root = _unitVisualScene.Instantiate<Node3D>();
-        var selectionRing = root.GetNode<MeshInstance3D>("SelectionRing");
-        var hpFill = root.GetNode<MeshInstance3D>("HpFill");
-
-        Node3D model = ModelLibrary.Instantiate(u.DefId, GetTeamColor(u.OwnerId));
-        root.AddChild(model);
-
-        if (_rules.GetUnit(u.DefId).Category == UnitCategories.Infantry)
-        {
-            selectionRing.Scale = new Vector3(0.55f, 1f, 0.55f);
-            model.Scale = Vector3.One * 1.35f; // true to scale, soldiers are too small to read
-        }
-        else if (u.DefId == "heavy_tank")
-        {
-            selectionRing.Scale = new Vector3(1.15f, 1f, 1.15f);
-        }
-
-        var hpMat = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(0.2f, 0.9f, 0.25f),
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
-        };
-        hpFill.MaterialOverride = hpMat;
-
-        return new UnitVisual
-        {
-            Root = root,
-            Model = model,
-            Cargo = model.GetNodeOrNull<Node3D>("Cargo"),
-            SelectionRing = selectionRing,
-            HpFill = hpFill,
-            HpMaterial = hpMat,
-            DefId = u.DefId
+            Turret = ModelLibrary.Find(model, "Turret"),
+            Barrel = barrel,
+            BarrelRest = barrel?.Position ?? Vector3.Zero,
+            Muzzles = ModelLibrary.FindAll(model, "Muzzle"),
+            Radar = ModelLibrary.Find(model, "Radar")
         };
     }
 
@@ -662,34 +852,20 @@ public partial class SimDriver : Node3D
                 AlbedoColor = new Color(0.1f, 0.1f, 0.1f),
                 ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
             },
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
             Position = new Vector3(0f, heightY, 0f)
         };
 
-        var fillMat = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(0.2f, 0.9f, 0.25f),
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
-        };
+        var fillMat = HealthBar.CreateFillMaterial();
         var fill = new MeshInstance3D
         {
             Mesh = new BoxMesh { Size = new Vector3(width, 0.1f, 0.1f) },
             MaterialOverride = fillMat,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
             Position = new Vector3(0f, heightY + 0.01f, 0f)
         };
 
         return (bg, fill, fillMat);
-    }
-
-    private static void UpdateHpBar(MeshInstance3D hpFill, StandardMaterial3D hpMat, float ratio, float fullWidth)
-    {
-        float clamped = Mathf.Clamp(ratio, 0f, 1f);
-        hpFill.Scale = new Vector3(Mathf.Max(0.02f, clamped), 1f, 1f);
-        hpFill.Position = new Vector3(-(1f - clamped) * fullWidth * 0.5f, hpFill.Position.Y, hpFill.Position.Z);
-        hpMat.AlbedoColor = clamped > 0.5f
-            ? new Color(0.2f, 0.92f, 0.25f)
-            : clamped > 0.25f
-                ? new Color(0.95f, 0.82f, 0.15f)
-                : new Color(0.95f, 0.2f, 0.2f);
     }
 
     private void CreatePlacementGhost()
@@ -737,7 +913,8 @@ public partial class SimDriver : Node3D
         var material = new StandardMaterial3D
         {
             AlbedoColor = new Color(0.3f, 1f, 0.45f),
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha // drawn after the fog, which would hide it
         };
         _rallyMarker = new Node3D { Name = "RallyMarker", Visible = false };
         _rallyMarker.AddChild(new MeshInstance3D
@@ -765,56 +942,69 @@ public partial class SimDriver : Node3D
         }
     }
 
-    private void SpawnAttackTracers(SimSnapshot snapshot)
+    /// <summary>Marks where the selected jets are about to drop their bombs.</summary>
+    private void UpdateStrikeMarkers()
     {
-        foreach (var atk in snapshot.RecentAttacks)
-        {
-            Vector3 from = MilliToWorld(atk.FromPos, snapshot.MilliPerTile) + new Vector3(0f, 0.45f, 0f);
-            Vector3 to = MilliToWorld(atk.ToPos, snapshot.MilliPerTile) + new Vector3(0f, 0.45f, 0f);
-            Vector3 diff = to - from;
-            float len = diff.Length();
-            if (len < 0.05f) continue;
+        MilliPos[] aims = SelectedUnits
+            .Select(u => u.Aircraft?.StrikeAim)
+            .OfType<MilliPos>()
+            .Distinct()
+            .ToArray();
 
-            var mesh = new MeshInstance3D
-            {
-                Mesh = new BoxMesh { Size = new Vector3(0.08f, 0.08f, len) },
-                MaterialOverride = new StandardMaterial3D
-                {
-                    AlbedoColor = new Color(1f, 0.92f, 0.28f),
-                    ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
-                },
-                Position = (from + to) * 0.5f
-            };
-            _fxLayer.AddChild(mesh);
-            mesh.LookAt(to, Vector3.Up);
-            _tracers.Add(new TracerVisual { Mesh = mesh, RemainingSeconds = 0.14 });
+        while (_strikeMarkers.Count < aims.Length)
+        {
+            _strikeMarkers.Add(CreateStrikeMarker());
+        }
+        for (int i = 0; i < _strikeMarkers.Count; i++)
+        {
+            _strikeMarkers[i].Visible = i < aims.Length;
+            if (i >= aims.Length) continue;
+
+            _strikeMarkers[i].Position = MilliToWorld(aims[i]) + Vector3.Up * 0.06f;
+            _strikeMarkers[i].Rotation = new Vector3(0f, Time.GetTicksMsec() * 0.0012f, 0f);
         }
     }
 
-    private void UpdateTracers(double delta)
+    private Node3D CreateStrikeMarker()
     {
-        for (int i = _tracers.Count - 1; i >= 0; i--)
+        _strikeMaterial ??= new StandardMaterial3D
         {
-            _tracers[i].RemainingSeconds -= delta;
-            if (_tracers[i].RemainingSeconds <= 0.0)
+            AlbedoColor = new Color(1f, 0.22f, 0.12f),
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            NoDepthTest = true
+        };
+        var marker = new Node3D { Name = "StrikeMarker" };
+        marker.AddChild(new MeshInstance3D
+        {
+            Mesh = new TorusMesh { InnerRadius = 0.72f, OuterRadius = 0.82f, Rings = 32, RingSegments = 4 },
+            MaterialOverride = _strikeMaterial,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        });
+        for (int i = 0; i < 4; i++)
+        {
+            float angle = i * Mathf.Pi / 2f;
+            marker.AddChild(new MeshInstance3D
             {
-                _tracers[i].Mesh.QueueFree();
-                _tracers.RemoveAt(i);
-            }
+                Mesh = new BoxMesh { Size = new Vector3(0.09f, 0.03f, 0.5f) },
+                MaterialOverride = _strikeMaterial,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                Position = new Vector3(Mathf.Sin(angle), 0f, Mathf.Cos(angle)) * 0.72f,
+                Rotation = new Vector3(0f, angle, 0f)
+            });
         }
+        AddChild(marker);
+        return marker;
     }
 
     private Vector3 InterpolatedUnitPos(UnitSnapshot u, float alpha)
     {
-        Vector3 prev = MilliToWorld(u.PrevPos, _snapshot.MilliPerTile);
-        Vector3 curr = MilliToWorld(u.Pos, _snapshot.MilliPerTile);
+        Vector3 prev = MilliToWorld(u.PrevPos, u.PrevAltitudeMilli);
+        Vector3 curr = MilliToWorld(u.Pos, u.AltitudeMilli);
         return prev.Lerp(curr, Mathf.Clamp(alpha, 0f, 1f));
     }
 
-    private static Vector3 MilliToWorld(MilliPos pos, int milliPerTile)
-    {
-        return new Vector3((float)pos.X / milliPerTile, 0f, (float)pos.Y / milliPerTile);
-    }
+    private Vector3 MilliToWorld(MilliPos pos, int altitudeMilli = 0) =>
+        new Vector3(pos.X, altitudeMilli, pos.Y) / _snapshot.MilliPerTile;
 
     private static Color GetTeamColor(int ownerId) =>
         ownerId == LocalPlayerId

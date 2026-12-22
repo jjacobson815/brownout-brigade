@@ -1,0 +1,798 @@
+using Godot;
+
+namespace Rts.GodotApp;
+
+/// <summary>
+/// Every visual effect of a battle: muzzle flashes, projectiles, impacts, explosions, smoke, scorch marks and wrecks.
+/// Purely cosmetic; it is told what happened and never talks to the simulation.
+/// </summary>
+public partial class BattleEffects : Node3D
+{
+    private const int MaxFlashLights = 10;
+    private const float FallingSmokeSeconds = 1f / 60f;
+    private const float RocketSmokeSpacing = 0.1f;
+    private const float AbyssDepth = 15f;
+    private const float WreckSeconds = 14f;
+    private const float WreckSinkSeconds = 3f;
+
+    private static readonly Color FireCore = new(2.3f, 1.55f, 0.6f);
+    private static readonly Color FireBody = new(1.7f, 0.66f, 0.13f);
+    private static readonly Color FireEnd = new(0.28f, 0.05f, 0.015f, 0f);
+
+    private sealed class FlashLight
+    {
+        public required OmniLight3D Node { get; init; }
+        public float Energy { get; set; }
+        public float Age { get; set; }
+        public float Life { get; set; }
+    }
+
+    private sealed class Rocket
+    {
+        public required Node3D Node { get; init; }
+        public required Vector3 From { get; init; }
+        public required Func<Vector3> Target { get; init; }
+        public required Action<Vector3> OnHit { get; init; }
+        public required float Duration { get; init; }
+        public float Age { get; set; }
+        public Vector3 SmokedTo { get; set; }
+    }
+
+    private sealed class Wreck
+    {
+        public required Node3D Root { get; init; }
+        public required float Life { get; init; }
+        public float Size { get; init; } = 1f;
+        public float Age { get; set; }
+        public float SmokeTimer { get; set; }
+
+        /// <summary>A turret thrown off by the blast, spinning until it lands.</summary>
+        public Node3D? Loose { get; init; }
+        public Vector3 LooseVelocity { get; set; }
+        public Vector3 LooseSpin { get; set; }
+        public float LooseRestHeight { get; init; }
+    }
+
+    private sealed class FallingJet
+    {
+        public required Node3D Root { get; init; }
+        public required Vector3 Velocity { get; set; }
+        public required float SpinRate { get; init; }
+        public required float Roll { get; set; }
+        public required float Pitch { get; set; }
+        public required float Yaw { get; init; }
+        public float SmokeTimer { get; set; }
+
+        /// <summary>It missed the ground past the edge of the map, and stays lost even if it drifts back under it.</summary>
+        public bool IsLost { get; set; }
+    }
+
+    private readonly Random _random = new(1);
+    private readonly List<(float Time, Action Run)> _scheduled = new();
+    private readonly List<FlashLight> _lights = new();
+    private readonly List<Rocket> _rockets = new();
+    private readonly List<Wreck> _wrecks = new();
+    private readonly List<FallingJet> _fallingJets = new();
+
+    private ParticleLayer _scorch = null!;
+    private ParticleLayer _pocks = null!;
+    private ParticleLayer _rings = null!;
+    private ParticleLayer _smoke = null!;
+    private ParticleLayer _fire = null!;
+    private ParticleLayer _streaks = null!;
+    private ParticleLayer _trails = null!;
+    private ParticleLayer _chunks = null!;
+    private Camera3D _camera = null!;
+    private Rect2 _mapArea;
+    private StandardMaterial3D _burnt = null!;
+    private StandardMaterial3D _rocketMaterial = null!;
+    private float _time;
+    private float _shake;
+
+    public void Initialize(Camera3D camera, Vector2 mapSize)
+    {
+        _camera = camera;
+        _mapArea = new Rect2(Vector2.Zero, mapSize);
+
+        var scorchMaterial = LoadShader("smoke");
+        scorchMaterial.SetShaderParameter("lighting", 0f);
+        scorchMaterial.RenderPriority = -128; // under the fog
+
+        AddLayer(_scorch = new ParticleLayer("Scorch", ParticleShape.Ground, scorchMaterial, 240));
+        // Shell hits get a layer of their own, or a busy fight would push out the marks of the big explosions.
+        AddLayer(_pocks = new ParticleLayer("Pocks", ParticleShape.Ground, scorchMaterial, 400));
+        AddLayer(_rings = new ParticleLayer("Rings", ParticleShape.Ground, LoadShader("ring"), 48));
+        AddLayer(_smoke = new ParticleLayer("Smoke", ParticleShape.Billboard, LoadShader("smoke"), 1400));
+        AddLayer(_fire = new ParticleLayer("Fire", ParticleShape.Billboard, LoadShader("fire"), 1400));
+        AddLayer(_streaks = new ParticleLayer("Streaks", ParticleShape.Streak, LoadShader("streak"), 700));
+        AddLayer(_trails = new ParticleLayer("Trails", ParticleShape.Streak, LoadShader("trail"), 1400));
+        AddLayer(_chunks = new ParticleLayer("Chunks", ParticleShape.Chunk, new StandardMaterial3D
+        {
+            VertexColorUseAsAlbedo = true,
+            Roughness = 0.9f
+        }, 500));
+        // Fire on top of the smoke it makes.
+        _fire.MaterialOverride.RenderPriority = 2;
+        _streaks.MaterialOverride.RenderPriority = 2;
+
+        _burnt = new StandardMaterial3D { AlbedoColor = new Color(0.075f, 0.065f, 0.06f), Roughness = 1f };
+        _rocketMaterial = new StandardMaterial3D { AlbedoColor = new Color(0.75f, 0.76f, 0.72f) };
+    }
+
+    private void AddLayer(ParticleLayer layer) => AddChild(layer);
+
+    private static ShaderMaterial LoadShader(string name) => new() { Shader = GD.Load<Shader>($"res://Shaders/{name}.gdshader") };
+
+    public void Advance(float delta)
+    {
+        _time += delta;
+        for (int i = 0; i < _scheduled.Count; i++)
+        {
+            if (_scheduled[i].Time > _time) continue;
+            Action run = _scheduled[i].Run;
+            _scheduled.RemoveAt(i--);
+            run();
+        }
+
+        AdvanceRockets(delta);
+        AdvanceFallingJets(delta);
+        AdvanceWrecks(delta);
+        AdvanceLights(delta);
+
+        Basis cameraBasis = _camera.GlobalBasis;
+        foreach (var layer in new[] { _scorch, _pocks, _rings, _smoke, _fire, _streaks, _trails, _chunks })
+        {
+            layer.Advance(delta, cameraBasis);
+        }
+
+        _shake = Mathf.Max(0f, _shake - delta * 1.6f);
+        float amount = _shake * _shake * 0.5f;
+        _camera.HOffset = amount * Mathf.Sin(_time * 71f);
+        _camera.VOffset = amount * Mathf.Sin(_time * 57f + 1f);
+    }
+
+    // --- Weapons -----------------------------------------------------------
+
+    /// <summary>A tank gun: flash, blast smoke, a tracer round, and dirt or sparks where it hits.</summary>
+    public void FireShell(Vector3 muzzle, Vector3 target, float power)
+    {
+        MuzzleFlash(muzzle, target, 0.42f * power);
+        float seconds = Mathf.Clamp(muzzle.DistanceTo(target) / 38f, 0.04f, 0.2f);
+        Tracer(muzzle, target, seconds, 0.13f * power, 1.1f, new Color(3f, 2.1f, 0.9f));
+        Schedule(seconds, () => ShellImpact(target, power));
+    }
+
+    /// <summary>Rifles and machine guns: a quick burst of thin tracers.</summary>
+    public void FireBullets(Vector3 muzzle, Vector3 target)
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            Vector3 end = target + Scatter(0.16f);
+            Schedule(i * 0.055f, () =>
+            {
+                Puff(_fire, muzzle, Vector3.Zero, 0.05f, 0.22f, 0.3f, FireCore, FireEnd);
+                Tracer(muzzle, end, Mathf.Clamp(muzzle.DistanceTo(end) / 45f, 0.03f, 0.14f), 0.045f, 0.5f, new Color(2.6f, 2.1f, 1f));
+                Sparks(end, 2, 2.2f, 0.18f);
+                Puff(_smoke, end, Vector3.Up * 0.4f, 0.3f, 0.1f, 0.3f, new Color(0.5f, 0.45f, 0.36f, 0.4f), new Color(0.5f, 0.45f, 0.36f, 0f));
+            });
+        }
+    }
+
+    /// <summary>A rocket that follows its target, trailing smoke.</summary>
+    public void FireRocket(Vector3 muzzle, Func<Vector3> target)
+    {
+        Vector3 aim = target();
+        MuzzleFlash(muzzle, aim, 0.26f);
+        // Backblast
+        Vector3 back = (muzzle - aim).Normalized();
+        for (int i = 0; i < 4; i++)
+        {
+            Puff(_smoke, muzzle + back * 0.3f, back * Range(0.8f, 2f) + Scatter(0.3f), 0.5f, 0.12f, 0.45f,
+                new Color(0.7f, 0.7f, 0.68f, 0.5f), new Color(0.7f, 0.7f, 0.68f, 0f), drag: 3f);
+        }
+
+        var node = new MeshInstance3D
+        {
+            Mesh = new CylinderMesh { TopRadius = 0.0f, BottomRadius = 0.045f, Height = 0.3f, RadialSegments = 6 },
+            MaterialOverride = _rocketMaterial,
+            Position = muzzle
+        };
+        AddChild(node);
+        _rockets.Add(new Rocket
+        {
+            Node = node,
+            From = muzzle,
+            SmokedTo = muzzle,
+            Target = target,
+            Duration = Mathf.Clamp(muzzle.DistanceTo(aim) / 13f, 0.15f, 0.7f),
+            OnHit = pos => SmallExplosion(pos, 0.55f)
+        });
+    }
+
+    /// <summary>Anti-air cannon: tracers climbing to the target and bursts of black smoke around it.</summary>
+    public void FireFlak(Vector3 muzzle, Func<Vector3> target)
+    {
+        Vector3 aim = target();
+        MuzzleFlash(muzzle, aim, 0.22f);
+        float seconds = Mathf.Clamp(muzzle.DistanceTo(aim) / 40f, 0.05f, 0.22f);
+        Tracer(muzzle + Scatter(0.08f), aim + Scatter(0.3f), seconds, 0.07f, 0.8f, new Color(3f, 1.5f, 0.6f));
+        Tracer(muzzle + Scatter(0.08f), aim + Scatter(0.3f), seconds, 0.07f, 0.8f, new Color(3f, 1.5f, 0.6f));
+        Schedule(seconds, () =>
+        {
+            Vector3 burst = target() + Scatter(0.45f);
+            Puff(_fire, burst, Vector3.Zero, 0.09f, 0.35f, 0.75f, FireCore, FireEnd);
+            Sparks(burst, 5, 3.5f, 0.22f);
+            for (int i = 0; i < 4; i++)
+            {
+                Puff(_smoke, burst + Scatter(0.15f), Scatter(0.35f), Range(0.9f, 1.5f), 0.18f, Range(0.5f, 0.75f),
+                    new Color(0.09f, 0.09f, 0.1f, 0.85f), new Color(0.2f, 0.2f, 0.21f, 0f));
+            }
+        });
+    }
+
+    private void MuzzleFlash(Vector3 muzzle, Vector3 target, float size)
+    {
+        Vector3 forward = (target - muzzle).Normalized();
+        Puff(_fire, muzzle + forward * size * 0.35f, forward * 1.5f, 0.07f, size * 1.5f, size * 2.1f, FireCore, FireEnd);
+        for (int i = 0; i < 4; i++)
+        {
+            Puff(_fire, muzzle + forward * size * (0.4f + i * 0.45f), forward * 3f, Range(0.05f, 0.1f),
+                size * (1f - i * 0.18f), size * 0.4f, FireCore, FireEnd);
+        }
+        // The muzzle brake vents to both sides.
+        Vector3 side = forward.Cross(Vector3.Up).Normalized();
+        for (int i = -1; i <= 1; i += 2)
+        {
+            Puff(_fire, muzzle + side * i * size * 0.6f, side * i * 2.5f, 0.07f, size * 0.8f, size * 0.3f, FireBody, FireEnd);
+            Puff(_smoke, muzzle + side * i * size * 0.5f, side * i * Range(1f, 1.8f) + forward * 0.6f, Range(0.35f, 0.55f),
+                size * 0.4f, size * 1.1f, new Color(0.42f, 0.4f, 0.37f, 0.38f), new Color(0.4f, 0.39f, 0.38f, 0f), drag: 3.5f);
+        }
+        Flash(muzzle, new Color(1f, 0.75f, 0.4f), size * 6f, 2f + size * 5f, 0.09f);
+    }
+
+    private void Tracer(Vector3 from, Vector3 to, float seconds, float width, float length, Color color) =>
+        _streaks.Emit(new Particle
+        {
+            Position = from,
+            Velocity = (to - from) / seconds,
+            Life = seconds,
+            StartSize = width,
+            EndSize = width,
+            Length = Mathf.Min(length, from.DistanceTo(to) * 0.6f),
+            StartColor = color,
+            EndColor = color
+        });
+
+    private void ShellImpact(Vector3 at, float power)
+    {
+        Puff(_fire, at, Vector3.Zero, 0.1f, 0.35f * power, 0.8f * power, FireCore, FireEnd);
+        for (int i = 0; i < 4; i++)
+        {
+            Puff(_fire, at + Scatter(0.12f), Scatter(0.7f) + Vector3.Up * 0.5f, Range(0.12f, 0.25f),
+                0.3f * power, 0.12f, FireBody, FireEnd);
+        }
+        for (int i = 0; i < 5; i++)
+        {
+            Color dirt = i % 2 == 0 ? new Color(0.24f, 0.21f, 0.17f, 0.75f) : new Color(0.42f, 0.38f, 0.31f, 0.6f);
+            Puff(_smoke, at + Scatter(0.12f), Scatter(0.6f) + Vector3.Up * Range(0.5f, 1.4f), Range(0.4f, 0.8f),
+                0.16f * power, Range(0.35f, 0.55f) * power, dirt, dirt with { A = 0f }, drag: 2.5f);
+        }
+        Sparks(at, (int)(9 * power), 4.5f, 0.3f);
+        Chunks(at, 3, 2.2f, 0.06f, new Color(0.2f, 0.18f, 0.15f));
+        Pock(at, 0.55f * power, 0.45f);
+        Flash(at, new Color(1f, 0.6f, 0.25f), 2.5f, 2.2f, 0.12f);
+    }
+
+    // --- Explosions --------------------------------------------------------
+
+    public void SmallExplosion(Vector3 at, float radius)
+    {
+        Fireball(at, radius, 7);
+        Sparks(at, 10, 4f, 0.35f);
+        SmokeColumn(at, radius, 4);
+        if (at.Y < 1f)
+        {
+            Pock(at, radius * 1.1f, 0.5f);
+        }
+        Flash(at, new Color(1f, 0.6f, 0.25f), 3f, 2f + radius * 3f, 0.18f);
+    }
+
+    /// <summary>A vehicle blowing up.</summary>
+    public void VehicleExplosion(Vector3 at, float size)
+    {
+        Fireball(at + Vector3.Up * 0.25f, size, 14);
+        SmokeColumn(at, size, 9);
+        Sparks(at + Vector3.Up * 0.3f, 24, 6.5f, 0.55f);
+        Chunks(at + Vector3.Up * 0.3f, 14, 4.5f, 0.12f, new Color(0.12f, 0.12f, 0.13f));
+        Ring(at, size * 2.6f, 0.35f);
+        Scorch(at, size * 1.7f, 0.75f);
+        Flash(at + Vector3.Up * 0.8f, new Color(1f, 0.58f, 0.22f), 7f, 5f, 0.35f);
+        Shake(at, 0.28f);
+        // Ammunition cooks off a moment later.
+        Schedule(Range(0.16f, 0.3f), () => Fireball(at + Scatter(0.25f) + Vector3.Up * 0.5f, size * 0.6f, 6));
+    }
+
+    /// <summary>A heavy bomb. The fireball fills the radius in which it does damage.</summary>
+    public void BombExplosion(Vector3 at, float radius)
+    {
+        Puff(_fire, at + Vector3.Up * 0.4f, Vector3.Zero, 0.13f, radius * 1.4f, radius * 2.4f, new Color(2.8f, 2.3f, 1.4f), FireEnd);
+        Fireball(at + Vector3.Up * 0.3f, radius * 0.95f, 22);
+        for (int i = 0; i < 9; i++)
+        {
+            // Dirt thrown up in a crown
+            float angle = Mathf.Tau * i / 9f + Range(0f, 0.4f);
+            var outward = new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle));
+            Color dirt = new(0.27f, 0.23f, 0.18f, 0.9f);
+            Puff(_smoke, at + outward * radius * 0.3f, outward * radius * Range(1.1f, 1.8f) + Vector3.Up * Range(1.6f, 3f),
+                Range(0.9f, 1.5f), radius * 0.35f, radius * 0.85f, dirt, dirt with { A = 0f }, gravity: 1.6f, drag: 1.8f);
+        }
+        SmokeColumn(at, radius * 1.05f, 14);
+        Sparks(at + Vector3.Up * 0.2f, 34, 9f, 0.7f);
+        Chunks(at + Vector3.Up * 0.2f, 18, 6.5f, 0.13f, new Color(0.22f, 0.19f, 0.15f));
+        Ring(at, radius * 3f, 0.42f);
+        Scorch(at, radius * 1.9f, 0.85f);
+        Flash(at + Vector3.Up * 1.2f, new Color(1f, 0.62f, 0.28f), 12f, radius * 5f, 0.45f);
+        Shake(at, 0.5f);
+    }
+
+    /// <summary>A building going down in a chain of blasts across its footprint.</summary>
+    public void BuildingExplosion(Vector3 at, Vector2 footprint)
+    {
+        int blasts = 3 + (int)(footprint.X * footprint.Y * 0.8f);
+        for (int i = 0; i < blasts; i++)
+        {
+            Vector3 spot = at + new Vector3(
+                Range(-0.42f, 0.42f) * footprint.X, Range(0.2f, 0.7f), Range(-0.42f, 0.42f) * footprint.Y);
+            Schedule(i * 0.11f + Range(0f, 0.05f), () => VehicleExplosion(spot, Range(0.75f, 1.15f)));
+        }
+        Schedule(blasts * 0.11f, () =>
+        {
+            float radius = Mathf.Max(footprint.X, footprint.Y) * 0.55f;
+            BombExplosion(at, Mathf.Clamp(radius, 0.9f, 2.2f));
+            for (int i = 0; i < 16; i++)
+            {
+                Vector3 spot = at + new Vector3(Range(-0.5f, 0.5f) * footprint.X, 0.2f, Range(-0.5f, 0.5f) * footprint.Y);
+                Color dust = new(0.45f, 0.43f, 0.39f, 0.75f);
+                Puff(_smoke, spot, Scatter(0.8f) + Vector3.Up * Range(0.2f, 0.7f), Range(1.6f, 2.8f), 0.6f, Range(1.4f, 2.2f),
+                    dust, dust with { A = 0f }, drag: 1.4f);
+            }
+        });
+    }
+
+    private void Fireball(Vector3 at, float radius, int puffs)
+    {
+        for (int i = 0; i < puffs; i++)
+        {
+            Vector3 way = RandomDirection();
+            way.Y = Mathf.Abs(way.Y) * 0.9f;
+            Puff(_fire, at + way * radius * Range(0.05f, 0.35f), way * radius * Range(1.2f, 2.6f) + Vector3.Up * 0.5f,
+                Range(0.28f, 0.7f), radius * Range(0.45f, 0.75f), radius * Range(0.7f, 1.15f),
+                i % 3 == 0 ? FireCore : FireBody, FireEnd, drag: 3.2f);
+        }
+    }
+
+    private void SmokeColumn(Vector3 at, float radius, int puffs)
+    {
+        for (int i = 0; i < puffs; i++)
+        {
+            float shade = Range(0.05f, 0.16f);
+            var color = new Color(shade, shade, shade * 1.05f, Range(0.6f, 0.85f));
+            Puff(_smoke, at + Scatter(radius * 0.35f) + Vector3.Up * radius * 0.2f,
+                Scatter(radius * 0.5f) + Vector3.Up * Range(0.5f, 1.7f), Range(1.2f, 2.8f),
+                radius * 0.45f, radius * Range(0.9f, 1.4f), color, new Color(0.22f, 0.22f, 0.23f, 0f), gravity: -0.25f, drag: 0.8f);
+        }
+    }
+
+    private void Sparks(Vector3 at, int count, float speed, float life)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            Vector3 way = RandomDirection();
+            way.Y = Mathf.Abs(way.Y);
+            _streaks.Emit(new Particle
+            {
+                Position = at,
+                Velocity = way * speed * Range(0.4f, 1f),
+                Gravity = 9f,
+                Life = life * Range(0.5f, 1f),
+                StartSize = 0.05f,
+                EndSize = 0.015f,
+                Length = Range(0.15f, 0.4f),
+                StartColor = new Color(3f, 1.9f, 0.7f),
+                EndColor = new Color(2f, 0.5f, 0.1f, 0.4f)
+            });
+        }
+    }
+
+    private void Chunks(Vector3 at, int count, float speed, float size, Color color)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            Vector3 way = RandomDirection();
+            way.Y = Mathf.Abs(way.Y) + 0.4f;
+            float chunkSize = size * Range(0.5f, 1.3f);
+            _chunks.Emit(new Particle
+            {
+                Position = at,
+                Velocity = way * speed * Range(0.35f, 1f),
+                Gravity = 11f,
+                Life = Range(1.4f, 3.2f),
+                StartSize = chunkSize,
+                EndSize = chunkSize,
+                Angle = Range(0f, 6f),
+                Spin = Range(-14f, 14f),
+                StartColor = color,
+                EndColor = color
+            });
+        }
+    }
+
+    private void Ring(Vector3 at, float radius, float seconds) => _rings.Emit(new Particle
+    {
+        Position = new Vector3(at.X, 0.07f, at.Z),
+        Life = seconds,
+        StartSize = radius * 0.3f,
+        EndSize = radius * 1.6f,
+        StartColor = new Color(0.9f, 0.7f, 0.45f, 0.4f),
+        EndColor = new Color(0.6f, 0.4f, 0.25f, 0f)
+    });
+
+    private void Scorch(Vector3 at, float size, float darkness) => Mark(_scorch, at, size, darkness, 70f);
+
+    private void Pock(Vector3 at, float size, float darkness) => Mark(_pocks, at, size, darkness, 12f);
+
+    private void Mark(ParticleLayer layer, Vector3 at, float size, float darkness, float seconds) => layer.Emit(new Particle
+    {
+        // Slightly different heights keep overlapping marks from flickering.
+        Position = new Vector3(at.X, 0.02f + Range(0f, 0.012f), at.Z),
+        Life = seconds,
+        StartSize = size,
+        EndSize = size * 1.05f,
+        Angle = Range(0f, 6.28f),
+        StartColor = new Color(0.03f, 0.028f, 0.025f, darkness),
+        EndColor = new Color(0.03f, 0.028f, 0.025f, 0f)
+    });
+
+    // --- Ongoing smoke and engines -----------------------------------------
+
+    /// <summary>Smoke, and flames when it is bad, from something damaged. Call about ten times a second.</summary>
+    public void DamageSmoke(Vector3 at, float spread, bool burning)
+    {
+        float shade = burning ? 0.08f : 0.28f;
+        Puff(_smoke, at + Scatter(spread * 0.4f), Vector3.Up * Range(0.6f, 1.1f) + Scatter(0.15f), Range(0.9f, 1.6f), 0.14f,
+            Range(0.4f, 0.7f), new Color(shade, shade, shade, 0.5f), new Color(shade, shade, shade, 0f), gravity: -0.2f);
+        if (burning)
+        {
+            Puff(_fire, at + Scatter(spread * 0.5f), Vector3.Up * Range(0.5f, 0.9f), Range(0.25f, 0.45f), 0.26f, 0.1f, FireBody, FireEnd);
+        }
+    }
+
+    public void TankExhaust(Vector3 at, Vector3 direction, bool isMoving) =>
+        Puff(_smoke, at, direction * Range(0.3f, 0.7f) + Vector3.Up * Range(0.25f, 0.5f), Range(0.4f, 0.8f), 0.07f,
+            isMoving ? 0.4f : 0.22f, new Color(0.13f, 0.12f, 0.12f, isMoving ? 0.5f : 0.22f), new Color(0.3f, 0.3f, 0.3f, 0f), drag: 1f);
+
+    public void TrackDust(Vector3 at) =>
+        Puff(_smoke, at + Scatter(0.12f) with { Y = 0.06f }, Vector3.Up * Range(0.1f, 0.3f), Range(0.5f, 1f), 0.12f,
+            Range(0.35f, 0.55f), new Color(0.43f, 0.4f, 0.32f, 0.3f), new Color(0.43f, 0.4f, 0.32f, 0f));
+
+    /// <summary>A puff of flame from one jet engine. Call about sixty times a second.</summary>
+    public void JetExhaust(Vector3 at, Vector3 backward, float thrust)
+    {
+        Puff(_fire, at + backward * 0.05f, backward * 2.4f * thrust, 0.09f, 0.2f, 0.07f, new Color(2.6f, 1.5f, 0.7f, thrust), FireEnd);
+        if (thrust > 0.6f)
+        {
+            Puff(_fire, at + backward * 0.12f, backward * 3.4f, 0.07f, 0.12f, 0.03f, new Color(1.2f, 1.8f, 3.2f), new Color(0.5f, 0.3f, 1f, 0f));
+        }
+    }
+
+    /// <summary>The stretch of contrail a wing tip drew between two points.</summary>
+    public void Contrail(Vector3 from, Vector3 to, float strength)
+    {
+        Vector3 way = to - from;
+        float length = way.Length();
+        if (length is < 0.001f or > 2f) return;
+
+        _trails.Emit(new Particle
+        {
+            Position = (from + to) * 0.5f,
+            Velocity = way / length * 0.05f,
+            Life = 0.9f,
+            StartSize = 0.05f,
+            EndSize = 0.16f,
+            Length = length * 1.04f,
+            StartColor = new Color(0.9f, 0.93f, 1f, 0.5f * strength),
+            EndColor = new Color(0.9f, 0.93f, 1f, 0f)
+        });
+    }
+
+    /// <summary>Dust blown away from under a hovering jet. Call about thirty times a second.</summary>
+    public void Downwash(Vector3 ground)
+    {
+        float angle = Range(0f, Mathf.Tau);
+        var way = new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle));
+        Puff(_smoke, ground + way * 0.3f + Vector3.Up * 0.1f, way * Range(1.5f, 2.6f), Range(0.4f, 0.8f), 0.15f, 0.6f,
+            new Color(0.55f, 0.53f, 0.48f, 0.3f), new Color(0.55f, 0.53f, 0.48f, 0f), drag: 2f);
+    }
+
+    // --- Wrecks ------------------------------------------------------------
+
+    /// <summary>Takes over a destroyed vehicle's model: charred, turret blown off, burning for a while, then gone.</summary>
+    public void LeaveVehicleWreck(Node3D model, float size)
+    {
+        Transform3D place = model.GlobalTransform;
+        model.GetParent()?.RemoveChild(model);
+        AddChild(model);
+        model.GlobalTransform = place;
+        Char(model);
+
+        var turret = model.GetNodeOrNull<Node3D>("Turret");
+        _wrecks.Add(new Wreck
+        {
+            Root = model,
+            Life = WreckSeconds,
+            Size = size,
+            Loose = turret,
+            LooseRestHeight = turret is null ? 0f : turret.Position.Y * 0.75f,
+            LooseVelocity = new Vector3(Range(-0.7f, 0.7f), Range(3f, 4.4f), Range(-0.7f, 0.7f)),
+            LooseSpin = new Vector3(Range(-1.2f, 1.2f), Range(-4f, 4f), Range(-1.2f, 1.2f))
+        });
+    }
+
+    /// <summary>A soldier falls over and stays down for a moment.</summary>
+    public void LeaveBody(Node3D model)
+    {
+        Transform3D place = model.GlobalTransform;
+        model.GetParent()?.RemoveChild(model);
+        AddChild(model);
+        model.GlobalTransform = place;
+        var tween = CreateTween();
+        tween.TweenProperty(model, "rotation:x", -Mathf.Pi / 2f, 0.32f).SetEase(Tween.EaseType.In).SetTrans(Tween.TransitionType.Quad);
+        tween.TweenInterval(3.5);
+        tween.TweenProperty(model, "position:y", -0.6f, 1.2f);
+        tween.TweenCallback(Callable.From(model.QueueFree));
+    }
+
+    /// <summary>A building caves in: its charred model sinks into its own dust.</summary>
+    public void CollapseBuilding(Node3D model, float height)
+    {
+        Transform3D place = model.GlobalTransform;
+        model.GetParent()?.RemoveChild(model);
+        AddChild(model);
+        model.GlobalTransform = place;
+        Char(model);
+        var tween = CreateTween();
+        tween.TweenInterval(0.35);
+        tween.TweenProperty(model, "position:y", -height * 0.86f, 0.9f).SetEase(Tween.EaseType.In).SetTrans(Tween.TransitionType.Quad);
+        tween.Parallel().TweenProperty(model, "rotation:z", Range(-0.1f, 0.1f), 0.9f);
+        tween.TweenInterval(12.0);
+        tween.TweenProperty(model, "position:y", -height * 1.2f, 3f);
+        tween.TweenCallback(Callable.From(model.QueueFree));
+        for (int i = 0; i < 40; i++)
+        {
+            Schedule(0.8f + i * 0.2f, () => DamageSmoke(place.Origin + Scatter(0.5f) with { Y = 0.2f }, 0.8f, burning: _random.Next(3) == 0));
+        }
+    }
+
+    /// <summary>A jet shot out of the sky: it keeps going, rolling and burning, until it hits the ground.</summary>
+    public void CrashJet(Node3D model, Vector3 velocity)
+    {
+        Transform3D place = model.GlobalTransform;
+        model.GetParent()?.RemoveChild(model);
+        AddChild(model);
+        model.GlobalTransform = place;
+        SmallExplosion(place.Origin, 0.8f);
+        Vector3 euler = place.Basis.GetEuler();
+        _fallingJets.Add(new FallingJet
+        {
+            Root = model,
+            Velocity = velocity,
+            SpinRate = Range(3f, 5.5f) * (_random.Next(2) == 0 ? 1f : -1f),
+            Yaw = euler.Y,
+            Pitch = euler.X,
+            Roll = euler.Z
+        });
+    }
+
+    private void AdvanceFallingJets(float delta)
+    {
+        for (int i = _fallingJets.Count - 1; i >= 0; i--)
+        {
+            var jet = _fallingJets[i];
+            jet.Velocity += Vector3.Down * 5.5f * delta;
+            jet.Roll += jet.SpinRate * delta;
+            jet.Pitch = Mathf.MoveToward(jet.Pitch, 0.7f, delta * 0.9f);
+            jet.Root.Position += jet.Velocity * delta;
+            jet.Root.Rotation = new Vector3(jet.Pitch, jet.Yaw, jet.Roll);
+            Vector3 at = jet.Root.Position;
+            for (jet.SmokeTimer -= delta; jet.SmokeTimer <= 0f; jet.SmokeTimer += FallingSmokeSeconds)
+            {
+                DamageSmoke(at + jet.Velocity * jet.SmokeTimer, 0.3f, burning: true);
+            }
+
+            if (at.Y > 0.1f) continue;
+            jet.IsLost |= !_mapArea.HasPoint(new Vector2(at.X, at.Z));
+            if (jet.IsLost)
+            {
+                // There is no ground to hit past the edge of the map.
+                if (at.Y < -AbyssDepth)
+                {
+                    jet.Root.QueueFree();
+                    _fallingJets.RemoveAt(i);
+                }
+                continue;
+            }
+
+            _fallingJets.RemoveAt(i);
+            jet.Root.Position = at with { Y = 0.12f };
+            jet.Root.Rotation = new Vector3(0.12f, jet.Yaw, 0.25f);
+            VehicleExplosion(at with { Y = 0f }, 1.25f);
+            LeaveVehicleWreck(jet.Root, 1.1f);
+        }
+    }
+
+    private void AdvanceWrecks(float delta)
+    {
+        for (int i = _wrecks.Count - 1; i >= 0; i--)
+        {
+            var wreck = _wrecks[i];
+            wreck.Age += delta;
+            if (wreck.Age >= wreck.Life)
+            {
+                wreck.Root.QueueFree();
+                _wrecks.RemoveAt(i);
+                continue;
+            }
+
+            if (wreck.Loose is { } turret && wreck.LooseVelocity != Vector3.Zero)
+            {
+                wreck.LooseVelocity += Vector3.Down * 11f * delta;
+                turret.Position += wreck.LooseVelocity * delta;
+                turret.Rotation += wreck.LooseSpin * delta;
+                if (turret.Position.Y <= wreck.LooseRestHeight && wreck.LooseVelocity.Y < 0f)
+                {
+                    turret.Position = turret.Position with { Y = wreck.LooseRestHeight };
+                    turret.Rotation = new Vector3(Range(-0.12f, 0.12f), turret.Rotation.Y, Range(0.1f, 0.22f));
+                    wreck.LooseVelocity = Vector3.Zero;
+                }
+            }
+
+            float sinking = wreck.Age - (wreck.Life - WreckSinkSeconds);
+            if (sinking > 0f)
+            {
+                wreck.Root.Position += Vector3.Down * 0.4f * delta;
+            }
+
+            wreck.SmokeTimer -= delta;
+            if (wreck.SmokeTimer <= 0f && sinking < 0f)
+            {
+                float heat = 1f - wreck.Age / wreck.Life;
+                wreck.SmokeTimer = Mathf.Lerp(0.3f, 0.06f, heat);
+                DamageSmoke(wreck.Root.GlobalPosition + Vector3.Up * 0.3f, 0.45f * wreck.Size, burning: heat > 0.45f);
+            }
+        }
+    }
+
+    private void Char(Node3D model)
+    {
+        foreach (var part in ModelLibrary.Meshes(model))
+        {
+            part.MaterialOverride = _burnt;
+        }
+    }
+
+    // --- Shared pieces -----------------------------------------------------
+
+    private void AdvanceRockets(float delta)
+    {
+        for (int i = _rockets.Count - 1; i >= 0; i--)
+        {
+            var rocket = _rockets[i];
+            rocket.Age += delta;
+            float t = Mathf.Min(1f, rocket.Age / rocket.Duration);
+            Vector3 target = rocket.Target();
+            Vector3 before = rocket.Node.Position;
+            Vector3 now = rocket.From.Lerp(target, t) + Vector3.Up * Mathf.Sin(t * Mathf.Pi) * 0.3f;
+            rocket.Node.Position = now;
+            Vector3 way = now - before;
+            if (way.LengthSquared() > 0.00001f)
+            {
+                rocket.Node.Quaternion = new Quaternion(Vector3.Up, way.Normalized());
+            }
+
+            // A puff per stretch flown, so the trail is equally thick at any frame rate.
+            Vector3 smoked = rocket.SmokedTo;
+            int puffs = (int)(smoked.DistanceTo(now) / RocketSmokeSpacing);
+            for (int k = 1; k <= puffs; k++)
+            {
+                rocket.SmokedTo = smoked.MoveToward(now, k * RocketSmokeSpacing);
+                Puff(_smoke, rocket.SmokedTo, Scatter(0.12f), Range(0.5f, 0.9f), 0.1f, 0.3f,
+                    new Color(0.8f, 0.8f, 0.78f, 0.55f), new Color(0.75f, 0.75f, 0.75f, 0f));
+            }
+            if (puffs > 0)
+            {
+                Puff(_fire, before, Vector3.Zero, 0.06f, 0.24f, 0.12f, FireCore, FireEnd);
+            }
+
+            if (t >= 1f)
+            {
+                rocket.Node.QueueFree();
+                _rockets.RemoveAt(i);
+                rocket.OnHit(target);
+            }
+        }
+    }
+
+    private void Flash(Vector3 at, Color color, float energy, float range, float seconds)
+    {
+        FlashLight? light = _lights.Find(l => l.Age >= l.Life);
+        if (light is null)
+        {
+            if (_lights.Count >= MaxFlashLights) return;
+            light = new FlashLight { Node = new OmniLight3D { ShadowEnabled = false } };
+            AddChild(light.Node);
+            _lights.Add(light);
+        }
+        light.Node.Position = at + Vector3.Up * 0.3f;
+        light.Node.LightColor = color;
+        light.Node.OmniRange = range;
+        light.Energy = energy;
+        light.Age = 0f;
+        light.Life = seconds;
+        light.Node.LightEnergy = energy;
+        light.Node.Visible = true;
+    }
+
+    private void AdvanceLights(float delta)
+    {
+        foreach (var light in _lights)
+        {
+            light.Age += delta;
+            float left = Mathf.Max(0f, 1f - light.Age / light.Life);
+            light.Node.LightEnergy = light.Energy * left * left;
+            light.Node.Visible = left > 0f;
+        }
+    }
+
+    private void Shake(Vector3 at, float strength)
+    {
+        // Only what is near the middle of the screen rattles the camera.
+        Vector3 offset = at - _camera.GlobalPosition;
+        Vector3 forward = -_camera.GlobalBasis.Z;
+        float distance = (offset - forward * offset.Dot(forward)).Length();
+        float nearness = Mathf.Clamp(1.2f - distance / _camera.Size, 0f, 1f);
+        _shake = Mathf.Min(0.8f, Mathf.Max(_shake, strength * nearness));
+    }
+
+    private static void Puff(
+        ParticleLayer layer, Vector3 at, Vector3 velocity, float life, float startSize, float endSize,
+        Color start, Color end, float gravity = 0f, float drag = 0f) =>
+        layer.Emit(new Particle
+        {
+            Position = at,
+            Velocity = velocity,
+            Gravity = gravity,
+            Drag = drag,
+            Life = life,
+            // Sizes are given as radii of the visible puff, which fades out before the edge of its quad.
+            StartSize = startSize * 2f,
+            EndSize = endSize * 2f,
+            Angle = (at.X * 12.9f + at.Z * 78.2f + at.Y * 37.7f) % Mathf.Tau,
+            Spin = (at.X * 5.3f + at.Y * 9.1f) % 1f - 0.5f,
+            StartColor = start,
+            EndColor = end
+        });
+
+    private void Schedule(float seconds, Action run) => _scheduled.Add((_time + seconds, run));
+
+    private float Range(float min, float max) => min + (max - min) * _random.NextSingle();
+
+    private Vector3 Scatter(float amount) => new(Range(-amount, amount), Range(-amount, amount), Range(-amount, amount));
+
+    private Vector3 RandomDirection()
+    {
+        float y = Range(-1f, 1f);
+        float angle = Range(0f, Mathf.Tau);
+        float flat = Mathf.Sqrt(1f - y * y);
+        return new Vector3(Mathf.Cos(angle) * flat, y, Mathf.Sin(angle) * flat);
+    }
+}

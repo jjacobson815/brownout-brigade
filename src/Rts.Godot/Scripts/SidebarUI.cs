@@ -1,11 +1,12 @@
 using Godot;
 using Rts.Core.Simulation;
+using Rts.Core.Units;
 
 namespace Rts.GodotApp;
 
 /// <summary>
 /// Fixed right-hand RA2-style sidebar (~240px wide): Credits, vertical Power bar,
-/// Buildings/Defenses/Infantry/Vehicles tabs, build progress/READY tiles, right-click cancel,
+/// Buildings/Defenses/Infantry/Vehicles/Aircraft tabs, build progress/READY tiles, right-click cancel,
 /// and Repair / Sell / Primary building tools.
 /// </summary>
 public partial class SidebarUI : PanelContainer
@@ -101,7 +102,7 @@ public partial class SidebarUI : PanelContainer
         _creditsLabel.AddThemeFontSizeOverride("font_size", 20);
         mainCol.AddChild(_creditsLabel);
 
-        var tabGrid = new GridContainer { Columns = 2 };
+        var tabGrid = new GridContainer { Columns = 3 };
         tabGrid.AddThemeConstantOverride("h_separation", 4);
         tabGrid.AddThemeConstantOverride("v_separation", 4);
         mainCol.AddChild(tabGrid);
@@ -111,7 +112,8 @@ public partial class SidebarUI : PanelContainer
             ProductionTab.Buildings,
             ProductionTab.Defenses,
             ProductionTab.Infantry,
-            ProductionTab.Vehicles
+            ProductionTab.Vehicles,
+            ProductionTab.Aircraft
         })
         {
             var tabBtn = CreateRowButton(tab.ToString(), toggle: true);
@@ -212,7 +214,10 @@ public partial class SidebarUI : PanelContainer
 
         switch (_sim.CursorMode)
         {
-            case CursorMode.AttackMove: return "ATTACK-MOVE: L-Click a destination | R-Click: Cancel";
+            case CursorMode.AttackMove:
+                return _sim.IsOnlyAircraftSelected
+                    ? "AIR STRIKE: L-Click a target | R-Click: Cancel"
+                    : "ATTACK-MOVE: L-Click a destination | R-Click: Cancel";
             case CursorMode.Repair: return "REPAIR: L-Click your buildings | R-Click: Done";
             case CursorMode.Sell: return "SELL: L-Click your buildings | R-Click: Done";
         }
@@ -220,7 +225,31 @@ public partial class SidebarUI : PanelContainer
         if (_sim.SelectedBuilding is { } building)
         {
             string name = _sim.Rules.GetBuilding(building.DefId).DisplayName;
-            return building.IsProducer ? $"{name} | R-Click: Set rally point" : name;
+            return building.IsProducer && !_sim.Rules.GetBuilding(building.DefId).IsAirfield
+                ? $"{name} | R-Click: Set rally point"
+                : name;
+        }
+
+        if (_sim.IsOnlyAircraftSelected)
+        {
+            var jets = _sim.SelectedUnits.Select(u => u.Aircraft!).ToArray();
+            string state = jets.Length == 1 ? DescribeJet(jets[0]) : $"{jets.Count(j => j.Ammo == j.MaxAmmo)} of {jets.Length} jets armed";
+            string click = _sim.HoveredJetOrder switch
+            {
+                JetOrder.Attack => "Bomb this enemy",
+                JetOrder.Bomb => "Bomb here",
+                JetOrder.ReturnToBase => "Return to base (A: Bomb anyway)",
+                _ => "Bomb ground or enemy"
+            };
+            return $"{state} | R-Click: {click} | S: Return to base";
+        }
+
+        if (_activeTab == ProductionTab.Aircraft && _sim.CurrentSnapshot.GetPlayer(SimDriver.LocalPlayerId) is { } player)
+        {
+            string pads = $"Pads in use: {player.AircraftCount}/{player.AircraftPads}";
+            return player.AircraftCount + QueuedCount(player.AircraftQueue) >= player.AircraftPads
+                ? $"{pads} | Build another Airfield for more jets"
+                : pads;
         }
 
         return _sim.SelectedUnitIds.Count > 0
@@ -228,11 +257,26 @@ public partial class SidebarUI : PanelContainer
             : "L-Click: Build/Place | R-Click: Cancel";
     }
 
+    private static int QueuedCount(ProductionQueueSnapshot queue) =>
+        queue.QueuedDefIds.Count + (queue.ActiveDefId is null ? 0 : 1);
+
+    private static string DescribeJet(AircraftSnapshot jet) => jet.Phase switch
+    {
+        AircraftPhase.Parked when jet.Ammo < jet.MaxAmmo => $"Rearming {jet.Ammo}/{jet.MaxAmmo}",
+        AircraftPhase.Parked => "Ready",
+        AircraftPhase.TakingOff => "Taking off",
+        AircraftPhase.Inbound => "Inbound",
+        AircraftPhase.BombRun => "Bombing",
+        AircraftPhase.Holding => "NO PAD: build an Airfield",
+        _ => "Returning to base"
+    };
+
     private static ProductionQueueSnapshot GetQueue(PlayerSnapshot player, ProductionTab tab) => tab switch
     {
         ProductionTab.Buildings => player.BuildingQueue,
         ProductionTab.Defenses => player.DefenseQueue,
         ProductionTab.Infantry => player.InfantryQueue,
+        ProductionTab.Aircraft => player.AircraftQueue,
         _ => player.VehicleQueue
     };
 
@@ -273,6 +317,11 @@ public partial class SidebarUI : PanelContainer
                 {
                     slot.StatusLabel.Text = "READY";
                     slot.StatusLabel.Modulate = new Color(0.25f, 1f, 0.35f);
+                }
+                else if (queue.IsWaitingForPad)
+                {
+                    slot.StatusLabel.Text = "NO PAD";
+                    slot.StatusLabel.Modulate = new Color(1f, 0.75f, 0.25f);
                 }
                 else if (queue.IsPausedNoCredits)
                 {

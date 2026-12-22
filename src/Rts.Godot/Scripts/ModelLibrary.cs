@@ -44,5 +44,23 @@ public static class ModelLibrary
 
     /// <summary>Highest point of a model above its origin. Works before the model is in the scene tree.</summary>
     public static float Height(Node3D model) =>
-        Meshes(model).Max(part => (part.Transform * part.GetAabb()).End.Y);
+        Meshes(model).Max(part => (TransformWithin(model, part) * part.GetAabb()).End.Y);
+
+    /// <summary>Finds a node of a model by name, at any depth.</summary>
+    public static Node3D? Find(Node3D model, string name) =>
+        model.FindChild(name, recursive: true, owned: false) as Node3D;
+
+    /// <summary>Finds the nodes "name", or "name1", "name2" and so on.</summary>
+    public static Node3D[] FindAll(Node3D model, string name) =>
+        new[] { name, name + "1", name + "2" }.Select(n => Find(model, n)).OfType<Node3D>().ToArray();
+
+    private static Transform3D TransformWithin(Node3D model, Node3D part)
+    {
+        Transform3D result = part.Transform;
+        for (Node? parent = part.GetParent(); parent is Node3D node && node != model; parent = node.GetParent())
+        {
+            result = node.Transform * result;
+        }
+        return result;
+    }
 }

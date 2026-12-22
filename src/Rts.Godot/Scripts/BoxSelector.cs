@@ -6,12 +6,13 @@ namespace Rts.GodotApp;
 
 /// <summary>
 /// Handles the green selection box, building placement, attack-move/repair/sell clicks, order hotkeys,
-/// and right-click move/attack/rally orders.
+/// and right-click move/attack/air strike/rally orders.
 /// </summary>
 public partial class BoxSelector : Control
 {
     private const float SidebarWidthPx = 240f;
     private const float DragThresholdPx = 6f;
+    private const float ClickReachPx = 18f;
 
     private SimDriver _sim = null!;
     private Camera3D _camera = null!;
@@ -129,7 +130,7 @@ public partial class BoxSelector : Control
                 return;
             }
 
-            if (_sim.SelectedBuilding is { IsProducer: true } producer)
+            if (_sim.SelectedBuilding is { IsProducer: true } producer && !_sim.Rules.GetBuilding(producer.DefId).IsAirfield)
             {
                 _sim.SubmitCommand(new SetRallyPointCommand(SimDriver.LocalPlayerId, producer.Id, ToTile(hit)));
                 return;
@@ -141,7 +142,16 @@ public partial class BoxSelector : Control
             }
 
             int[] unitIds = _sim.SelectedUnitIds.ToArray();
-            if (_sim.TryPickEnemyEntityAtWorldPoint(hit, out int targetEntityId))
+            if (_sim.IsOnlyAircraftSelected)
+            {
+                _sim.SubmitCommand(_sim.ResolveJetOrder(hit, out int strikeTargetId) switch
+                {
+                    JetOrder.Attack => new AttackTargetCommand(SimDriver.LocalPlayerId, unitIds, strikeTargetId),
+                    JetOrder.Bomb => new AirStrikeCommand(SimDriver.LocalPlayerId, unitIds, ToTile(hit)),
+                    _ => new StopCommand(SimDriver.LocalPlayerId, unitIds)
+                });
+            }
+            else if (_sim.TryPickEnemyEntityAtWorldPoint(hit, out int targetEntityId))
             {
                 _sim.SubmitCommand(new AttackTargetCommand(SimDriver.LocalPlayerId, unitIds, targetEntityId));
             }
@@ -186,9 +196,16 @@ public partial class BoxSelector : Control
         {
             // Only a click right on an enemy focuses it. Near one, the group must still fight its way there.
             int[] unitIds = _sim.SelectedUnitIds.ToArray();
-            _sim.SubmitCommand(_sim.TryPickEnemyUnderCursor(hit, out int targetEntityId)
-                ? new AttackTargetCommand(SimDriver.LocalPlayerId, unitIds, targetEntityId)
-                : new AttackMoveCommand(SimDriver.LocalPlayerId, unitIds, ToTile(hit)));
+            if (_sim.TryPickEnemyUnderCursor(hit, out int targetEntityId))
+            {
+                _sim.SubmitCommand(new AttackTargetCommand(SimDriver.LocalPlayerId, unitIds, targetEntityId));
+            }
+            else
+            {
+                // Each command only reaches the units that can carry it out: jets bomb the spot, the rest advance on it.
+                _sim.SubmitCommand(new AttackMoveCommand(SimDriver.LocalPlayerId, unitIds, ToTile(hit)));
+                _sim.SubmitCommand(new AirStrikeCommand(SimDriver.LocalPlayerId, unitIds, ToTile(hit)));
+            }
             _sim.SetCursorMode(CursorMode.Select);
             return;
         }
@@ -219,11 +236,9 @@ public partial class BoxSelector : Control
         Rect2 rect = MakeNormalizedRect(_dragStart, _dragEnd);
         if (rect.Size.X < DragThresholdPx && rect.Size.Y < DragThresholdPx)
         {
-            rect = new Rect2(_dragEnd - new Vector2(18f, 18f), new Vector2(36f, 36f));
-            var hits = _sim.GetPlayerUnitsInScreenRect(rect, _camera);
-            if (hits.Count > 0)
+            if (_sim.PickPlayerUnitNear(_dragEnd, ClickReachPx, _camera) is { } unitId)
             {
-                _sim.SetSelectedUnits([hits[0]]);
+                _sim.SetSelectedUnits([unitId]);
             }
             else if (RaycastGround(_dragEnd, out Vector3 hit) &&
                      _sim.TryPickOwnBuildingAtWorldPoint(hit, out int buildingId))
