@@ -41,6 +41,8 @@ This roadmap sequences seven self-contained milestones that evolve `rts_prototyp
 - **Acceptance**: 50-unit chokepoint stress test + determinism hash parity test + zero units inside impassable tiles after convergence.
 
 ## Milestone 4 (Core): Fog of War, Shroud & Vision Enforcement
+**Status**: Done in Core and shown in the Godot shell. Units also plan by what their owner knows (`PlayerMap`).
+
 **Goal**: Add classic 3-state visibility per player (`Unexplored`, `Explored`, `Visible`) without leaking hidden enemy state.
 - **Data**: Add `sightRangeTiles` to all buildings and units in `data/rules.json`.
 - **Vision System**: Deterministic per-player `VisibilityGrid` updated in `SimWorld.Step()` using exact integer circle geometry (plus optional opaque-terrain line-of-sight blocking).
@@ -50,6 +52,13 @@ This roadmap sequences seven self-contained milestones that evolve `rts_prototyp
   - Explicit attack targets that move out of vision trigger pursuit to last known tile or target drop cleanly.
   - Add `CreateSnapshotForPlayer(int viewerPlayerId)` filtering hidden units, showing only live or remembered buildings, and including visibility state.
 - **Acceptance**: Strict unit tests proving zero hidden-unit leakage, shroud -> visible -> fog transitions, building memory updates when re-scouted after destruction, and deterministic hash inclusion.
+
+## Air Power & Heavier Tanks (Core and Godot)
+**Status**: Done. Added outside the numbered milestones.
+
+- **Core**: Tank turrets that aim independently of the hull; `airfield` with pads; `bomber` with strike runs, limited bombs, rearming, and retargeting; falling bombs with area damage; `flak_turret` and anti-air rockets (`targets` in `data/rules.json`); an `Aircraft` production tab.
+- **Godot**: New tank, airfield, bomber, bomb, and flak models; recoil, muzzle flashes, impacts, explosions, and wrecks; banking, contrails, ground shadows, and falling bombs; fog overlay; a starting map with an air base for Player 1 and defended targets for Player 2.
+- **Next steps to consider**: fighters or air-to-air weapons, sounds, and AI use of aircraft (Milestone 5).
 
 ## Milestone 5 (Core): Deterministic Skirmish AI Commander
 **Goal**: Replace Player 2's idle dummy base with an autonomous, fair, fun skirmish opponent.
@@ -63,13 +72,13 @@ This roadmap sequences seven self-contained milestones that evolve `rts_prototyp
 
 ## Milestone 6 (Core): Lockstep Replay System, Hash Hardening & Desync Bisector
 **Goal**: Production-grade determinism tooling for debugging and future multiplayer lockstep readiness.
-- **Hash Hardening**: Upgrade `SimWorld.ComputeStateHash()` to hash per-tile ore & terrain passability, visibility state, match state, and all subsystem states accurately.
+- **Hash Hardening** (done, guarded by `StateHashCoverageTests`): Upgrade `SimWorld.ComputeStateHash()` to hash per-tile ore & terrain passability, visibility state, match state, and all subsystem states accurately.
 - **Replay Recorder & Player**: Serialize/deserialize deterministic replays (`ReplayData`: schema version, rules content hash, map dimensions/setup, seed, tick-indexed `ISimCommand` stream, and periodic checkpoint hashes).
 - **Desync Bisector**: Utility that compares two simulation runs or checkpoint streams, locates the exact first divergent tick, and produces a human-readable structured diff (player credits/power, building HP/positions, unit positions/states, ore delta).
 - **Acceptance**: Round-trip JSON replay serialization test, exact hash match over a complex 1,000-tick AI + combat match, and intentional-fault injection test proving the bisector pinpoints the exact divergent tick and entity.
 
 ## Milestone 7 (Godot): Presentation & Playable Skirmish Wiring
-**Status**: Partly done. All 4 production tabs (`Buildings`, `Defenses`, `Infantry`, `Vehicles`), Rhino Tank silhouette, Repair/Sell/Primary tools, rally points, attack-move, stop, turret visuals, and the match banner are wired. Remaining: control groups, minimap, fog overlay, and AI opponent.
+**Status**: Partly done. All 5 production tabs (`Buildings`, `Defenses`, `Infantry`, `Vehicles`, `Aircraft`), Repair/Sell/Primary tools, rally points, attack-move, stop, air strikes, turret visuals, battle effects, the fog overlay, and the match banner are wired. Remaining: control groups, minimap, and AI opponent.
 
 **Goal**: Expose Milestones 1–6 inside the playable Godot 4.7.2 orthographic 3D shell while preserving strict view/input separation.
 - **Sidebar & HUD (`SidebarUI.cs`)**: 4 production tabs (`Buildings`, `Defenses`, `Infantry`, `Vehicles`), Repair/Sell cursor modes, Primary Building indicator, and Victory/Defeat overlay.

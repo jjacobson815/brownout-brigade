@@ -34,19 +34,34 @@ The prototype already implements a working end-to-end economy, production, harve
 | Building | `war_factory` | War Factory | 2000 | 180 | 1000 | 3x3 | -50 | `refinery` | Produces `vehicle`; rally offset `[1, 3]` |
 | Building | `pillbox` | Pillbox | 500 | 80 | 400 | 1x1 | 0 | `barracks` | Defense tab; range `5000m`, `20` `small_arms`, `10`-tick reload; needs no power |
 | Building | `gun_turret` | Gun Turret | 800 | 120 | 450 | 1x1 | -25 | `barracks` | Defense tab; range `6500m`, `45` `ap_shell`, `35`-tick reload; offline in low power |
+| Building | `flak_turret` | Flak Turret | 700 | 100 | 400 | 1x1 | -25 | `barracks` | Defense tab; anti-air only; range `8000m`, `26` `flak`, `10`-tick reload; offline in low power |
+| Building | `airfield` | Airfield | 1200 | 160 | 800 | 5x3 | -40 | `refinery` | Produces `aircraft`; 4 pads, one jet each |
 | Unit | `harvester` | Ore Miner | 1400 | 160 | 600 | 75 m/tick, r=420 | — | `refinery` | Carry `1000`, unload `40` ticks |
-| Unit | `light_tank` | Grizzly Tank | 700 | 100 | 300 | 110 m/tick, r=380 | — | `war_factory` | Range `5000m` (5 tiles), `35` `ap_shell`, `30`-tick reload |
-| Unit | `heavy_tank` | Rhino Tank | 900 | 130 | 450 | 85 m/tick, r=420 | — | `war_factory` | Heavy armor; range `5500m`, `55` `ap_shell`, `40`-tick reload |
+| Unit | `light_tank` | Grizzly Tank | 700 | 100 | 300 | 110 m/tick, r=380 | — | `war_factory` | Range `5000m` (5 tiles), `44` `ap_shell`, `30`-tick reload; turret |
+| Unit | `heavy_tank` | Rhino Tank | 900 | 130 | 450 | 85 m/tick, r=420 | — | `war_factory` | Heavy armor; range `5500m`, `70` `ap_shell`, `40`-tick reload; slower turret |
 | Unit | `infantry` | Rifle Infantry | 200 | 50 | 125 | 60 m/tick, r=200 | — | `barracks` | Range `4000m`, `15` `small_arms`, `15`-tick reload |
-| Unit | `rocket_infantry` | Rocket Infantry | 300 | 70 | 100 | 50 m/tick, r=200 | — | `barracks` | Range `5500m`, `40` `rocket`, `50`-tick reload |
+| Unit | `rocket_infantry` | Rocket Infantry | 300 | 70 | 100 | 50 m/tick, r=200 | — | `barracks` | Range `5500m`, `40` `rocket`, `50`-tick reload; hits ground and air |
+| Unit | `bomber` | Vulture Bomber | 1200 | 180 | 240 | 300 m/tick, flies | — | `airfield` | 4 bombs: `130` `bomb` each, `1700m` blast radius, `35%` at the edge; `40` ticks to rearm each |
 
 ### Current Commands & Combat
-- **Supported `ISimCommand`s**: `QueueBuildCommand`, `CancelBuildCommand`, `PlaceBuildingCommand`, `MoveUnitsCommand`, `AttackTargetCommand`, `AttackMoveCommand`, `StopCommand`, `SellBuildingCommand`, `RepairBuildingCommand`, `SetRallyPointCommand`, `SetPrimaryBuildingCommand`, `UpgradeTierCommand` (stub, always rejected).
+- **Supported `ISimCommand`s**: `QueueBuildCommand`, `CancelBuildCommand`, `PlaceBuildingCommand`, `MoveUnitsCommand`, `AttackTargetCommand`, `AttackMoveCommand`, `AirStrikeCommand`, `StopCommand`, `SellBuildingCommand`, `RepairBuildingCommand`, `SetRallyPointCommand`, `SetPrimaryBuildingCommand`, `UpgradeTierCommand` (stub, always rejected).
 - **Movement & Collisions**: 8-directional integer A* with strict no-corner-cutting, goal tile spreading for multi-unit move orders, and 2-pass integer circle-circle separation.
 - **Combat**: Hitscan single-target attacks with per-unit reload cooldowns. Damage is scaled by a warhead-vs-armor percentage matrix. Combat units auto-acquire the nearest enemy *unit* in range (deterministic tie-break by lowest entity ID); idle and attack-moving units fall back to enemy buildings, armed ones first. Explicit `AttackTargetCommand` chases moving targets or approaches building footprints until in range.
 
+- **Tank Turrets**: Tanks aim independently of the hull. The turret swings at `turretTurnRate`, and the gun fires only once it points at the target.
 - **Turrets**: Armed buildings auto-fire at the nearest enemy unit they can damage. `requiresPower` turrets go offline while their owner is in low power.
 - **Base Management**: Selling refunds `base.sellRefundPct` of cost. Repair toggles a drip-spend heal (`base.repairHpPerTick`, `base.repairCostPct` of cost for a full bar) that pauses at insufficient credits.
+
+### Air Power
+- **Strike runs**: Order jets onto a ground point or an enemy. They take off one after another, fly over terrain and buildings, drop their bombs in a line across the target, return, land, and rearm. A jet that still has bombs can be sent again at once.
+- **Pads**: Each jet needs its own pad. A finished bomber waits in production until one is free. If its airfield is destroyed or sold, a jet moves to a free pad elsewhere; without one it circles and goes down after `maxHomelessTicks`.
+- **Orders mid-flight**: `StopCommand` calls jets home with the bombs they have left. A new target redirects them, even in the middle of a run. A target that dies in view ends the strike; one that slips into fog is bombed where it was last seen.
+- **Blasts hurt everyone on the ground**, including your own forces. Bombs do full damage to infantry and light armor, 80% to heavy armor, and 60% to structures.
+- **Counterplay**: Only weapons whose `targets` include `air` (flak turret, rocket infantry) can hit a flying jet. A parked jet is a ground target: tanks and rifles can hit it, flak cannot.
+
+### Fog of War
+- Every unit and building sees `sightRangeTiles` around it, and jets reveal the ground they fly over. Enemies are shown only while in view. Buildings are remembered as last seen.
+- Units go by what their owner knows. Harvesters look only for ore you have seen, paths avoid only buildings you have seen, and a new building must be placed entirely in view.
 
 ### Win Conditions
 - `match.defeatCondition` in `data/rules.json` selects the elimination rule:
@@ -89,5 +104,6 @@ To grow the vertical slice into a complete, replayable RA2-style skirmish game, 
 | **Space / Home** | Snap camera to home base | — |
 | **Left-Click / Drag** | Single select or green box-select | Double-click select same type; `Ctrl+1..9` / `1..9` control groups |
 | **Right-Click (Ground / Enemy)** | `MoveUnitsCommand` / `AttackTargetCommand`; sets the rally point when a producer is selected | — |
-| **Hotkeys (`A`, `S`)** | `A` + Left-Click Attack-Move; `S` Stop (units selected) | — |
-| **Sidebar L-Click / R-Click** | Queue/Place building or unit; Cancel & refund; 4 tabs (`Buildings`, `Defenses`, `Infantry`, `Vehicles`); Repair/Sell/Primary tools | — |
+| **Right-Click (only jets selected)** | `AirStrikeCommand` on the ground, `AttackTargetCommand` on an enemy; `StopCommand` (return to base) on your own units and on or right beside your own buildings, so a slip does not bomb them. The hint line shows which one a click would do | — |
+| **Hotkeys (`A`, `S`)** | `A` + Left-Click Attack-Move, or air strike for jets; `S` Stop, or return to base for jets | — |
+| **Sidebar L-Click / R-Click** | Queue/Place building or unit; Cancel & refund; 5 tabs (`Buildings`, `Defenses`, `Infantry`, `Vehicles`, `Aircraft`); Repair/Sell/Primary tools | — |
