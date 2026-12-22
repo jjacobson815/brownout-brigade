@@ -68,7 +68,7 @@ public sealed class FlowField
     /// Picks the best valid passable neighbor tile (strict no-corner-cutting) other than
     /// <paramref name="excludedNextTile"/>, used for deterministic anti-stuck sidesteps.
     /// </summary>
-    public bool TryGetAlternateStep(Int2 tile, Int2 excludedNextTile, GridMap map, out Int2 nextTile)
+    public bool TryGetAlternateStep(Int2 tile, Int2 excludedNextTile, IPassabilityMap map, out Int2 nextTile)
     {
         nextTile = tile;
         if (!map.InBounds(tile))
@@ -147,7 +147,7 @@ public sealed class FlowFieldCache
         _pool = new Stack<FlowField>(maxEntries);
     }
 
-    public FlowField GetOrBuild(GridMap map, Int2 goalTile, int currentTick)
+    public FlowField GetOrBuild(IPassabilityMap map, Int2 goalTile, int currentTick)
     {
         if (map.Width != _cachedWidth || map.Height != _cachedHeight)
         {
@@ -218,7 +218,7 @@ public sealed class FlowFieldCache
         return bestIdx;
     }
 
-    private void BuildInto(FlowField field, GridMap map, Int2 goalTile, int currentTick)
+    private void BuildInto(FlowField field, IPassabilityMap map, Int2 goalTile, int currentTick)
     {
         int width = map.Width;
         int height = map.Height;

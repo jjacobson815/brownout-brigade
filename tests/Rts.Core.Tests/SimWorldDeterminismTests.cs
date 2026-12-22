@@ -11,12 +11,12 @@ public sealed class SimWorldDeterminismTests
         RulesDatabase.LoadFromFile(Path.Combine(AppContext.BaseDirectory, "data", "rules.json"));
 
     [Fact]
-    public void EntityIds_StartAtOneAndIncrementMonotonically()
+    public void EntityIds_AreUnique_AndEachPlayersOwnSequenceIgnoresTheOthers()
     {
         var world = new SimWorld(LoadRules(), seed: 99);
-        Assert.Equal(1, world.AllocateEntityId());
-        Assert.Equal(2, world.AllocateEntityId());
-        Assert.Equal(3, world.AllocateEntityId());
+        Assert.Equal([1, 3, 5], new[] { world.AllocateEntityId(1), world.AllocateEntityId(1), world.AllocateEntityId(1) });
+        Assert.Equal([2, 4], new[] { world.AllocateEntityId(2), world.AllocateEntityId(2) });
+        Assert.Equal(7, world.AllocateEntityId(1));
     }
 
     [Fact]

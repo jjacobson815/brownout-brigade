@@ -1,12 +1,14 @@
 using Rts.Core.Math;
 using Rts.Core.Rules;
 using Rts.Core.Simulation;
+using Rts.Core.Vision;
 using Rts.Core.World;
 
 namespace Rts.Core.Units;
 
 /// <summary>
 /// Autonomous Harvester FSM: Idle -> MovingToOre -> Harvesting -> ReturningToRefinery -> Unloading -> loop.
+/// It only heads for ore its owner has seen, and only learns that a field is gone by looking.
 /// </summary>
 public static class HarvesterAgent
 {
@@ -15,6 +17,7 @@ public static class HarvesterAgent
         PlayerState owner,
         IReadOnlyList<BuildingEntity> buildings,
         GridMap map,
+        PlayerMap knownMap,
         AStarPathfinder pathfinder,
         RulesDatabase rules,
         List<Int2> scratchWaypoints)
@@ -31,23 +34,23 @@ public static class HarvesterAgent
         switch (h.State)
         {
             case HarvesterFsmState.Idle:
-                StepIdle(unit, h, unitTile, buildings, map, pathfinder, milliPerTile, scratchWaypoints);
+                StepIdle(unit, h, unitTile, buildings, knownMap, pathfinder, milliPerTile, scratchWaypoints);
                 break;
 
             case HarvesterFsmState.MovingToOre:
-                StepMovingToOre(unit, h, unitTile, buildings, map, pathfinder, milliPerTile, scratchWaypoints);
+                StepMovingToOre(unit, h, unitTile, buildings, knownMap, pathfinder, milliPerTile, scratchWaypoints);
                 break;
 
             case HarvesterFsmState.Harvesting:
-                StepHarvesting(unit, h, unitTile, buildings, map, pathfinder, rules, scratchWaypoints);
+                StepHarvesting(unit, h, unitTile, buildings, map, knownMap, pathfinder, rules, scratchWaypoints);
                 break;
 
             case HarvesterFsmState.ReturningToRefinery:
-                StepReturningToRefinery(unit, h, unitTile, buildings, map, pathfinder, milliPerTile, scratchWaypoints);
+                StepReturningToRefinery(unit, h, unitTile, buildings, knownMap, pathfinder, milliPerTile, scratchWaypoints);
                 break;
 
             case HarvesterFsmState.Unloading:
-                StepUnloading(unit, h, unitTile, owner, buildings, map, pathfinder, rules, scratchWaypoints);
+                StepUnloading(unit, h, unitTile, owner, buildings, knownMap, pathfinder, rules, scratchWaypoints);
                 break;
         }
     }
@@ -57,7 +60,7 @@ public static class HarvesterAgent
         HarvesterState h,
         Int2 unitTile,
         IReadOnlyList<BuildingEntity> buildings,
-        GridMap map,
+        PlayerMap knownMap,
         AStarPathfinder pathfinder,
         int milliPerTile,
         List<Int2> scratchWaypoints)
@@ -69,14 +72,11 @@ public static class HarvesterAgent
 
         if (h.Cargo > 0)
         {
-            TransitionToRefinery(unit, h, unitTile, buildings, map, pathfinder, milliPerTile, scratchWaypoints);
+            TransitionToRefinery(unit, h, unitTile, buildings, knownMap, pathfinder, milliPerTile, scratchWaypoints);
             return;
         }
 
-        if (map.HasAnyOre())
-        {
-            TryStartMovingToNearestOre(unit, h, unitTile, map, pathfinder, milliPerTile, scratchWaypoints);
-        }
+        TryStartMovingToNearestOre(unit, h, unitTile, knownMap, pathfinder, milliPerTile, scratchWaypoints);
     }
 
     private static void StepMovingToOre(
@@ -84,24 +84,24 @@ public static class HarvesterAgent
         HarvesterState h,
         Int2 unitTile,
         IReadOnlyList<BuildingEntity> buildings,
-        GridMap map,
+        PlayerMap knownMap,
         AStarPathfinder pathfinder,
         int milliPerTile,
         List<Int2> scratchWaypoints)
     {
         if (h.Cargo >= unit.Def.CarryCapacity)
         {
-            TransitionToRefinery(unit, h, unitTile, buildings, map, pathfinder, milliPerTile, scratchWaypoints);
+            TransitionToRefinery(unit, h, unitTile, buildings, knownMap, pathfinder, milliPerTile, scratchWaypoints);
             return;
         }
 
-        if (h.TargetOreTile is not { } oreTile || map.GetOre(oreTile) <= 0 || !map.IsPassable(oreTile))
+        if (h.TargetOreTile is not { } oreTile || knownMap.GetOre(oreTile) <= 0 || !knownMap.IsPassable(oreTile))
         {
-            if (!TryStartMovingToNearestOre(unit, h, unitTile, map, pathfinder, milliPerTile, scratchWaypoints))
+            if (!TryStartMovingToNearestOre(unit, h, unitTile, knownMap, pathfinder, milliPerTile, scratchWaypoints))
             {
                 if (h.Cargo > 0)
                 {
-                    TransitionToRefinery(unit, h, unitTile, buildings, map, pathfinder, milliPerTile, scratchWaypoints);
+                    TransitionToRefinery(unit, h, unitTile, buildings, knownMap, pathfinder, milliPerTile, scratchWaypoints);
                 }
                 else
                 {
@@ -123,7 +123,7 @@ public static class HarvesterAgent
 
         if (!unit.HasPath)
         {
-            if (!UnitMover.AssignPath(unit, oreTile, map, pathfinder, milliPerTile, scratchWaypoints))
+            if (!UnitMover.AssignPath(unit, oreTile, knownMap, pathfinder, milliPerTile, scratchWaypoints))
             {
                 h.TargetOreTile = null;
                 h.State = HarvesterFsmState.Idle;
@@ -137,6 +137,7 @@ public static class HarvesterAgent
         Int2 unitTile,
         IReadOnlyList<BuildingEntity> buildings,
         GridMap map,
+        PlayerMap knownMap,
         AStarPathfinder pathfinder,
         RulesDatabase rules,
         List<Int2> scratchWaypoints)
@@ -145,13 +146,13 @@ public static class HarvesterAgent
 
         if (h.Cargo >= unit.Def.CarryCapacity)
         {
-            TransitionToRefinery(unit, h, unitTile, buildings, map, pathfinder, milliPerTile, scratchWaypoints);
+            TransitionToRefinery(unit, h, unitTile, buildings, knownMap, pathfinder, milliPerTile, scratchWaypoints);
             return;
         }
 
         if (h.TargetOreTile is not { } oreTile || map.GetOre(oreTile) <= 0)
         {
-            HandleOreDepleted(unit, h, unitTile, buildings, map, pathfinder, milliPerTile, scratchWaypoints);
+            HandleOreDepleted(unit, h, unitTile, buildings, knownMap, pathfinder, milliPerTile, scratchWaypoints);
             return;
         }
 
@@ -162,11 +163,11 @@ public static class HarvesterAgent
 
         if (h.Cargo >= unit.Def.CarryCapacity)
         {
-            TransitionToRefinery(unit, h, unitTile, buildings, map, pathfinder, milliPerTile, scratchWaypoints);
+            TransitionToRefinery(unit, h, unitTile, buildings, knownMap, pathfinder, milliPerTile, scratchWaypoints);
         }
         else if (map.GetOre(oreTile) <= 0)
         {
-            HandleOreDepleted(unit, h, unitTile, buildings, map, pathfinder, milliPerTile, scratchWaypoints);
+            HandleOreDepleted(unit, h, unitTile, buildings, knownMap, pathfinder, milliPerTile, scratchWaypoints);
         }
     }
 
@@ -175,7 +176,7 @@ public static class HarvesterAgent
         HarvesterState h,
         Int2 unitTile,
         IReadOnlyList<BuildingEntity> buildings,
-        GridMap map,
+        PlayerMap knownMap,
         AStarPathfinder pathfinder,
         int milliPerTile,
         List<Int2> scratchWaypoints)
@@ -189,7 +190,7 @@ public static class HarvesterAgent
             return;
         }
 
-        Int2 dockTile = ResolveDockTile(refinery, map);
+        Int2 dockTile = ResolveDockTile(refinery, knownMap);
         MilliPos dockCenter = MilliPos.FromTileCenter(dockTile, milliPerTile);
 
         if (unit.Pos == dockCenter || (unitTile == dockTile && !unit.HasPath))
@@ -204,7 +205,7 @@ public static class HarvesterAgent
         if (!unit.HasPath || h.TargetRefineryId != refinery.Id || unit.PathGoalTile != dockTile)
         {
             h.TargetRefineryId = refinery.Id;
-            if (!UnitMover.AssignPath(unit, dockTile, map, pathfinder, milliPerTile, scratchWaypoints))
+            if (!UnitMover.AssignPath(unit, dockTile, knownMap, pathfinder, milliPerTile, scratchWaypoints))
             {
                 h.State = HarvesterFsmState.Idle;
             }
@@ -217,7 +218,7 @@ public static class HarvesterAgent
         Int2 unitTile,
         PlayerState owner,
         IReadOnlyList<BuildingEntity> buildings,
-        GridMap map,
+        PlayerMap knownMap,
         AStarPathfinder pathfinder,
         RulesDatabase rules,
         List<Int2> scratchWaypoints)
@@ -225,7 +226,7 @@ public static class HarvesterAgent
         if (FindOwnedRefineryById(unit.OwnerId, h.TargetRefineryId, buildings) is null)
         {
             // The refinery was lost mid-unload: take the cargo to another one, or idle with it if there is none.
-            TransitionToRefinery(unit, h, unitTile, buildings, map, pathfinder, rules.Sim.MilliPerTile, scratchWaypoints);
+            TransitionToRefinery(unit, h, unitTile, buildings, knownMap, pathfinder, rules.Sim.MilliPerTile, scratchWaypoints);
             return;
         }
 
@@ -240,8 +241,7 @@ public static class HarvesterAgent
         h.Cargo = 0;
         h.CompletedCycles++;
 
-        if (map.HasAnyOre() &&
-            TryStartMovingToNearestOre(unit, h, unitTile, map, pathfinder, rules.Sim.MilliPerTile, scratchWaypoints))
+        if (TryStartMovingToNearestOre(unit, h, unitTile, knownMap, pathfinder, rules.Sim.MilliPerTile, scratchWaypoints))
         {
             return;
         }
@@ -255,19 +255,19 @@ public static class HarvesterAgent
         HarvesterState h,
         Int2 unitTile,
         IReadOnlyList<BuildingEntity> buildings,
-        GridMap map,
+        PlayerMap knownMap,
         AStarPathfinder pathfinder,
         int milliPerTile,
         List<Int2> scratchWaypoints)
     {
-        if (TryStartMovingToNearestOre(unit, h, unitTile, map, pathfinder, milliPerTile, scratchWaypoints))
+        if (TryStartMovingToNearestOre(unit, h, unitTile, knownMap, pathfinder, milliPerTile, scratchWaypoints))
         {
             return;
         }
 
         if (h.Cargo > 0)
         {
-            TransitionToRefinery(unit, h, unitTile, buildings, map, pathfinder, milliPerTile, scratchWaypoints);
+            TransitionToRefinery(unit, h, unitTile, buildings, knownMap, pathfinder, milliPerTile, scratchWaypoints);
         }
         else
         {
@@ -281,12 +281,12 @@ public static class HarvesterAgent
         UnitEntity unit,
         HarvesterState h,
         Int2 unitTile,
-        GridMap map,
+        PlayerMap knownMap,
         AStarPathfinder pathfinder,
         int milliPerTile,
         List<Int2> scratchWaypoints)
     {
-        Int2? nearestOre = map.FindNearestOreTile(unitTile);
+        Int2? nearestOre = knownMap.FindNearestOreTile(unitTile);
         if (nearestOre is not { } oreTile)
         {
             return false;
@@ -301,7 +301,7 @@ public static class HarvesterAgent
             return true;
         }
 
-        if (!UnitMover.AssignPath(unit, oreTile, map, pathfinder, milliPerTile, scratchWaypoints))
+        if (!UnitMover.AssignPath(unit, oreTile, knownMap, pathfinder, milliPerTile, scratchWaypoints))
         {
             h.TargetOreTile = null;
             h.State = HarvesterFsmState.Idle;
@@ -316,7 +316,7 @@ public static class HarvesterAgent
         HarvesterState h,
         Int2 unitTile,
         IReadOnlyList<BuildingEntity> buildings,
-        GridMap map,
+        PlayerMap knownMap,
         AStarPathfinder pathfinder,
         int milliPerTile,
         List<Int2> scratchWaypoints)
@@ -332,7 +332,7 @@ public static class HarvesterAgent
         }
 
         h.TargetRefineryId = refinery.Id;
-        Int2 dockTile = ResolveDockTile(refinery, map);
+        Int2 dockTile = ResolveDockTile(refinery, knownMap);
         h.State = HarvesterFsmState.ReturningToRefinery;
 
         if (unit.Pos == MilliPos.FromTileCenter(dockTile, milliPerTile))
@@ -343,7 +343,7 @@ public static class HarvesterAgent
             return;
         }
 
-        if (!UnitMover.AssignPath(unit, dockTile, map, pathfinder, milliPerTile, scratchWaypoints))
+        if (!UnitMover.AssignPath(unit, dockTile, knownMap, pathfinder, milliPerTile, scratchWaypoints))
         {
             h.State = HarvesterFsmState.Idle;
         }
@@ -387,12 +387,12 @@ public static class HarvesterAgent
         return best;
     }
 
-    private static Int2 ResolveDockTile(BuildingEntity refinery, GridMap map)
+    private static Int2 ResolveDockTile(BuildingEntity refinery, PlayerMap knownMap)
     {
-        if (map.IsPassable(refinery.DockTile))
+        if (knownMap.IsPassable(refinery.DockTile))
         {
             return refinery.DockTile;
         }
-        return map.FindNearestPassableTile(refinery.DockTile) ?? refinery.DockTile;
+        return knownMap.FindNearestPassableTile(refinery.DockTile) ?? refinery.DockTile;
     }
 }

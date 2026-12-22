@@ -78,8 +78,51 @@ public static class VisionSystem
         {
             return true;
         }
-        Int2 tile = unit.Pos.ToTile(milliPerTile);
-        return unit.IsAirborne ? viewerGrid.IsAirspaceVisible(tile) : viewerGrid.IsVisible(tile);
+        return IsSpotVisible(viewerGrid, unit.Pos, unit.IsAirborne, milliPerTile);
+    }
+
+    public static bool IsSpotVisible(VisibilityGrid viewerGrid, MilliPos pos, bool isAirborne, int milliPerTile)
+    {
+        Int2 tile = pos.ToTile(milliPerTile);
+        return isAirborne ? viewerGrid.IsAirspaceVisible(tile) : viewerGrid.IsVisible(tile);
+    }
+
+    /// <summary>
+    /// Finds where a unit is, or where it was when it died this tick. False if it died earlier.
+    /// </summary>
+    /// <param name="unit">The unit if it is alive.</param>
+    internal static bool TryLocateUnit(
+        int unitId,
+        IReadOnlyList<UnitEntity> units,
+        IReadOnlyList<DestructionEventSnapshot> destroyed,
+        out MilliPos pos,
+        out bool isAirborne,
+        out UnitEntity? unit)
+    {
+        for (int i = 0; i < units.Count; i++)
+        {
+            if (units[i].Id == unitId)
+            {
+                unit = units[i];
+                pos = unit.Pos;
+                isAirborne = unit.IsAirborne;
+                return true;
+            }
+        }
+
+        unit = null;
+        for (int i = 0; i < destroyed.Count; i++)
+        {
+            if (destroyed[i].EntityId == unitId)
+            {
+                pos = destroyed[i].Pos;
+                isAirborne = destroyed[i].AltitudeMilli > 0;
+                return true;
+            }
+        }
+        pos = default;
+        isAirborne = false;
+        return false;
     }
 
     public static bool IsBuildingVisibleTo(int viewerPlayerId, VisibilityGrid viewerGrid, BuildingEntity building)

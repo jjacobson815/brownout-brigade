@@ -30,7 +30,7 @@
     "ap_shell": { "infantry": 40, "light": 100, "heavy": 85, "structure": 60, "aircraft": 100 },
     "rocket": { "infantry": 25, "light": 120, "heavy": 110, "structure": 75, "aircraft": 120 },
     "flak": { "infantry": 0, "light": 0, "heavy": 0, "structure": 0, "aircraft": 100 },
-    "bomb": { "infantry": 100, "light": 100, "heavy": 80, "structure": 100, "aircraft": 100 }
+    "bomb": { "infantry": 100, "light": 100, "heavy": 80, "structure": 60, "aircraft": 100 }
   },
   "buildings": {
     "conyard": {

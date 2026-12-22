@@ -105,4 +105,50 @@ public sealed class AntiAirTests
         }
         return dropped;
     }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void JetParkedOnAnyPad_CanBeReachedByGroundUnits(int pad)
+    {
+        var world = new SimWorld(TestRules.Load());
+        world.SpawnBuildingDirect(2, "airfield", new Int2(30, 30));
+        var jets = Enumerable.Range(0, 4).Select(_ => world.SpawnJet(2)).ToArray();
+        world.SpawnUnitDirect(1, "harvester", new Int2(32, 34)).Harvester!.IsHalted = true; // spotter
+        var tank = world.SpawnUnitDirect(1, "light_tank", new Int2(15, 31));
+        world.EnqueueCommand(new AttackTargetCommand(1, [tank.Id], jets[pad].Id));
+        world.RunUntil(() => jets[pad].IsDestroyed, 600);
+    }
+
+    [Fact]
+    public void RocketInfantry_WalkToTheShore_WhenAJetIsOverALake()
+    {
+        var world = new SimWorld(TestRules.Load());
+        for (int y = 20; y < 50; y++) for (int x = 20; x < 50; x++) world.Map.SetTerrainBlocked(new Int2(x, y), true);
+        var jet = world.SpawnUnitDirect(2, "bomber", new Int2(35, 35));
+        world.SpawnUnitDirect(1, "bomber", new Int2(33, 35)); // spotter
+        var soldier = world.SpawnUnitDirect(1, "rocket_infantry", new Int2(5, 35));
+        world.Execute(new AttackTargetCommand(1, [soldier.Id], jet.Id));
+        world.Run(60);
+        Assert.True(soldier.Pos.X > 7000);
+    }
+
+    [Fact]
+    public void UnreachableTarget_IsNotSearchedForEveryTick_ButIsReachedOnceTheWayOpens()
+    {
+        var world = new SimWorld(TestRules.Load());
+        for (int y = 0; y < 64; y++) world.Map.SetTerrainBlocked(new Int2(20, y), true);
+        var target = world.SpawnUnitDirect(2, "harvester", new Int2(24, 30));
+        world.SpawnUnitDirect(1, "harvester", new Int2(26, 33)).Harvester!.IsHalted = true; // spotter
+        var tank = world.SpawnUnitDirect(1, "light_tank", new Int2(10, 30));
+        world.Execute(new AttackTargetCommand(1, [tank.Id], target.Id));
+        Assert.True(tank.Combat!.RepathDelayTicks > 0);
+        world.Run(30);
+        Assert.Equal(target.Id, tank.Combat.TargetEntityId);
+
+        world.Map.SetTerrainBlocked(new Int2(20, 30), false);
+        world.RunUntil(() => target.Hp < target.MaxHp, 300);
+    }
 }

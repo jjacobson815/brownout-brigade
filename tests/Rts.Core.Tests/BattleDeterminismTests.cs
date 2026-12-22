@@ -7,9 +7,9 @@ namespace Rts.Core.Tests;
 
 public sealed class BattleDeterminismTests
 {
-    private const int BarracksId = 3;
-    private const int PowerPlantId = 2;
-    private const int PillboxId = 5;
+    private const int BarracksId = 5;
+    private const int PowerPlantId = 3;
+    private const int PillboxId = 4;
     private const int GunTurretId = 6;
 
     [Fact]

@@ -3,8 +3,10 @@ using Rts.Core.World;
 
 namespace Rts.Core.Units;
 
-/// <summary>A bomb going off, for effects. It says nothing about what was hit.</summary>
-public sealed record ExplosionEventSnapshot(int OwnerId, MilliPos Pos, int BlastRadiusMilli);
+/// <summary>A bomb going off, for effects.</summary>
+/// <param name="HurtPlayerIds">Players whose units or buildings were damaged. Always empty in a player's own snapshot.</param>
+public sealed record ExplosionEventSnapshot(
+    int OwnerId, MilliPos Pos, int BlastRadiusMilli, IReadOnlyList<int> HurtPlayerIds);
 
 /// <summary>
 /// Detonates bombs that reach the ground. The blast hurts everything on the ground around it, including the dropper's own
@@ -30,8 +32,9 @@ public static class BombSystem
                 continue;
             }
 
-            Detonate(bomb, units, buildings, milliPerTile);
-            tickExplosions.Add(new ExplosionEventSnapshot(bomb.OwnerId, bomb.ImpactPos, bomb.Def.BlastRadiusMilli));
+            var hurtPlayers = new List<int>();
+            Detonate(bomb, units, buildings, milliPerTile, hurtPlayers);
+            tickExplosions.Add(new ExplosionEventSnapshot(bomb.OwnerId, bomb.ImpactPos, bomb.Def.BlastRadiusMilli, hurtPlayers));
         }
         bombs.RemoveRange(remaining, bombs.Count - remaining);
     }
@@ -40,7 +43,8 @@ public static class BombSystem
         BombEntity bomb,
         IReadOnlyList<UnitEntity> units,
         IReadOnlyList<BuildingEntity> buildings,
-        int milliPerTile)
+        int milliPerTile,
+        List<int> hurtPlayers)
     {
         for (int i = 0; i < units.Count; i++)
         {
@@ -50,7 +54,9 @@ public static class BombSystem
                 continue;
             }
             int distance = IntMath.Max(0, unit.Pos.Distance(bomb.ImpactPos) - unit.Def.RadiusMilli);
-            unit.Hp = IntMath.Max(0, unit.Hp - bomb.Def.DamageAt(distance, unit.Def.ArmorType));
+            int damage = bomb.Def.DamageAt(distance, unit.Def.ArmorType);
+            unit.Hp = IntMath.Max(0, unit.Hp - damage);
+            NoteHurt(unit.OwnerId, damage, hurtPlayers);
         }
 
         for (int i = 0; i < buildings.Count; i++)
@@ -61,7 +67,17 @@ public static class BombSystem
                 continue;
             }
             int distance = building.NearestPointMilli(bomb.ImpactPos, milliPerTile).Distance(bomb.ImpactPos);
-            building.Hp = IntMath.Max(0, building.Hp - bomb.Def.DamageAt(distance, building.Def.ArmorType));
+            int damage = bomb.Def.DamageAt(distance, building.Def.ArmorType);
+            building.Hp = IntMath.Max(0, building.Hp - damage);
+            NoteHurt(building.OwnerId, damage, hurtPlayers);
+        }
+    }
+
+    private static void NoteHurt(int playerId, int damage, List<int> hurtPlayers)
+    {
+        if (damage > 0 && !hurtPlayers.Contains(playerId))
+        {
+            hurtPlayers.Add(playerId);
         }
     }
 }

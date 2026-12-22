@@ -104,12 +104,14 @@ public sealed record BombSnapshot(
     int AltitudeMilli);
 
 /// <summary>A unit or building that was destroyed this tick. Sold buildings are not reported.</summary>
+/// <param name="OriginTile">Corner tile of a building, or the tile a unit was on.</param>
 public sealed record DestructionEventSnapshot(
     int EntityId,
     int OwnerId,
     string DefId,
     bool IsBuilding,
     MilliPos Pos,
+    Int2 OriginTile,
     int AltitudeMilli,
     Heading Heading,
     Heading AimHeading);

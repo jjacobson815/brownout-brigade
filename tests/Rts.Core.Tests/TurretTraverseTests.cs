@@ -100,4 +100,25 @@ public sealed class TurretTraverseTests
         Assert.NotEqual(before, turned);
         Assert.NotEqual(turned, world.ComputeStateHash());
     }
+
+    /// <summary>Always swinging to whichever enemy is nearest would leave a slow turret going back and forth without firing.</summary>
+    [Fact]
+    public void Turret_StaysOnItsTarget_WhenEnemiesPassOnBothSides()
+    {
+        var world = new SimWorld(TestRules.Load());
+        var tank = world.SpawnUnitDirect(1, "heavy_tank", new Int2(30, 30));
+        for (int i = 0; i < 12; i++)
+        {
+            var miner = world.SpawnUnitDirect(2, "harvester", new Int2(i % 2 == 0 ? 28 : 32, 10 + i));
+            world.EnqueueCommand(new MoveUnitsCommand(2, [miner.Id], new Int2(i % 2 == 0 ? 28 : 32, 60)));
+        }
+        world.RunUntil(() => world.LastTickAttacks.Count > 0);
+        int shots = 0;
+        for (int i = 0; i < 200; i++)
+        {
+            world.Step();
+            shots += world.LastTickAttacks.Count(a => a.AttackerId == tank.Id);
+        }
+        Assert.InRange(shots, 4, 5); // one every 40 ticks
+    }
 }

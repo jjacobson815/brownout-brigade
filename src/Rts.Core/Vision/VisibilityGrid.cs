@@ -79,6 +79,22 @@ public sealed class VisibilityGrid
         return false;
     }
 
+    /// <summary>Returns true if every tile of the footprint is on the map and currently visible.</summary>
+    public bool IsWholeFootprintVisible(Int2 originTile, Int2 footprint)
+    {
+        for (int dy = 0; dy < footprint.Y; dy++)
+        {
+            for (int dx = 0; dx < footprint.X; dx++)
+            {
+                if (!IsVisible(new Int2(originTile.X + dx, originTile.Y + dy)))
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     /// <summary>
     /// Looks up a remembered enemy building by ID in O(log N) without allocations.
     /// </summary>
@@ -106,6 +122,12 @@ public sealed class VisibilityGrid
             copy[i] = (VisibilityState)_states[i];
         }
         return copy;
+    }
+
+    internal void Clear()
+    {
+        Array.Clear(_states);
+        _rememberedBuildings.Clear();
     }
 
     internal void DemoteVisibleToExplored()

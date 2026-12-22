@@ -14,28 +14,38 @@ public static class AircraftSystem
 {
     /// <summary>
     /// Sends jets to bomb one spot or target. Parked jets leave one after another so they arrive in line, and finish
-    /// rearming first. A jet already in the air breaks off what it was doing.
+    /// rearming first. A jet already in the air breaks off what it was doing, unless it is told the same thing again.
     /// </summary>
     public static void AssignStrike(IReadOnlyList<UnitEntity> jets, StrikeOrder strike)
     {
-        int departures = 0;
+        // Jets already waiting to leave keep their place in line, however often the order changes.
+        int nextDelay = 0;
+        for (int i = 0; i < jets.Count; i++)
+        {
+            if (jets[i].Aircraft is { Phase: AircraftPhase.Parked, Strike: not null } waiting)
+            {
+                nextDelay = IntMath.Max(nextDelay, waiting.LaunchDelayTicks + jets[i].Def.Aircraft!.TakeoffIntervalTicks);
+            }
+        }
+
         for (int i = 0; i < jets.Count; i++)
         {
             var jet = jets[i];
-            if (jet.Aircraft is not { } air)
+            if (jet.Aircraft is not { } air || (air.Strike is { } current && current.IsSameOrderAs(strike)))
             {
                 continue;
             }
 
-            air.Strike = strike;
-            if (air.Phase == AircraftPhase.Parked)
+            if (air.Phase == AircraftPhase.Parked && air.Strike is null)
             {
-                air.LaunchDelayTicks = departures++ * jet.Def.Aircraft!.TakeoffIntervalTicks;
+                air.LaunchDelayTicks = nextDelay;
+                nextDelay += jet.Def.Aircraft!.TakeoffIntervalTicks;
             }
             else if (air.Phase == AircraftPhase.BombRun)
             {
                 air.Phase = AircraftPhase.Inbound;
             }
+            air.Strike = strike;
         }
     }
 
@@ -59,6 +69,7 @@ public static class AircraftSystem
         }
         air.Phase = AircraftPhase.Parked;
         air.AltitudeMilli = air.PrevAltitudeMilli = 0;
+        air.SpeedMilli = 0;
         jet.Pos = jet.PrevPos = air.HomePos;
         return true;
     }
@@ -115,13 +126,28 @@ public static class AircraftSystem
         return count;
     }
 
+    /// <summary>
+    /// True while a jet of the player is without a pad. New jets wait for it to get one first, as it cannot stay up forever.
+    /// </summary>
+    public static bool HasHomelessJet(int playerId, IReadOnlyList<UnitEntity> units, IReadOnlyList<BuildingEntity> buildings)
+    {
+        for (int i = 0; i < units.Count; i++)
+        {
+            if (!units[i].IsDestroyed && units[i].OwnerId == playerId && units[i].Aircraft is { } air &&
+                !HasUsableHome(air, playerId, buildings))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static void Step(
         IReadOnlyList<UnitEntity> units,
         IReadOnlyList<BuildingEntity> buildings,
-        IReadOnlyDictionary<int, VisibilityGrid> visibilityByPlayer,
         int milliPerTile,
         int currentTick,
-        Func<int> allocateEntityId,
+        Func<int, int> allocateEntityId,
         List<BombEntity> bombs)
     {
         for (int i = 0; i < units.Count; i++)
@@ -137,7 +163,10 @@ public static class AircraftSystem
             {
                 continue;
             }
-            UpdateStrike(jet, air, units, visibilityByPlayer[jet.OwnerId], milliPerTile);
+            if (air.BombCooldownTicks > 0)
+            {
+                air.BombCooldownTicks--;
+            }
 
             switch (air.Phase)
             {
@@ -171,17 +200,11 @@ public static class AircraftSystem
         IReadOnlyList<UnitEntity> units,
         int milliPerTile)
     {
-        if (air.HomeAirfieldId is { } homeId)
+        if (HasUsableHome(air, jet.OwnerId, buildings))
         {
-            for (int i = 0; i < buildings.Count; i++)
-            {
-                if (buildings[i].Id == homeId && IsUsableAirfield(buildings[i], jet.OwnerId))
-                {
-                    return;
-                }
-            }
-            air.HomeAirfieldId = null;
+            return;
         }
+        air.HomeAirfieldId = null;
 
         BuildingEntity? nearest = null;
         long nearestDistSq = long.MaxValue;
@@ -214,81 +237,79 @@ public static class AircraftSystem
     }
 
     /// <summary>
-    /// Follows the target using only what the jet's owner knows. A unit that slips into fog is bombed where it was last seen;
-    /// a target seen to be gone, or a jet that has taken off, ends the strike.
+    /// Follows each strike's target, using only what the jet's owner can see once everything has moved. A unit that slips into
+    /// fog is bombed where it was last seen; a target seen to be gone, or a jet that has taken off, ends the strike.
     /// </summary>
-    private static void UpdateStrike(
-        UnitEntity jet,
-        AircraftState air,
+    /// <param name="destroyed">Everything that died this tick.</param>
+    public static void TrackTargets(
         IReadOnlyList<UnitEntity> units,
-        VisibilityGrid ownerGrid,
+        IReadOnlyList<DestructionEventSnapshot> destroyed,
+        IReadOnlyDictionary<int, VisibilityGrid> visibilityByPlayer,
         int milliPerTile)
     {
-        if (air.Strike is not { TargetId: { } targetId } strike || air.Phase == AircraftPhase.BombRun)
-        {
-            return;
-        }
-
-        if (strike.TargetIsBuilding)
-        {
-            // Memory covers buildings in view too, and drops one only once its spot has been seen empty.
-            if (!ownerGrid.TryGetRememberedBuilding(targetId, out _))
-            {
-                CancelStrike(air);
-            }
-            return;
-        }
-
-        UnitEntity? target = null;
         for (int i = 0; i < units.Count; i++)
         {
-            if (units[i].Id == targetId && !units[i].IsDestroyed)
+            var jet = units[i];
+            if (jet.Aircraft is not { Strike: { TargetId: { } targetId } strike } air || air.Phase == AircraftPhase.BombRun)
             {
-                target = units[i];
-                break;
+                continue;
+            }
+
+            var ownerGrid = visibilityByPlayer[jet.OwnerId];
+            if (strike.TargetIsBuilding)
+            {
+                // Memory covers buildings in view too, and drops one only once its spot has been seen empty.
+                if (!ownerGrid.TryGetRememberedBuilding(targetId, out _))
+                {
+                    CancelStrike(air);
+                }
+                continue;
+            }
+
+            if (VisionSystem.TryLocateUnit(targetId, units, destroyed, out var pos, out bool isAirborne, out var target) &&
+                VisionSystem.IsSpotVisible(ownerGrid, pos, isAirborne, milliPerTile))
+            {
+                if (target is null || isAirborne)
+                {
+                    CancelStrike(air);
+                }
+                else
+                {
+                    air.Strike = Follow(jet, air, strike, pos);
+                }
+            }
+            else if (!strike.IsTargetLost)
+            {
+                air.Strike = strike with { Aim = strike.TargetPos, IsTargetLost = true };
             }
         }
-
-        if (target is not null && VisionSystem.IsUnitVisibleTo(jet.OwnerId, ownerGrid, target, milliPerTile))
-        {
-            if (target.IsAirborne)
-            {
-                CancelStrike(air);
-                return;
-            }
-            air.Strike = strike with
-            {
-                TargetPos = target.Pos,
-                Aim = LeadTarget(jet, strike, target.Pos),
-                IsTargetLost = false
-            };
-            return;
-        }
-
-        if (strike.IsTargetLost)
-        {
-            return;
-        }
-        if (target is null && ownerGrid.IsVisible(strike.TargetPos.ToTile(milliPerTile)))
-        {
-            CancelStrike(air); // destroyed in plain sight
-            return;
-        }
-        air.Strike = strike with { Aim = strike.TargetPos, IsTargetLost = true };
     }
 
-    private static MilliPos LeadTarget(UnitEntity jet, StrikeOrder strike, MilliPos targetPos)
+    /// <summary>
+    /// Aims ahead of a moving target. One that keeps doubling back would throw a long lead off forever, so the lead shrinks
+    /// away when the jet has been close for a while without getting lined up.
+    /// </summary>
+    private static StrikeOrder Follow(UnitEntity jet, AircraftState air, StrikeOrder strike, MilliPos targetPos)
     {
         const int maxApproachTicks = 40;
+        const int patienceTicks = 200;
 
-        if (strike.IsTargetLost)
+        int approachTicks = jet.Pos.Distance(targetPos) / jet.Def.SpeedMilliPerTick;
+        int chaseTicks = strike.ChaseTicks;
+        if (air.Phase == AircraftPhase.Inbound && approachTicks < maxApproachTicks && chaseTicks < patienceTicks)
         {
-            return targetPos; // just spotted again, so its movement is unknown
+            chaseTicks++;
         }
-        int approachTicks = IntMath.Min(maxApproachTicks, jet.Pos.Distance(targetPos) / jet.Def.SpeedMilliPerTick);
-        int ticks = approachTicks + jet.Def.Bomb!.FallTicks;
-        MilliPos step = targetPos - strike.TargetPos;
-        return new MilliPos(targetPos.X + step.X * ticks, targetPos.Y + step.Y * ticks);
+
+        MilliPos aim = targetPos;
+        if (!strike.IsTargetLost) // else just spotted again, so its movement is unknown
+        {
+            int leadTicks = (IntMath.Min(maxApproachTicks, approachTicks) + jet.Def.Bomb!.FallTicks) *
+                            (patienceTicks - chaseTicks) / patienceTicks;
+            MilliPos step = targetPos - strike.TargetPos;
+            aim = new MilliPos(targetPos.X + step.X * leadTicks, targetPos.Y + step.Y * leadTicks);
+        }
+        return strike with { TargetPos = targetPos, Aim = aim, IsTargetLost = false, ChaseTicks = chaseTicks };
     }
 
     private static void StepParked(UnitEntity jet, AircraftState air)
@@ -352,7 +373,7 @@ public static class AircraftSystem
 
     /// <summary>Normal flight: to a strike, home, or in circles when there is no home.</summary>
     private static void StepCruise(
-        UnitEntity jet, AircraftState air, int currentTick, Func<int> allocateEntityId, List<BombEntity> bombs)
+        UnitEntity jet, AircraftState air, int currentTick, Func<int, int> allocateEntityId, List<BombEntity> bombs)
     {
         var def = jet.Def.Aircraft!;
         int speed = jet.Def.SpeedMilliPerTick;
@@ -366,7 +387,6 @@ public static class AircraftSystem
                 if (IsLinedUp(jet, air, aim))
                 {
                     air.Phase = AircraftPhase.BombRun;
-                    air.BombCooldownTicks = 0;
                     StepBombRun(jet, air, currentTick, allocateEntityId, bombs);
                     return;
                 }
@@ -448,18 +468,18 @@ public static class AircraftSystem
     }
 
     private static void StepBombRun(
-        UnitEntity jet, AircraftState air, int currentTick, Func<int> allocateEntityId, List<BombEntity> bombs)
+        UnitEntity jet, AircraftState air, int currentTick, Func<int, int> allocateEntityId, List<BombEntity> bombs)
     {
         var bomb = jet.Def.Bomb!;
         Fly(jet, air, jet.Heading, air.SpeedMilli);
 
-        if (air.BombCooldownTicks > 0 && --air.BombCooldownTicks > 0)
+        if (air.BombCooldownTicks > 0)
         {
             return;
         }
 
         bombs.Add(new BombEntity(
-            allocateEntityId(), jet.OwnerId, bomb, jet.Pos, jet.Heading.Advance(jet.Pos, bomb.ThrowMilli),
+            allocateEntityId(jet.OwnerId), jet.OwnerId, bomb, jet.Pos, jet.Heading.Advance(jet.Pos, bomb.ThrowMilli),
             air.AltitudeMilli, currentTick));
         air.Ammo--;
         air.BombCooldownTicks = bomb.ReleaseIntervalTicks;
@@ -469,13 +489,21 @@ public static class AircraftSystem
         }
     }
 
+    /// <summary>
+    /// Close enough to brake for the pad. One that lies beside or behind the jet counts from as far as a turn takes: it may be
+    /// inside the turning circle, and the jet would then fly around it forever.
+    /// </summary>
     private static bool IsWithinLandingRange(UnitEntity jet, AircraftState air)
     {
         const int margin = 800;
 
-        int brake = BrakeMilliPerTick(jet);
-        long stopDistance = (long)air.SpeedMilli * air.SpeedMilli / (2 * brake);
-        return jet.Pos.Distance(air.HomePos) <= stopDistance + margin;
+        long range = (long)air.SpeedMilli * air.SpeedMilli / (2 * BrakeMilliPerTick(jet)) + margin;
+        MilliPos toPad = air.HomePos - jet.Pos;
+        if (jet.Heading.Along(toPad.X, toPad.Y) <= air.SpeedMilli)
+        {
+            range = System.Math.Max(range, Heading.TurnRadiusMilli(air.SpeedMilli, jet.Def.Aircraft!.TurnRate) + air.SpeedMilli);
+        }
+        return jet.Pos.Distance(air.HomePos) <= range;
     }
 
     private static int BrakeMilliPerTick(UnitEntity jet) => jet.Def.Aircraft!.AccelMilliPerTick * 2;
@@ -536,9 +564,12 @@ public static class AircraftSystem
     /// <summary>False when the reserved pad moved to another airfield while landing.</summary>
     private static bool IsPadInReach(UnitEntity jet, AircraftState air)
     {
+        const int slack = 1600;
+
         int speed = jet.Def.SpeedMilliPerTick;
-        long reach = (long)speed * speed / BrakeMilliPerTick(jet) + 1000;
-        return jet.Pos.Distance(air.HomePos) <= reach;
+        long landingRange = System.Math.Max(
+            (long)speed * speed / (2 * BrakeMilliPerTick(jet)), Heading.TurnRadiusMilli(speed, jet.Def.Aircraft!.TurnRate));
+        return jet.Pos.Distance(air.HomePos) <= landingRange + slack;
     }
 
     private static void Fly(UnitEntity jet, AircraftState air, Heading desired, int targetSpeed)
@@ -554,6 +585,18 @@ public static class AircraftSystem
 
     private static bool IsUsableAirfield(BuildingEntity building, int playerId) =>
         !building.IsDestroyed && building.OwnerId == playerId && building.Def.IsAirfield;
+
+    private static bool HasUsableHome(AircraftState air, int playerId, IReadOnlyList<BuildingEntity> buildings)
+    {
+        for (int i = 0; i < buildings.Count; i++)
+        {
+            if (buildings[i].Id == air.HomeAirfieldId && IsUsableAirfield(buildings[i], playerId))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
     private static bool TryReservePad(
         UnitEntity jet, AircraftState air, BuildingEntity airfield, IReadOnlyList<UnitEntity> units, int milliPerTile)

@@ -1,4 +1,5 @@
 using Rts.Core.Math;
+using Rts.Core.Vision;
 using Rts.Core.World;
 
 namespace Rts.Core.Units;
@@ -11,7 +12,7 @@ public static class UnitMover
     public static bool AssignPath(
         UnitEntity unit,
         Int2 goalTile,
-        GridMap map,
+        IPassabilityMap map,
         AStarPathfinder pathfinder,
         int milliPerTile,
         List<Int2> scratchWaypoints,
@@ -28,16 +29,18 @@ public static class UnitMover
         return true;
     }
 
+    /// <param name="map">The real ground, which decides whether a step can be taken.</param>
+    /// <param name="knownMap">The ground as the unit's owner knows it, which decides where the unit tries to go.</param>
     public static void StepUnit(
         UnitEntity unit,
         GridMap map,
+        PlayerMap knownMap,
         AStarPathfinder pathfinder,
         int milliPerTile,
         List<Int2> scratchWaypoints,
         IReadOnlyList<UnitEntity>? allUnits = null,
         SpatialHash? spatialHash = null,
         List<UnitEntity>? scratchNeighbors = null,
-        FlowFieldCache? flowFieldCache = null,
         int currentTick = 0)
     {
         if (unit.IsDestroyed || !unit.HasPath || unit.Def.SpeedMilliPerTick <= 0)
@@ -45,9 +48,9 @@ public static class UnitMover
             return;
         }
 
-        if (unit.FlowGoalTile is { } flowGoal && flowFieldCache is not null)
+        if (unit.FlowGoalTile is { } flowGoal)
         {
-            StepFlowUnit(unit, flowGoal, map, flowFieldCache, currentTick, milliPerTile, allUnits, spatialHash, scratchNeighbors);
+            StepFlowUnit(unit, flowGoal, map, knownMap, currentTick, milliPerTile, allUnits, spatialHash, scratchNeighbors);
             return;
         }
 
@@ -67,11 +70,15 @@ public static class UnitMover
             if (!IsStepValid(curTile, nextTile, map))
             {
                 if (unit.PathGoalTile is { } goal &&
-                    pathfinder.TryFindPath(map, curTile, goal, scratchWaypoints, unit.PathAdjacentToBlockedGoal) &&
+                    pathfinder.TryFindPath(knownMap, curTile, goal, scratchWaypoints, unit.PathAdjacentToBlockedGoal) &&
                     scratchWaypoints.Count > 0)
                 {
                     unit.SetPath(scratchWaypoints, goal, unit.PathAdjacentToBlockedGoal);
                     nextTile = unit.Waypoints[0];
+                    if (!IsStepValid(curTile, nextTile, map))
+                    {
+                        break; // Something was built here this tick. The owner sees it by the next one.
+                    }
                 }
                 else
                 {
@@ -134,7 +141,7 @@ public static class UnitMover
         UnitEntity unit,
         Int2 goalTile,
         GridMap map,
-        FlowFieldCache flowFieldCache,
+        PlayerMap knownMap,
         int currentTick,
         int milliPerTile,
         IReadOnlyList<UnitEntity>? allUnits,
@@ -146,9 +153,9 @@ public static class UnitMover
         const int sidestepIntervalTicks = 8;
         const int maxStuckTimeoutTicks = 180;
 
-        if (!map.IsPassable(goalTile))
+        if (!knownMap.IsPassable(goalTile))
         {
-            if (map.FindNearestPassableTile(goalTile) is not { } relocated)
+            if (knownMap.FindNearestPassableTile(goalTile) is not { } relocated)
             {
                 unit.ClearPath();
                 return;
@@ -158,7 +165,7 @@ public static class UnitMover
             unit.PathGoalTile = relocated;
         }
 
-        FlowField field = flowFieldCache.GetOrBuild(map, goalTile, currentTick);
+        FlowField field = knownMap.FlowFields.GetOrBuild(knownMap, goalTile, currentTick);
         Int2 curTile = unit.Pos.ToTile(milliPerTile);
         int speed = unit.Def.SpeedMilliPerTick;
         MilliPos goalCenter = MilliPos.FromTileCenter(goalTile, milliPerTile);
@@ -239,7 +246,7 @@ public static class UnitMover
         Int2 nextTile = curTile + dir;
         if (unit.StuckTicks >= sidestepIntervalTicks &&
             ((unit.StuckTicks / sidestepIntervalTicks) & 1) == 1 &&
-            field.TryGetAlternateStep(curTile, nextTile, map, out Int2 altTile))
+            field.TryGetAlternateStep(curTile, nextTile, knownMap, out Int2 altTile))
         {
             nextTile = altTile;
         }

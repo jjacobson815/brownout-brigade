@@ -56,8 +56,23 @@ public sealed class CombatState
     /// <summary>True while pursuing a target's last-known tile after losing direct vision.</summary>
     public bool IsPursuingLastKnownTile { get; internal set; }
 
+    /// <summary>Whether the owner could see the ordered target when the last tick ended, alive or dying.</summary>
+    internal bool IsTargetInSight { get; set; }
+
+    /// <summary>
+    /// Enemy a turret picked for itself. It stays on that one, because swinging to whichever is nearest each tick could keep
+    /// it from ever firing.
+    /// </summary>
+    internal int? AutoTargetId { get; set; }
+
+    /// <summary>Ticks before looking for a path again after finding none, since a failed search covers the whole map.</summary>
+    internal int RepathDelayTicks { get; set; }
+
     internal void ClearOrders()
     {
+        IsTargetInSight = false;
+        AutoTargetId = null;
+        RepathDelayTicks = 0;
         TargetEntityId = null;
         AttackMoveGoal = null;
         IsAttackMovePaused = false;

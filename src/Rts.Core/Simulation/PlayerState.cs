@@ -24,6 +24,9 @@ public sealed class PlayerState
     internal bool HasOwnedBuilding { get; set; }
     internal bool HasOwnedUnit { get; set; }
 
+    /// <summary>How many entity IDs this player has used up.</summary>
+    internal int EntitiesCreated { get; set; }
+
     public bool IsLowPower => PowerConsumed > PowerProduced;
 
     public PlayerState(int playerId, int startingCredits)

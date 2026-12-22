@@ -15,6 +15,7 @@ public sealed class SimWorld
     private readonly Dictionary<int, PlayerState> _players = new();
     private readonly List<PlayerState> _orderedPlayers = new();
     private readonly Dictionary<int, VisibilityGrid> _visibilityByPlayer = new();
+    private readonly Dictionary<int, PlayerMap> _mapByPlayer = new();
     private readonly List<BuildingEntity> _buildings = new();
     private readonly List<UnitEntity> _units = new();
     private readonly List<ISimCommand> _tickCommands = new();
@@ -24,20 +25,19 @@ public sealed class SimWorld
     private readonly List<AttackEventSnapshot> _lastTickAttacks = new();
     private readonly List<ExplosionEventSnapshot> _lastTickExplosions = new();
     private readonly List<DestructionEventSnapshot> _lastTickDestructions = new();
-    private readonly Func<int> _allocateEntityId;
+    private readonly Func<int, int> _allocateEntityId;
     private readonly AStarPathfinder _pathfinder = new();
-    private readonly FlowFieldCache _flowFieldCache = new();
     private readonly SpatialHash _spatialHash;
-    private int _nextEntityId = 1;
     private long _commandsProcessedCount;
     private bool _visionDirty = true;
+    private bool _hasStepped;
     private int _lastVisionTopologyVersion = -1;
+    private int _lastVisionOreVersion = -1;
 
     public RulesDatabase Rules { get; }
     public SimRng Rng { get; }
     public GridMap Map { get; }
     public AStarPathfinder Pathfinder => _pathfinder;
-    public FlowFieldCache FlowFieldCache => _flowFieldCache;
     public SpatialHash SpatialHash => _spatialHash;
     public CommandQueue CommandQueue { get; } = new();
     public int CurrentTick { get; private set; }
@@ -66,6 +66,7 @@ public sealed class SimWorld
             _players[id] = player;
             _orderedPlayers.Add(player);
             _visibilityByPlayer[id] = new VisibilityGrid(mapWidth, mapHeight);
+            _mapByPlayer[id] = new PlayerMap(Map);
         }
     }
 
@@ -79,24 +80,58 @@ public sealed class SimWorld
         return grid;
     }
 
+    /// <summary>The ground as a player knows it.</summary>
+    public PlayerMap GetPlayerMap(int playerId)
+    {
+        EnsureVisionCurrent();
+        if (!_mapByPlayer.TryGetValue(playerId, out var map))
+        {
+            throw new KeyNotFoundException($"Unknown player ID {playerId}.");
+        }
+        return map;
+    }
+
     private void EnsureVisionCurrent()
     {
-        if (_visionDirty || _lastVisionTopologyVersion != Map.TopologyVersion)
+        if (!_visionDirty && _lastVisionTopologyVersion == Map.TopologyVersion && _lastVisionOreVersion == Map.OreLayoutVersion)
         {
-            RefreshVision();
+            return;
         }
+
+        if (!_hasStepped)
+        {
+            // Looking at a map that is still being set up must not leave memories behind, or merely asking for a snapshot
+            // would change the match.
+            for (int i = 0; i < _orderedPlayers.Count; i++)
+            {
+                _visibilityByPlayer[_orderedPlayers[i].PlayerId].Clear();
+                _mapByPlayer[_orderedPlayers[i].PlayerId].Clear();
+            }
+        }
+        RefreshVision();
     }
 
     private void RefreshVision()
     {
         VisionSystem.UpdateAll(_orderedPlayers, _visibilityByPlayer, _units, _buildings, Map, Rules.Sim.MilliPerTile);
+        for (int i = 0; i < _orderedPlayers.Count; i++)
+        {
+            int id = _orderedPlayers[i].PlayerId;
+            _mapByPlayer[id].Update(id, _visibilityByPlayer[id], _buildings);
+        }
         _visionDirty = false;
         _lastVisionTopologyVersion = Map.TopologyVersion;
+        _lastVisionOreVersion = Map.OreLayoutVersion;
     }
 
-    public int AllocateEntityId()
+    /// <summary>
+    /// IDs are unique, but each player's come from a sequence of their own. With a shared one, the gaps between a player's
+    /// IDs would count what everyone else is building.
+    /// </summary>
+    public int AllocateEntityId(int playerId)
     {
-        return _nextEntityId++;
+        var player = GetPlayer(playerId);
+        return player.EntitiesCreated++ * _orderedPlayers.Count + _orderedPlayers.IndexOf(player) + 1;
     }
 
     public PlayerState GetPlayer(int playerId)
@@ -140,7 +175,7 @@ public sealed class SimWorld
             throw new InvalidOperationException($"Cannot spawn building '{defId}' at {originTile}: footprint is blocked.");
         }
 
-        int id = AllocateEntityId();
+        int id = AllocateEntityId(playerId);
         var building = new BuildingEntity(id, player.PlayerId, defId, def, originTile);
         _buildings.Add(building);
         player.HasOwnedBuilding = true;
@@ -171,7 +206,7 @@ public sealed class SimWorld
         Int2 spawnTile = def.Aircraft is not null || Map.IsPassable(tile) ? tile : (Map.FindNearestPassableTile(tile) ?? tile);
         var pos = MilliPos.FromTileCenter(spawnTile, Rules.Sim.MilliPerTile);
 
-        int id = AllocateEntityId();
+        int id = AllocateEntityId(playerId);
         var unit = new UnitEntity(id, player.PlayerId, defId, def, pos);
         if (unit.Aircraft is not null && airfield is not null)
         {
@@ -184,7 +219,8 @@ public sealed class SimWorld
     }
 
     /// <summary>
-    /// Pure read-only validation for placing a ready building on the map.
+    /// Pure read-only validation for placing a ready building on the map. The whole site must be in view, so a refusal never
+    /// gives away something hidden.
     /// </summary>
     public bool CanPlaceBuilding(int playerId, string defId, Int2 originTile)
     {
@@ -204,7 +240,8 @@ public sealed class SimWorld
             return false;
         }
 
-        if (!Map.IsFootprintClear(originTile, def.Footprint))
+        if (!GetVisibility(playerId).IsWholeFootprintVisible(originTile, def.Footprint) ||
+            !Map.IsFootprintClear(originTile, def.Footprint))
         {
             return false;
         }
@@ -252,6 +289,7 @@ public sealed class SimWorld
         _lastTickDestructions.Clear();
 
         EnsureVisionCurrent();
+        _hasStepped = true;
 
         _tickCommands.Clear();
         CommandQueue.DrainInto(_tickCommands);
@@ -294,7 +332,8 @@ public sealed class SimWorld
 
             if (unit.Harvester is not null && TryGetPlayer(unit.OwnerId, out var owner) && owner is not null)
             {
-                HarvesterAgent.Step(unit, owner, _buildings, Map, _pathfinder, Rules, _scratchWaypoints);
+                HarvesterAgent.Step(
+                    unit, owner, _buildings, Map, _mapByPlayer[unit.OwnerId], _pathfinder, Rules, _scratchWaypoints);
             }
         }
 
@@ -302,11 +341,11 @@ public sealed class SimWorld
 
         _spatialHash.Rebuild(_units);
 
-        CombatSystem.StepCombat(
-            _units, _buildings, Map, _pathfinder, Rules, _scratchWaypoints, _lastTickAttacks,
-            _spatialHash, _scratchNeighbors, _visibilityByPlayer);
-
         int milliPerTile = Rules.Sim.MilliPerTile;
+        CombatSystem.StepCombat(
+            _units, _buildings, _mapByPlayer, _visibilityByPlayer, _pathfinder, milliPerTile, _scratchWaypoints,
+            _lastTickAttacks, _spatialHash, _scratchNeighbors);
+
         for (int i = 0; i < _orderedPlayers.Count; i++)
         {
             var player = _orderedPlayers[i];
@@ -318,13 +357,12 @@ public sealed class SimWorld
         for (int i = 0; i < _units.Count; i++)
         {
             UnitMover.StepUnit(
-                _units[i], Map, _pathfinder, milliPerTile, _scratchWaypoints,
-                _units, _spatialHash, _scratchNeighbors, _flowFieldCache, CurrentTick);
+                _units[i], Map, _mapByPlayer[_units[i].OwnerId], _pathfinder, milliPerTile, _scratchWaypoints,
+                _units, _spatialHash, _scratchNeighbors, CurrentTick);
             UnitMover.UpdateHeading(_units[i]);
         }
 
-        AircraftSystem.Step(
-            _units, _buildings, _visibilityByPlayer, milliPerTile, CurrentTick, _allocateEntityId, _bombs);
+        AircraftSystem.Step(_units, _buildings, milliPerTile, CurrentTick, _allocateEntityId, _bombs);
         BombSystem.Step(_bombs, _units, _buildings, milliPerTile, CurrentTick, _lastTickExplosions);
 
         UnitMover.ResolveCollisions(_units, Map, milliPerTile, _spatialHash, _scratchNeighbors);
@@ -338,6 +376,8 @@ public sealed class SimWorld
         }
 
         RefreshVision();
+        CombatSystem.TrackTargets(_units, _lastTickDestructions, _visibilityByPlayer, Map, milliPerTile);
+        AircraftSystem.TrackTargets(_units, _lastTickDestructions, _visibilityByPlayer, milliPerTile);
 
         CurrentTick++;
     }
@@ -347,7 +387,7 @@ public sealed class SimWorld
         if (producer.Def.IsAirfield)
         {
             var airfield = AircraftSystem.FindAirfieldWithFreePad(playerId, producer, _buildings, _units);
-            if (airfield is null)
+            if (airfield is null || AircraftSystem.HasHomelessJet(playerId, _units, _buildings))
             {
                 return false;
             }
@@ -361,7 +401,7 @@ public sealed class SimWorld
         if (producer.RallyPoint is { } rallyPoint)
         {
             CombatSystem.SendToRallyPoint(
-                unit, rallyPoint, _units, Map, _pathfinder, Rules.Sim.MilliPerTile, _scratchWaypoints);
+                unit, rallyPoint, _units, _mapByPlayer[playerId], _visibilityByPlayer[playerId], _pathfinder, Rules.Sim.MilliPerTile, _scratchWaypoints);
         }
         return true;
     }
@@ -374,8 +414,8 @@ public sealed class SimWorld
             if (u.IsDestroyed)
             {
                 _lastTickDestructions.Add(new DestructionEventSnapshot(
-                    u.Id, u.OwnerId, u.DefId, IsBuilding: false, u.Pos, u.Aircraft?.AltitudeMilli ?? 0,
-                    u.Heading, u.Combat?.AimHeading ?? u.Heading));
+                    u.Id, u.OwnerId, u.DefId, IsBuilding: false, u.Pos, u.Pos.ToTile(Rules.Sim.MilliPerTile),
+                    u.Aircraft?.AltitudeMilli ?? 0, u.Heading, u.Combat?.AimHeading ?? u.Heading));
                 _units.RemoveAt(i);
             }
         }
@@ -389,8 +429,8 @@ public sealed class SimWorld
                 if (!b.IsSold)
                 {
                     _lastTickDestructions.Add(new DestructionEventSnapshot(
-                        b.Id, b.OwnerId, b.DefId, IsBuilding: true, b.CenterPos(Rules.Sim.MilliPerTile), 0,
-                        Heading.South, b.AimHeading));
+                        b.Id, b.OwnerId, b.DefId, IsBuilding: true, b.CenterPos(Rules.Sim.MilliPerTile), b.OriginTile,
+                        0, Heading.South, b.AimHeading));
                 }
                 Map.ClearBuildingOccupancy(b.Id, b.OriginTile, b.Def.Footprint);
                 _buildings.RemoveAt(i);
@@ -436,13 +476,13 @@ public sealed class SimWorld
             case MoveUnitsCommand m:
                 CombatSystem.IssueMoveOrder(
                     m.PlayerId, m.UnitIds, m.TargetTile, attackMove: false,
-                    _units, Map, _pathfinder, Rules.Sim.MilliPerTile, _scratchWaypoints);
+                    _units, _mapByPlayer[player.PlayerId], _pathfinder, Rules.Sim.MilliPerTile, _scratchWaypoints);
                 break;
 
             case AttackMoveCommand am:
                 CombatSystem.IssueMoveOrder(
                     am.PlayerId, am.UnitIds, am.TargetTile, attackMove: true,
-                    _units, Map, _pathfinder, Rules.Sim.MilliPerTile, _scratchWaypoints);
+                    _units, _mapByPlayer[player.PlayerId], _pathfinder, Rules.Sim.MilliPerTile, _scratchWaypoints);
                 break;
 
             case AirStrikeCommand strike:
@@ -628,6 +668,7 @@ public sealed class SimWorld
         _ = GetPlayer(viewerPlayerId);
         EnsureVisionCurrent();
         var viewerGrid = _visibilityByPlayer[viewerPlayerId];
+        var viewerMap = _mapByPlayer[viewerPlayerId];
         int milliPerTile = Rules.Sim.MilliPerTile;
 
         var playerSnapshots = new List<PlayerSnapshot>(_orderedPlayers.Count);
@@ -740,11 +781,7 @@ public sealed class SimWorld
             for (int x = 0; x < Map.Width; x++)
             {
                 var tile = new Int2(x, y);
-                if (!viewerGrid.IsExplored(tile))
-                {
-                    continue;
-                }
-                int amount = Map.GetOre(tile);
+                int amount = viewerMap.GetOre(tile);
                 if (amount > 0)
                 {
                     oreTiles.Add(new OreTileSnapshot(tile, amount, Map.MaxOrePerTile));
@@ -787,10 +824,15 @@ public sealed class SimWorld
             }
         }
 
-        var visibleExplosions = _lastTickExplosions.FindAll(e =>
-            e.OwnerId == viewerPlayerId || viewerGrid.IsAirspaceVisible(e.Pos.ToTile(milliPerTile)));
+        // A blast that hurts the viewer is reported even when it went off out of sight, behind a cliff for example.
+        var visibleExplosions = _lastTickExplosions
+            .FindAll(e => e.OwnerId == viewerPlayerId || e.HurtPlayerIds.Contains(viewerPlayerId) ||
+                          viewerGrid.IsAirspaceVisible(e.Pos.ToTile(milliPerTile)))
+            .ConvertAll(e => e with { HurtPlayerIds = Array.Empty<int>() });
         var visibleDestructions = _lastTickDestructions.FindAll(d =>
-            d.OwnerId == viewerPlayerId || viewerGrid.IsAirspaceVisible(d.Pos.ToTile(milliPerTile)));
+            d.OwnerId == viewerPlayerId ||
+            (d.IsBuilding ? viewerGrid.IsFootprintVisible(d.OriginTile, Rules.GetBuilding(d.DefId).Footprint)
+                : viewerGrid.IsAirspaceVisible(d.Pos.ToTile(milliPerTile))));
 
         var visibility = new VisibilitySnapshot(Map.Width, Map.Height, viewerGrid.CopyStates());
 
@@ -1022,6 +1064,7 @@ public sealed class SimWorld
                 h = MixPos(h, s.TargetPos);
                 h = MixPos(h, s.Aim);
                 h = MixInt(h, s.IsTargetLost ? 1 : 0);
+                h = MixInt(h, s.ChaseTicks);
             }
             return h;
         }
@@ -1051,13 +1094,13 @@ public sealed class SimWorld
         }
 
         hash = MixInt(hash, CurrentTick);
-        hash = MixInt(hash, _nextEntityId);
         hash = MixLong(hash, unchecked((long)Rng.State));
         hash = MixLong(hash, _commandsProcessedCount);
 
         foreach (var player in _orderedPlayers)
         {
             hash = MixInt(hash, player.PlayerId);
+            hash = MixInt(hash, player.EntitiesCreated);
             hash = MixInt(hash, player.Credits);
             hash = MixInt(hash, player.PowerProduced);
             hash = MixInt(hash, player.PowerConsumed);
@@ -1075,6 +1118,11 @@ public sealed class SimWorld
             {
                 hash ^= states[i];
                 hash *= prime;
+            }
+
+            foreach (int ore in _mapByPlayer[player.PlayerId].RawOre)
+            {
+                hash = MixInt(hash, ore);
             }
 
             var remembered = grid.RememberedBuildings;
@@ -1131,6 +1179,13 @@ public sealed class SimWorld
             hash = MixInt(hash, u.Hp);
             hash = MixInt(hash, u.Tier);
             hash = MixHeading(hash, u.Heading);
+            hash = MixTile(hash, u.PathGoalTile);
+            hash = MixInt(hash, u.PathAdjacentToBlockedGoal ? 1 : 0);
+            hash = MixInt(hash, u.Waypoints.Count - u.WaypointIndex);
+            for (int i = u.WaypointIndex; i < u.Waypoints.Count; i++)
+            {
+                hash = MixTile(hash, u.Waypoints[i]);
+            }
             hash = MixTile(hash, u.FlowGoalTile);
             hash = MixTile(hash, u.LastSettledFlowGoal);
             hash = MixInt(hash, u.StuckTicks);
@@ -1146,6 +1201,9 @@ public sealed class SimWorld
                 hash = MixInt(h: hash, h.Cargo);
                 hash = MixInt(h: hash, h.CompletedCycles);
                 hash = MixInt(h: hash, h.IsHalted ? 1 : 0);
+                hash = MixTile(hash, h.TargetOreTile);
+                hash = MixInt(hash, h.TargetRefineryId ?? -1);
+                hash = MixInt(hash, h.UnloadTicksRemaining);
             }
             if (u.Combat is { } c)
             {
@@ -1157,6 +1215,9 @@ public sealed class SimWorld
                 hash = MixTile(hash, c.LastKnownTargetTile);
                 hash = MixInt(hash, c.TargetIsBuilding ? 1 : 0);
                 hash = MixInt(hash, c.IsPursuingLastKnownTile ? 1 : 0);
+                hash = MixInt(hash, c.IsTargetInSight ? 1 : 0);
+                hash = MixInt(hash, c.AutoTargetId ?? -1);
+                hash = MixInt(hash, c.RepathDelayTicks);
                 hash = MixHeading(hash, c.AimHeading);
             }
             if (u.Aircraft is { } aircraft)
@@ -1176,7 +1237,12 @@ public sealed class SimWorld
             hash = MixInt(hash, bomb.ReleasedAtTick);
         }
 
-        hash = MixLong(hash, Map.GetTotalOre());
+        for (int i = 0; i < Map.Width * Map.Height; i++)
+        {
+            Int2 tile = Map.FromIndex(i);
+            hash = MixInt(hash, Map.GetOre(tile));
+            hash = MixInt(hash, Map.IsTerrainBlocked(tile) ? 1 : 0);
+        }
         hash = MixInt(hash, Map.OpaqueTileCount);
         if (Map.HasOpaqueTerrain)
         {

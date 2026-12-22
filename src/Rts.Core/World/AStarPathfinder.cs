@@ -32,7 +32,7 @@ public sealed class AStarPathfinder
     private readonly record struct HeapEntry(int Index, int F, int H, int Y, int X);
 
     public bool TryFindPath(
-        GridMap map,
+        IPassabilityMap map,
         Int2 start,
         Int2 goal,
         List<Int2> outputWaypoints,

@@ -23,16 +23,21 @@ public enum AircraftPhase
 /// <param name="TargetPos">Where the target was last seen by the jet's owner.</param>
 /// <param name="Aim">Where the middle of the bomb stick should land, leading a moving target.</param>
 /// <param name="IsTargetLost">True once a unit has slipped into fog; its last seen position is then bombed instead.</param>
+/// <param name="ChaseTicks">Ticks spent close to a moving target without getting lined up on it.</param>
 public readonly record struct StrikeOrder(
     int? TargetId,
     bool TargetIsBuilding,
     MilliPos TargetPos,
     MilliPos Aim,
-    bool IsTargetLost)
+    bool IsTargetLost,
+    int ChaseTicks)
 {
-    public static StrikeOrder At(MilliPos point) => new(null, false, point, point, false);
+    public static StrikeOrder At(MilliPos point) => new(null, false, point, point, false, 0);
 
-    public static StrikeOrder On(int targetId, bool isBuilding, MilliPos pos) => new(targetId, isBuilding, pos, pos, false);
+    public static StrikeOrder On(int targetId, bool isBuilding, MilliPos pos) => new(targetId, isBuilding, pos, pos, false, 0);
+
+    public bool IsSameOrderAs(StrikeOrder other) =>
+        TargetId == other.TargetId && (TargetId is not null || TargetPos == other.TargetPos);
 }
 
 public sealed class AircraftState
@@ -54,6 +59,8 @@ public sealed class AircraftState
     public int LaunchDelayTicks { get; internal set; }
 
     public StrikeOrder? Strike { get; internal set; }
+
+    /// <summary>Ticks before the next bomb can be released, in this run or another.</summary>
     public int BombCooldownTicks { get; internal set; }
 
     /// <summary>The airfield whose pad is reserved for this jet, or null once that airfield is gone.</summary>

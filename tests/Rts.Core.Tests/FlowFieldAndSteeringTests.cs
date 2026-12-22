@@ -100,7 +100,7 @@ public sealed class FlowFieldAndSteeringTests
         });
 
         // Single shared flow field should be built once for all 100 units
-        Assert.Equal(1, world.FlowFieldCache.BuildCount);
+        Assert.Equal(1, world.GetPlayerMap(1).FlowFields.BuildCount);
     }
 
     [Fact]
@@ -127,7 +127,7 @@ public sealed class FlowFieldAndSteeringTests
 
         // March partway toward the primary gap
         world.Run(60);
-        int buildsBefore = world.FlowFieldCache.BuildCount;
+        int buildsBefore = world.GetPlayerMap(1).FlowFields.BuildCount;
         int topoBefore = world.Map.TopologyVersion;
 
         // Plug the primary gap at (22, 20)..(23, 21) with a 2x2 Power Plant!
@@ -136,7 +136,7 @@ public sealed class FlowFieldAndSteeringTests
 
         // Continue marching — army must automatically rebuild flow field and reroute through y = 28..29
         world.Run(800);
-        Assert.True(world.FlowFieldCache.BuildCount > buildsBefore);
+        Assert.True(world.GetPlayerMap(1).FlowFields.BuildCount > buildsBefore);
 
         int mpt = rules.Sim.MilliPerTile;
         Assert.All(world.Units, u =>

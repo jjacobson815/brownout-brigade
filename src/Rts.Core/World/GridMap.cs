@@ -6,7 +6,7 @@ namespace Rts.Core.World;
 /// <summary>
 /// Deterministic 2D tile grid tracking terrain passability, building footprints, and ore density.
 /// </summary>
-public sealed class GridMap
+public sealed class GridMap : IPassabilityMap
 {
     private readonly bool[] _terrainBlocked;
     private readonly bool[] _terrainOpaque;
@@ -25,6 +25,9 @@ public sealed class GridMap
     /// Monotonically incremented whenever terrain or building passability changes, used to invalidate flow-field caches.
     /// </summary>
     public int TopologyVersion { get; private set; }
+
+    /// <summary>Incremented when ore is placed by map setup. Harvesting does not count.</summary>
+    internal int OreLayoutVersion { get; private set; }
 
     public GridMap(int width = 64, int height = 64, int maxOrePerTile = 1000)
     {
@@ -45,15 +48,13 @@ public sealed class GridMap
     public bool InBounds(Int2 tile) =>
         tile.X >= 0 && tile.X < Width && tile.Y >= 0 && tile.Y < Height;
 
-    /// <summary>Nearest tile on the map. Aircraft can swing out past the edge while turning.</summary>
-    public Int2 ClampToBounds(Int2 tile) =>
-        new(IntMath.Clamp(tile.X, 0, Width - 1), IntMath.Clamp(tile.Y, 0, Height - 1));
-
     public int ToIndex(Int2 tile) => tile.Y * Width + tile.X;
 
     public Int2 FromIndex(int index) => new(index % Width, index / Width);
 
     public bool IsTerrainBlocked(Int2 tile) => !InBounds(tile) || _terrainBlocked[ToIndex(tile)];
+
+    internal void CopyTerrainBlockedTo(bool[] destination) => _terrainBlocked.CopyTo(destination, 0);
 
     public void SetTerrainBlocked(Int2 tile, bool blocked)
     {
@@ -173,6 +174,7 @@ public sealed class GridMap
         {
             throw new ArgumentOutOfRangeException(nameof(tile), $"Tile {tile} is outside map bounds.");
         }
+        OreLayoutVersion++;
         int idx = ToIndex(tile);
         if (_terrainBlocked[idx] || _buildingOccupancy[idx] != 0)
         {
@@ -194,15 +196,6 @@ public sealed class GridMap
         return taken;
     }
 
-    public bool HasAnyOre()
-    {
-        for (int i = 0; i < _oreAmount.Length; i++)
-        {
-            if (_oreAmount[i] > 0) return true;
-        }
-        return false;
-    }
-
     public long GetTotalOre()
     {
         long total = 0;
@@ -211,82 +204,5 @@ public sealed class GridMap
             total += _oreAmount[i];
         }
         return total;
-    }
-
-    /// <summary>
-    /// Finds the nearest passable tile containing ore, breaking ties deterministically by Y then X.
-    /// </summary>
-    public Int2? FindNearestOreTile(Int2 fromTile)
-    {
-        Int2? bestTile = null;
-        long bestDistSq = long.MaxValue;
-
-        for (int y = 0; y < Height; y++)
-        {
-            int rowOffset = y * Width;
-            for (int x = 0; x < Width; x++)
-            {
-                int idx = rowOffset + x;
-                if (_oreAmount[idx] <= 0 || _terrainBlocked[idx] || _buildingOccupancy[idx] != 0)
-                {
-                    continue;
-                }
-
-                var candidate = new Int2(x, y);
-                long distSq = fromTile.DistanceSquared(candidate);
-                if (distSq < bestDistSq)
-                {
-                    bestDistSq = distSq;
-                    bestTile = candidate;
-                }
-            }
-        }
-
-        return bestTile;
-    }
-
-    /// <summary>
-    /// Finds the nearest passable tile to target within maxRadius (deterministic Y then X tie-break).
-    /// </summary>
-    public Int2? FindNearestPassableTile(Int2 target, int maxRadius = 10)
-    {
-        if (IsPassable(target))
-        {
-            return target;
-        }
-
-        Int2? best = null;
-        long bestDistSq = long.MaxValue;
-
-        for (int r = 1; r <= maxRadius; r++)
-        {
-            int minY = IntMath.Max(0, target.Y - r);
-            int maxY = IntMath.Min(Height - 1, target.Y + r);
-            int minX = IntMath.Max(0, target.X - r);
-            int maxX = IntMath.Min(Width - 1, target.X + r);
-
-            for (int y = minY; y <= maxY; y++)
-            {
-                for (int x = minX; x <= maxX; x++)
-                {
-                    var candidate = new Int2(x, y);
-                    if (!IsPassable(candidate)) continue;
-
-                    long distSq = target.DistanceSquared(candidate);
-                    if (distSq < bestDistSq)
-                    {
-                        bestDistSq = distSq;
-                        best = candidate;
-                    }
-                }
-            }
-
-            if (best.HasValue)
-            {
-                return best;
-            }
-        }
-
-        return null;
     }
 }

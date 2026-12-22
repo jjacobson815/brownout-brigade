@@ -35,6 +35,11 @@ public sealed class AirRulesTests
     [InlineData("\"category\": \"aircraft\"", "\"category\": \"vehicle\"")]
     [InlineData("\"padsMilli\": [", "\"padsMilliTypo\": [")]
     [InlineData("\"turretTurnRate\": 200", "\"turretTurnRate\": -1")]
+    [InlineData("\"turretTurnRate\": 200", "\"turretTurnRate\": 740000")]
+    [InlineData("\"turnRate\": 110", "\"turnRate\": 740000")]
+    [InlineData("\"turnRate\": 110", "\"turnRate\": 1")]
+    [InlineData("\"accelMilliPerTick\": 15", "\"accelMilliPerTick\": 2147483647")]
+    [InlineData("\"buildTicks\": 180", "\"buildTicks\": 2147483647")]
     public void BrokenAirRules_FailToLoad(string valid, string broken)
     {
         // A clean copy loads, so any exception comes from the edit.

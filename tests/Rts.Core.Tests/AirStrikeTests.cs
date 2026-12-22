@@ -160,9 +160,10 @@ public sealed class AirStrikeTests
     public void DamageAt_FallsOffLinearly_ToTheEdgePercentage()
     {
         var bomb = TestRules.Load().GetUnit("bomber").Bomb!;
-        Assert.Equal(130, bomb.DamageAt(0, "structure"));
-        Assert.Equal(130 * 35 / 100, bomb.DamageAt(bomb.BlastRadiusMilli, "structure"));
-        Assert.Equal(0, bomb.DamageAt(bomb.BlastRadiusMilli + 1, "structure"));
+        Assert.Equal(130, bomb.DamageAt(0, "light"));
+        Assert.Equal(130 * 35 / 100, bomb.DamageAt(bomb.BlastRadiusMilli, "light"));
+        Assert.Equal(0, bomb.DamageAt(bomb.BlastRadiusMilli + 1, "light"));
+        Assert.Equal(78, bomb.DamageAt(0, "structure"));
         Assert.Equal(104, bomb.DamageAt(0, "heavy"));
     }
 
@@ -179,7 +180,7 @@ public sealed class AirStrikeTests
         world.EnqueueCommand(new AttackTargetCommand(1, [jet.Id], plant.Id));
         world.RunUntil(() => plant.Hp < plant.MaxHp);
         world.RunUntil(() => world.Bombs.Count == 0);
-        Assert.InRange(plant.MaxHp - plant.Hp, 300, 500);
+        Assert.InRange(plant.MaxHp - plant.Hp, 200, 312);
     }
 
     [Fact]
@@ -371,5 +372,140 @@ public sealed class AirStrikeTests
         int explosions = 0;
         world.RunUntil(() => (explosions += world.LastTickExplosions.Count) == 2, 30);
         Assert.Empty(world.Bombs);
+    }
+
+    [Fact]
+    public void FirstTakeoff_LiftsStraightUp_FromAStandstill()
+    {
+        var world = WorldWithJet(out var jet);
+        MilliPos pad = jet.Pos;
+        Assert.Equal(0, jet.Aircraft!.SpeedMilli);
+        world.EnqueueCommand(new AirStrikeCommand(1, [jet.Id], new Int2(60, 7)));
+        world.Run(8);
+        Assert.InRange(jet.Aircraft.AltitudeMilli, 1000, jet.Def.Aircraft!.CruiseAltitudeMilli / 2);
+        Assert.Equal(pad, jet.Pos);
+    }
+
+    /// <summary>Strikes at every distance and bearing around the base, some of which end with the pad inside the turn circle.</summary>
+    [Fact]
+    public void Jet_AlwaysGetsHome_FromStrikesCloseToItsPad()
+    {
+        var rules = TestRules.Load();
+        for (int dy = -8; dy <= 8; dy += 2)
+        {
+            for (int dx = -8; dx <= 8; dx += 2)
+            {
+                var world = new SimWorld(rules, seed: 3);
+                world.SpawnBuildingDirect(1, "airfield", new Int2(28, 28));
+                var jet = world.SpawnJet();
+                world.EnqueueCommand(new AirStrikeCommand(1, [jet.Id], new Int2(31 + dx, 29 + dy)));
+                world.RunUntil(() => jet.Aircraft!.Ammo == 0, 400);
+                world.RunUntil(() => jet.Aircraft!.Phase == AircraftPhase.Parked, 200);
+            }
+        }
+    }
+
+    [Fact]
+    public void AirfieldRebuiltRightBelowACirclingJet_CanBeLandedOn()
+    {
+        var world = WorldWithJet(out var jet);
+        world.SpawnBuildingDirect(1, "conyard", new Int2(20, 20));
+        world.EnqueueCommand(new SellBuildingCommand(1, jet.Aircraft!.HomeAirfieldId!.Value));
+        world.Run(120);
+        Assert.Equal(AircraftPhase.Holding, jet.Aircraft.Phase);
+        world.SpawnBuildingDirect(1, "airfield", new Int2(5, 5));
+        world.RunUntil(() => jet.Aircraft.Phase == AircraftPhase.Parked, 300);
+    }
+
+    [Fact]
+    public void RepeatingAnOrder_NeitherSpeedsUpTheBombs_NorTheTakeoffs()
+    {
+        var world = WorldWithJet(out var first);
+        var second = world.SpawnJet();
+        world.SpawnUnitDirect(1, "harvester", new Int2(37, 28));
+        var plant = world.SpawnBuildingDirect(2, "power_plant", new Int2(40, 30));
+        int[] jets = [first.Id, second.Id];
+        world.Step();
+
+        var takeoffs = new Dictionary<int, int>();
+        var drops = new List<int>();
+        int ammo = first.Aircraft!.Ammo;
+        for (int tick = 0; tick < 300 && first.Aircraft.Ammo > 0; tick++)
+        {
+            world.EnqueueCommand(new AttackTargetCommand(1, jets, plant.Id));
+            world.Step();
+            foreach (var jet in new[] { first, second }) if (jet.IsAirborne) takeoffs.TryAdd(jet.Id, tick);
+            if (first.Aircraft.Ammo < ammo) drops.Add(tick);
+            ammo = first.Aircraft.Ammo;
+        }
+
+        Assert.Equal(first.Def.Aircraft!.TakeoffIntervalTicks, takeoffs[second.Id] - takeoffs[first.Id]);
+        Assert.Equal(4, drops.Count);
+        Assert.All(drops.Zip(drops.Skip(1)), pair => Assert.Equal(first.Def.Bomb!.ReleaseIntervalTicks, pair.Second - pair.First));
+    }
+
+    [Fact]
+    public void ChangingTheTarget_KeepsWaitingJetsInLine()
+    {
+        var world = WorldWithJet(out var first);
+        var second = world.SpawnJet();
+        int[] jets = [first.Id, second.Id];
+        for (int i = 0; i < 12; i++) world.Execute(new AirStrikeCommand(1, jets, new Int2(40, 20 + i)));
+        Assert.True(first.IsAirborne);
+        Assert.False(second.IsAirborne);
+        world.Run(3);
+        Assert.True(second.IsAirborne);
+    }
+
+    /// <summary>Some rhythms used to throw the jet's lead off every time, so it circled a target in full view forever.</summary>
+    [Fact]
+    public void TargetThatKeepsDoublingBack_StillGetsBombed()
+    {
+        var rules = TestRules.Load();
+        foreach (string def in new[] { "light_tank", "harvester" })
+        {
+            for (int period = 28; period < 52; period++)
+            {
+                var world = new SimWorld(rules, seed: 3);
+                world.SpawnBuildingDirect(1, "airfield", new Int2(5, 5));
+                var jet = world.SpawnJet();
+                world.SpawnBuildingDirect(1, "conyard", new Int2(30, 22));
+                world.SpawnBuildingDirect(1, "conyard", new Int2(30, 38));
+                var target = world.SpawnUnitDirect(2, def, new Int2(31, 31));
+                world.EnqueueCommand(new AttackTargetCommand(1, [jet.Id], target.Id));
+                int tick = 0;
+                world.RunUntil(() =>
+                {
+                    if (tick % period == 0)
+                    {
+                        int side = tick / period % 2 == 0 ? 4 : -4;
+                        world.EnqueueCommand(new MoveUnitsCommand(2, [target.Id], new Int2(31 + side, 31)));
+                    }
+                    tick++;
+                    return jet.Aircraft!.Ammo < 4;
+                }, 1000);
+            }
+        }
+    }
+
+    [Fact]
+    public void BlastFromBehindAWall_IsReportedToWhoeverItHurts()
+    {
+        var world = WorldWithJet(out _);
+        for (int y = 0; y < 64; y++) world.Map.SetTerrainOpaque(new Int2(41, y), true);
+        var victim = world.SpawnUnitDirect(2, "harvester", new Int2(40, 30));
+        victim.Harvester!.IsHalted = true;
+        world.EnqueueCommand(new AirStrikeCommand(1, [world.Units[0].Id], new Int2(42, 30)));
+        bool sawHiddenBlast = false;
+        for (int i = 0; i < 250; i++)
+        {
+            int hp = victim.Hp;
+            world.Step();
+            var view = world.CreateSnapshotForPlayer(2);
+            if (victim.Hp < hp) Assert.NotEmpty(view.RecentExplosions);
+            sawHiddenBlast |= view.RecentExplosions.Any(e => !world.GetVisibility(2).IsVisible(e.Pos.ToTile(1000)));
+            Assert.All(view.RecentExplosions, e => Assert.Empty(e.HurtPlayerIds));
+        }
+        Assert.True(sawHiddenBlast);
     }
 }

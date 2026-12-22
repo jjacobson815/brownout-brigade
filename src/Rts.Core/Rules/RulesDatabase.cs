@@ -8,6 +8,12 @@ namespace Rts.Core.Rules;
 /// </summary>
 public sealed class RulesDatabase
 {
+    // Sanity limits that keep the integer math in range. Real stats are far below them.
+    private const int MaxBuildTicks = 200_000;
+    private const int MaxTurnRate = 100_000;
+    private const int MaxMilli = 100_000;
+    private const int MaxAircraftTurnRadiusMilli = 16_000;
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -460,10 +466,16 @@ public sealed class RulesDatabase
                 $"Unit '{id}' is an aircraft, so it needs a positive speedMilliPerTick and cannot have attackDamage or carryCapacity.");
         }
 
-        RequirePositive($"Unit '{id}' aircraft.cruiseAltitudeMilli", a.CruiseAltitudeMilli);
-        RequirePositive($"Unit '{id}' aircraft.climbMilliPerTick", a.ClimbMilliPerTick);
-        RequirePositive($"Unit '{id}' aircraft.accelMilliPerTick", a.AccelMilliPerTick);
-        RequirePositive($"Unit '{id}' aircraft.turnRate", a.TurnRate);
+        RequireInRange($"Unit '{id}' aircraft.cruiseAltitudeMilli", a.CruiseAltitudeMilli, 1, MaxMilli);
+        RequireInRange($"Unit '{id}' aircraft.climbMilliPerTick", a.ClimbMilliPerTick, 1, MaxMilli);
+        RequireInRange($"Unit '{id}' aircraft.accelMilliPerTick", a.AccelMilliPerTick, 1, MaxMilli);
+        RequireInRange($"Unit '{id}' aircraft.turnRate", a.TurnRate, 1, MaxTurnRate);
+        if (Heading.TurnRadiusMilli(dto.SpeedMilliPerTick, a.TurnRate) > MaxAircraftTurnRadiusMilli)
+        {
+            throw new RulesValidationException(
+                $"Unit '{id}' aircraft.turnRate {a.TurnRate} is too slow for speedMilliPerTick {dto.SpeedMilliPerTick}: " +
+                $"it could not turn within {MaxAircraftTurnRadiusMilli} milli-tiles.");
+        }
         RequirePositive($"Unit '{id}' aircraft.maxAmmo", a.MaxAmmo);
         RequirePositive($"Unit '{id}' aircraft.rearmTicksPerBomb", a.RearmTicksPerBomb);
         RequireNonNegative($"Unit '{id}' aircraft.takeoffIntervalTicks", a.TakeoffIntervalTicks);
@@ -501,6 +513,14 @@ public sealed class RulesDatabase
         RequireNonNegative($"Unit '{id}' bomb.throwMilli", b.ThrowMilli);
         return new BombDef(
             b.Damage, warhead, b.BlastRadiusMilli, b.EdgeDamagePct, b.ReleaseIntervalTicks, b.FallTicks, b.ThrowMilli);
+    }
+
+    private static void RequireInRange(string label, int value, int min, int max)
+    {
+        if (value < min || value > max)
+        {
+            throw new RulesValidationException($"{label} must be in {min}..{max} (got {value}).");
+        }
     }
 
     private static void RequirePositive(string label, int value)
@@ -551,6 +571,7 @@ public sealed class RulesDatabase
             throw new RulesValidationException($"Building '{id}' footprint must be a 2-element array of positive integers.");
         }
 
+        RequireInRange($"Building '{id}' buildTicks", dto.BuildTicks, 1, MaxBuildTicks);
         string armorType = ValidateArmorType($"Building '{id}'", dto.ArmorType, armorTypes);
         var warhead = ValidateWeapon(
             $"Building '{id}'", dto.AttackRangeMilli, dto.AttackDamage, dto.ReloadTicks, dto.Warhead, warheads);
@@ -662,6 +683,9 @@ public sealed class RulesDatabase
         string armorType = ValidateArmorType($"Unit '{id}'", dto.ArmorType, armorTypes);
         var warhead = ValidateWeapon(
             $"Unit '{id}'", dto.AttackRangeMilli, dto.AttackDamage, dto.ReloadTicks, dto.Warhead, warheads);
+        RequireInRange($"Unit '{id}' buildTicks", dto.BuildTicks, 1, MaxBuildTicks);
+        RequireInRange($"Unit '{id}' speedMilliPerTick", dto.SpeedMilliPerTick, 0, MaxMilli);
+        RequireInRange($"Unit '{id}' turretTurnRate", IntMath.Max(0, dto.TurretTurnRate), 0, MaxTurnRate);
         if (dto.TurretTurnRate < 0 || (dto.TurretTurnRate > 0 && dto.AttackDamage == 0))
         {
             throw new RulesValidationException($"Unit '{id}' turretTurnRate cannot be negative and only applies to armed units.");

@@ -21,7 +21,8 @@ public sealed record AttackEventSnapshot(
     bool IsToHidden = false);
 
 /// <summary>
-/// Handles combat unit target acquisition, chasing, firing, and reload cooldowns.
+/// Handles combat unit target acquisition, chasing, firing, and reload cooldowns. Orders and chases go by each player's own
+/// <see cref="PlayerMap"/> and vision.
 /// </summary>
 public static class CombatSystem
 {
@@ -35,7 +36,7 @@ public static class CombatSystem
         Int2 targetTile,
         bool attackMove,
         IReadOnlyList<UnitEntity> units,
-        GridMap map,
+        PlayerMap map,
         AStarPathfinder pathfinder,
         int milliPerTile,
         List<Int2> scratchWaypoints)
@@ -137,13 +138,15 @@ public static class CombatSystem
     }
 
     /// <summary>
-    /// Sends a freshly produced unit to its producer's rally point, picking a nearby tile no other unit holds or is bound for.
+    /// Sends a freshly produced unit to its producer's rally point, picking a nearby tile that no other unit of the player
+    /// holds or is bound for, and no enemy in sight stands on.
     /// </summary>
     public static void SendToRallyPoint(
         UnitEntity unit,
         Int2 rallyPoint,
         IReadOnlyList<UnitEntity> units,
-        GridMap map,
+        PlayerMap map,
+        VisibilityGrid ownerGrid,
         AStarPathfinder pathfinder,
         int milliPerTile,
         List<Int2> scratchWaypoints)
@@ -157,9 +160,17 @@ public static class CombatSystem
         for (int i = 0; i < units.Count; i++)
         {
             var other = units[i];
-            if (!other.IsDestroyed && other.Id != unit.Id && other.Aircraft is null)
+            if (other.IsDestroyed || other.Id == unit.Id || other.Aircraft is not null)
+            {
+                continue;
+            }
+            if (other.OwnerId == unit.OwnerId)
             {
                 taken.Add(other.PathGoalTile ?? other.Pos.ToTile(milliPerTile));
+            }
+            else if (VisionSystem.IsUnitVisibleTo(unit.OwnerId, ownerGrid, other, milliPerTile))
+            {
+                taken.Add(other.Pos.ToTile(milliPerTile));
             }
         }
 
@@ -271,25 +282,54 @@ public static class CombatSystem
             unit.Combat.ClearOrders();
             unit.Combat.TargetEntityId = cmd.TargetEntityId;
             unit.Combat.TargetIsBuilding = isBuilding;
+            unit.Combat.IsTargetInSight = !isBuilding;
             unit.Combat.LastKnownTargetTile = isBuilding
                 ? FindClosestFootprintTile(buildingOrigin, buildingFootprint, unit.Pos, milliPerTile)
                 : unitTargetTile;
         }
     }
 
+    /// <summary>
+    /// Notes whether each ordered unit target is in its hunter's sight now that everything has moved, so a death that happens
+    /// out of sight changes nothing the hunter's owner can notice.
+    /// </summary>
+    /// <param name="destroyed">Everything that died this tick.</param>
+    public static void TrackTargets(
+        IReadOnlyList<UnitEntity> units,
+        IReadOnlyList<DestructionEventSnapshot> destroyed,
+        IReadOnlyDictionary<int, VisibilityGrid> visibilityByPlayer,
+        GridMap map,
+        int milliPerTile)
+    {
+        for (int i = 0; i < units.Count; i++)
+        {
+            if (units[i].Combat is not { TargetEntityId: { } targetId, TargetIsBuilding: false } combat)
+            {
+                continue;
+            }
+
+            combat.IsTargetInSight = VisionSystem.TryLocateUnit(targetId, units, destroyed, out var pos, out bool isAirborne, out _) &&
+                                     VisionSystem.IsSpotVisible(visibilityByPlayer[units[i].OwnerId], pos, isAirborne, milliPerTile);
+            if (combat.IsTargetInSight)
+            {
+                combat.LastKnownTargetTile = map.ClampToBounds(pos.ToTile(milliPerTile));
+            }
+        }
+    }
+
     public static void StepCombat(
         IReadOnlyList<UnitEntity> units,
         IReadOnlyList<BuildingEntity> buildings,
-        GridMap map,
+        IReadOnlyDictionary<int, PlayerMap> maps,
+        IReadOnlyDictionary<int, VisibilityGrid> visibilityByPlayer,
         AStarPathfinder pathfinder,
-        RulesDatabase rules,
+        int milliPerTile,
         List<Int2> scratchWaypoints,
         List<AttackEventSnapshot> tickAttacks,
-        SpatialHash? spatialHash = null,
-        List<UnitEntity>? scratchNeighbors = null,
-        IReadOnlyDictionary<int, VisibilityGrid>? visibilityByPlayer = null)
+        SpatialHash spatialHash,
+        List<UnitEntity> scratchNeighbors)
     {
-        int milliPerTile = rules.Sim.MilliPerTile;
+        const int repathDelayTicks = 10;
 
         for (int i = 0; i < units.Count; i++)
         {
@@ -303,9 +343,13 @@ public static class CombatSystem
             {
                 combat.ReloadCooldownTicks--;
             }
+            if (combat.RepathDelayTicks > 0)
+            {
+                combat.RepathDelayTicks--;
+            }
 
-            VisibilityGrid? ownerGrid = null;
-            visibilityByPlayer?.TryGetValue(unit.OwnerId, out ownerGrid);
+            PlayerMap map = maps[unit.OwnerId];
+            VisibilityGrid ownerGrid = visibilityByPlayer[unit.OwnerId];
 
             UnitEntity? targetUnit = null;
             BuildingEntity? targetBuilding = null;
@@ -315,127 +359,125 @@ public static class CombatSystem
             {
                 ResolveTarget(unit.OwnerId, targetId, units, buildings, out targetUnit, out targetBuilding);
 
-                if (ownerGrid is not null)
+                if (combat.TargetIsBuilding)
                 {
-                    if (combat.TargetIsBuilding)
+                    if (targetBuilding is not null && VisionSystem.IsBuildingVisibleTo(unit.OwnerId, ownerGrid, targetBuilding))
                     {
-                        if (targetBuilding is not null && VisionSystem.IsBuildingVisibleTo(unit.OwnerId, ownerGrid, targetBuilding))
+                        combat.IsPursuingLastKnownTile = false;
+                        combat.LastKnownTargetTile = FindClosestFootprintTile(
+                            targetBuilding.OriginTile, targetBuilding.Def.Footprint, unit.Pos, milliPerTile);
+                    }
+                    else if (ownerGrid.TryGetRememberedBuilding(targetId, out var remembered))
+                    {
+                        // March toward the fogged remembered building without firing until re-scouted.
+                        targetUnit = null;
+                        targetBuilding = null;
+                        Int2 goalTile = FindClosestFootprintTile(
+                            remembered.OriginTile, remembered.Footprint, unit.Pos, milliPerTile);
+                        combat.LastKnownTargetTile = goalTile;
+                        if (!combat.IsPursuingLastKnownTile || !unit.HasPath || unit.PathGoalTile != goalTile || !unit.PathAdjacentToBlockedGoal)
                         {
-                            combat.IsPursuingLastKnownTile = false;
-                            combat.LastKnownTargetTile = FindClosestFootprintTile(
-                                targetBuilding.OriginTile, targetBuilding.Def.Footprint, unit.Pos, milliPerTile);
-                        }
-                        else if (ownerGrid.TryGetRememberedBuilding(targetId, out var remembered))
-                        {
-                            // March toward the fogged remembered building without firing until re-scouted.
-                            targetUnit = null;
-                            targetBuilding = null;
-                            Int2 goalTile = FindClosestFootprintTile(
-                                remembered.OriginTile, remembered.Footprint, unit.Pos, milliPerTile);
-                            combat.LastKnownTargetTile = goalTile;
-                            if (!combat.IsPursuingLastKnownTile || !unit.HasPath || unit.PathGoalTile != goalTile || !unit.PathAdjacentToBlockedGoal)
+                            bool hadAttempted = combat.IsPursuingLastKnownTile;
+                            combat.IsPursuingLastKnownTile = true;
+                            if (!hadAttempted)
                             {
-                                bool hadAttempted = combat.IsPursuingLastKnownTile;
-                                combat.IsPursuingLastKnownTile = true;
-                                if (!hadAttempted)
-                                {
-                                    UnitMover.AssignPath(unit, goalTile, map, pathfinder, milliPerTile, scratchWaypoints, allowAdjacentToBlockedGoal: true);
-                                    if (!unit.HasPath)
-                                    {
-                                        DropExplicitTarget(unit, combat);
-                                    }
-                                }
-                                else if (!unit.HasPath)
+                                UnitMover.AssignPath(unit, goalTile, map, pathfinder, milliPerTile, scratchWaypoints, allowAdjacentToBlockedGoal: true);
+                                if (!unit.HasPath)
                                 {
                                     DropExplicitTarget(unit, combat);
                                 }
                             }
-                            handledFogPursuit = true;
+                            else if (!unit.HasPath)
+                            {
+                                DropExplicitTarget(unit, combat);
+                            }
                         }
-                        else
-                        {
-                            // Building is neither visible nor remembered (confirmed destroyed/sold).
-                            targetUnit = null;
-                            targetBuilding = null;
-                            DropExplicitTarget(unit, combat);
-                        }
+                        handledFogPursuit = true;
                     }
                     else
                     {
-                        if (targetUnit is not null && VisionSystem.IsUnitVisibleTo(unit.OwnerId, ownerGrid, targetUnit, milliPerTile))
+                        // Building is neither visible nor remembered (confirmed destroyed/sold).
+                        targetUnit = null;
+                        targetBuilding = null;
+                        DropExplicitTarget(unit, combat);
+                    }
+                }
+                else
+                {
+                    if (targetUnit is not null && VisionSystem.IsUnitVisibleTo(unit.OwnerId, ownerGrid, targetUnit, milliPerTile))
+                    {
+                        combat.IsPursuingLastKnownTile = false;
+                        combat.LastKnownTargetTile = map.ClampToBounds(targetUnit.Pos.ToTile(milliPerTile));
+                        if (!unit.Def.CanHit(targetUnit.Layer, targetUnit.Def.ArmorType))
                         {
-                            combat.IsPursuingLastKnownTile = false;
-                            combat.LastKnownTargetTile = map.ClampToBounds(targetUnit.Pos.ToTile(milliPerTile));
-                            if (!unit.Def.CanHit(targetUnit.Layer, targetUnit.Def.ArmorType))
-                            {
-                                // A parked jet that has taken off is out of reach for ground weapons.
-                                targetUnit = null;
-                                DropExplicitTarget(unit, combat);
-                            }
+                            // A parked jet that has taken off is out of reach for ground weapons.
+                            targetUnit = null;
+                            DropExplicitTarget(unit, combat);
                         }
-                        else if (targetBuilding is not null && VisionSystem.IsBuildingVisibleTo(unit.OwnerId, ownerGrid, targetBuilding))
+                    }
+                    else if (targetBuilding is not null && VisionSystem.IsBuildingVisibleTo(unit.OwnerId, ownerGrid, targetBuilding))
+                    {
+                        combat.TargetIsBuilding = true;
+                        combat.IsPursuingLastKnownTile = false;
+                        combat.LastKnownTargetTile = FindClosestFootprintTile(
+                            targetBuilding.OriginTile, targetBuilding.Def.Footprint, unit.Pos, milliPerTile);
+                    }
+                    else
+                    {
+                        // Unit target moved out of vision or died. If it died in fog that must not show, so the unit
+                        // then goes for the last known tile regardless.
+                        bool diedInSight = targetUnit is null && combat.IsTargetInSight;
+                        targetUnit = null;
+                        targetBuilding = null;
+
+                        if (diedInSight || combat.LastKnownTargetTile is not { } lastTile)
                         {
-                            combat.TargetIsBuilding = true;
-                            combat.IsPursuingLastKnownTile = false;
-                            combat.LastKnownTargetTile = FindClosestFootprintTile(
-                                targetBuilding.OriginTile, targetBuilding.Def.Footprint, unit.Pos, milliPerTile);
+                            DropExplicitTarget(unit, combat);
                         }
                         else
                         {
-                            // Unit target moved out of vision or died. Once it is in fog its death must not show, so
-                            // a unit already chasing the last known tile carries on regardless.
-                            bool diedInSight = targetUnit is null && !combat.IsPursuingLastKnownTile &&
-                                               (combat.LastKnownTargetTile is not { } lt || ownerGrid.IsVisible(lt));
-                            targetUnit = null;
-                            targetBuilding = null;
-
-                            if (diedInSight || combat.LastKnownTargetTile is not { } lastTile)
+                            Int2 unitTile = unit.Pos.ToTile(milliPerTile);
+                            if (unitTile == lastTile)
                             {
                                 DropExplicitTarget(unit, combat);
                             }
-                            else
+                            else if (!combat.IsPursuingLastKnownTile)
                             {
-                                Int2 unitTile = unit.Pos.ToTile(milliPerTile);
-                                if (unitTile == lastTile)
+                                combat.IsPursuingLastKnownTile = true;
+                                UnitMover.AssignPath(
+                                    unit, FindNearestStandableTile(lastTile, map), map, pathfinder, milliPerTile, scratchWaypoints);
+                                if (!unit.HasPath)
                                 {
                                     DropExplicitTarget(unit, combat);
                                 }
-                                else if (!combat.IsPursuingLastKnownTile)
-                                {
-                                    combat.IsPursuingLastKnownTile = true;
-                                    bool allowAdj = !map.IsPassable(lastTile);
-                                    UnitMover.AssignPath(unit, lastTile, map, pathfinder, milliPerTile, scratchWaypoints, allowAdj);
-                                    if (!unit.HasPath)
-                                    {
-                                        DropExplicitTarget(unit, combat);
-                                    }
-                                }
-                                else if (!unit.HasPath)
-                                {
-                                    // Arrived at or could no longer reach LastKnownTargetTile; target still unseen -> drop.
-                                    DropExplicitTarget(unit, combat);
-                                }
-                                handledFogPursuit = true;
                             }
+                            else if (!unit.HasPath)
+                            {
+                                // Arrived at or could no longer reach LastKnownTargetTile; target still unseen -> drop.
+                                DropExplicitTarget(unit, combat);
+                            }
+                            handledFogPursuit = true;
                         }
                     }
-                }
-                else if (targetUnit is null && targetBuilding is null)
-                {
-                    DropExplicitTarget(unit, combat);
                 }
             }
 
             if (handledFogPursuit)
             {
+                combat.AutoTargetId = null;
                 RestTurret(unit, combat);
                 continue;
             }
 
             bool hasExplicitTarget = targetUnit is not null || targetBuilding is not null;
-            if (!hasExplicitTarget)
+            if (hasExplicitTarget)
             {
-                targetUnit = AcquireNearestEnemyUnit(unit, units, spatialHash, scratchNeighbors, ownerGrid, milliPerTile);
+                combat.AutoTargetId = null;
+            }
+            else
+            {
+                targetUnit = AcquireEnemyUnit(unit, combat.AutoTargetId, spatialHash, scratchNeighbors, ownerGrid, milliPerTile);
+                combat.AutoTargetId = unit.Def.TurretTurnRate > 0 ? targetUnit?.Id : null;
 
                 // Buildings are only worth engaging when idle or attack-moving, not during a plain move.
                 if (targetUnit is null && (combat.AttackMoveGoal is not null || !unit.HasPath))
@@ -485,7 +527,6 @@ public static class CombatSystem
                         damage = unit.Def.DamageAgainst(targetBuilding!.Def.ArmorType);
                         targetBuilding.Hp = IntMath.Max(0, targetBuilding.Hp - damage);
                     }
-
                     combat.ReloadCooldownTicks = unit.Def.ReloadTicks;
                     tickAttacks.Add(new AttackEventSnapshot(
                         unit.Id,
@@ -505,8 +546,8 @@ public static class CombatSystem
                 if (targetUnit is not null)
                 {
                     // A jet can be over a building or on its pad, where no ground unit can stand.
-                    goalTile = map.ClampToBounds(targetUnit.Pos.ToTile(milliPerTile));
-                    allowAdjacent = targetUnit.Aircraft is not null && !map.IsPassable(goalTile);
+                    goalTile = FindNearestStandableTile(map.ClampToBounds(targetUnit.Pos.ToTile(milliPerTile)), map);
+                    allowAdjacent = false;
                 }
                 else
                 {
@@ -514,9 +555,14 @@ public static class CombatSystem
                     allowAdjacent = true;
                 }
 
-                if (!unit.HasPath || unit.PathGoalTile != goalTile || unit.PathAdjacentToBlockedGoal != allowAdjacent)
+                if (combat.RepathDelayTicks == 0 &&
+                    (!unit.HasPath || unit.PathGoalTile != goalTile || unit.PathAdjacentToBlockedGoal != allowAdjacent))
                 {
                     UnitMover.AssignPath(unit, goalTile, map, pathfinder, milliPerTile, scratchWaypoints, allowAdjacent);
+                    if (!unit.HasPath)
+                    {
+                        combat.RepathDelayTicks = repathDelayTicks;
+                    }
                 }
             }
         }
@@ -540,7 +586,7 @@ public static class CombatSystem
     private static void ContinueAttackMove(
         UnitEntity unit,
         CombatState combat,
-        GridMap map,
+        PlayerMap map,
         AStarPathfinder pathfinder,
         int milliPerTile,
         List<Int2> scratchWaypoints)
@@ -616,24 +662,18 @@ public static class CombatSystem
         }
     }
 
-    private static UnitEntity? AcquireNearestEnemyUnit(
+    /// <summary>
+    /// The nearest enemy unit in range, or the one already picked for as long as it can still be shot.
+    /// </summary>
+    private static UnitEntity? AcquireEnemyUnit(
         UnitEntity attacker,
-        IReadOnlyList<UnitEntity> units,
-        SpatialHash? spatialHash,
-        List<UnitEntity>? scratchNeighbors,
-        VisibilityGrid? ownerGrid,
+        int? currentTargetId,
+        SpatialHash spatialHash,
+        List<UnitEntity> candidates,
+        VisibilityGrid ownerGrid,
         int milliPerTile)
     {
-        IReadOnlyList<UnitEntity> candidates;
-        if (spatialHash is not null && scratchNeighbors is not null)
-        {
-            spatialHash.QueryCircle(attacker.Pos, attacker.Def.AttackRangeMilli, scratchNeighbors);
-            candidates = scratchNeighbors;
-        }
-        else
-        {
-            candidates = units;
-        }
+        spatialHash.QueryCircle(attacker.Pos, attacker.Def.AttackRangeMilli, candidates);
 
         long rangeSq = (long)attacker.Def.AttackRangeMilli * attacker.Def.AttackRangeMilli;
         UnitEntity? best = null;
@@ -649,12 +689,16 @@ public static class CombatSystem
                 continue;
             }
 
-            if (ownerGrid is not null && !VisionSystem.IsUnitVisibleTo(attacker.OwnerId, ownerGrid, candidate, milliPerTile))
+            if (!VisionSystem.IsUnitVisibleTo(attacker.OwnerId, ownerGrid, candidate, milliPerTile))
             {
                 continue;
             }
 
             long distSq = attacker.Pos.DistanceSquared(candidate.Pos);
+            if (distSq <= rangeSq && candidate.Id == currentTargetId)
+            {
+                return candidate;
+            }
             if (distSq <= rangeSq && (distSq < bestDistSq || (distSq == bestDistSq && best is not null && candidate.Id < best.Id)))
             {
                 bestDistSq = distSq;
@@ -672,7 +716,7 @@ public static class CombatSystem
         UnitEntity attacker,
         IReadOnlyList<BuildingEntity> buildings,
         int milliPerTile,
-        VisibilityGrid? ownerGrid)
+        VisibilityGrid ownerGrid)
     {
         long rangeSq = (long)attacker.Def.AttackRangeMilli * attacker.Def.AttackRangeMilli;
         BuildingEntity? best = null;
@@ -688,7 +732,7 @@ public static class CombatSystem
                 continue;
             }
 
-            if (ownerGrid is not null && !VisionSystem.IsBuildingVisibleTo(attacker.OwnerId, ownerGrid, candidate))
+            if (!VisionSystem.IsBuildingVisibleTo(attacker.OwnerId, ownerGrid, candidate))
             {
                 continue;
             }
@@ -735,7 +779,11 @@ public static class CombatSystem
         return best;
     }
 
-    private static Int2 PickSpreadGoalTile(Int2 baseGoal, int index, GridMap map, HashSet<Int2> taken)
+    /// <summary>However far that is: the middle of a lake can be a long way from the shore.</summary>
+    private static Int2 FindNearestStandableTile(Int2 tile, PlayerMap map) =>
+        map.FindNearestPassableTile(tile, IntMath.Max(map.Width, map.Height)) ?? tile;
+
+    private static Int2 PickSpreadGoalTile(Int2 baseGoal, int index, PlayerMap map, HashSet<Int2> taken)
     {
         if (index == 0 && map.IsPassable(baseGoal) && !taken.Contains(baseGoal))
         {

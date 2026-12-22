@@ -198,4 +198,25 @@ public sealed class AirfieldTests
         jet.Aircraft.AltitudeMilli = 0;
         Assert.False(world.CanPlaceBuilding(1, "power_plant", site));
     }
+
+    [Fact]
+    public void FreedPad_GoesToTheCirclingJet_NotToANewOne()
+    {
+        var world = WorldWithAirfield(out _, fastBuilds: false);
+        for (int i = 0; i < 4; i++) world.SpawnJet();
+        var second = world.SpawnBuildingDirect(1, "airfield", new Int2(27, 26));
+        var circling = world.SpawnJet();
+        Assert.Equal(second.Id, circling.Aircraft!.HomeAirfieldId);
+        world.EnqueueCommand(new QueueBuildCommand(1, "bomber"));
+        world.Run(100);
+        world.EnqueueCommand(new SellBuildingCommand(1, second.Id));
+        world.Run(120);
+        Assert.True(world.GetPlayer(1).AircraftQueue.Active!.IsWaitingForPad);
+        Assert.Null(circling.Aircraft.HomeAirfieldId);
+
+        Jets(world).First(j => j != circling).Damage(10_000);
+        world.Run(3);
+        Assert.NotNull(circling.Aircraft.HomeAirfieldId);
+        Assert.True(world.GetPlayer(1).AircraftQueue.Active!.IsWaitingForPad);
+    }
 }
