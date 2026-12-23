@@ -1,0 +1,86 @@
+name: BB-D07 temporary fog renderer verification
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/bb-d07-visual-diagnostic.yml'
+permissions:
+  contents: read
+jobs:
+  visual:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+      LIBGL_ALWAYS_SOFTWARE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ee4fb43cc11583bae75bc2f0f4188780391c2b8c
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-dotnet@d4c94342e560b34958eacfc5d055d21461ed1c5d
+        with:
+          dotnet-version: 8.0.x
+      - name: Confirm exact revision and build
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'ee4fb43cc11583bae75bc2f0f4188780391c2b8c'
+          test "$(git rev-parse HEAD^)" = '1392d4827c944075439daf01c53faecef857946f'
+          test "$(git diff HEAD^ HEAD --name-only)" = 'src/Rts.Godot/Shaders/fog.gdshader'
+          dotnet build BrownoutBrigade.sln
+      - name: Set up software renderers
+        run: |
+          set -euo pipefail
+          if ! command -v xvfb-run || ! compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb mesa-vulkan-drivers
+          fi
+          icd="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)"
+          test -n "$icd"
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
+          cd "$RUNNER_TEMP"
+          file=Godot_v4.7.2-stable_mono_linux_x86_64.zip
+          curl -fsSL --retry 3 -O "https://github.com/godotengine/godot/releases/download/4.7.2-stable/$file"
+          printf '%s  %s\n' '1855960b27ee3ef5e66e5e228cced69d55637b24334a7411162687dcd077d8f9f645348cdb8eae984bec8135d49ed855a1e3a16476786b8bce60774fd8402d13' "$file" | sha512sum --check --strict
+          unzip -q "$file"
+          echo "GODOT=$RUNNER_TEMP/Godot_v4.7.2-stable_mono_linux_x86_64/Godot_v4.7.2-stable_mono_linux.x86_64" >> "$GITHUB_ENV"
+      - name: Capture baseline and final under both actual renderers
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bb-d07-evidence"
+          mkdir -p "$out"
+          shader=src/Rts.Godot/Shaders/fog.gdshader
+          for phase in before after; do
+            if [[ "$phase" == before ]]; then
+              git show '1392d4827c944075439daf01c53faecef857946f:'"$shader" > "$shader"
+              test "$(git hash-object "$shader")" = "$(git rev-parse '1392d4827c944075439daf01c53faecef857946f:'"$shader")"
+            else
+              git show 'ee4fb43cc11583bae75bc2f0f4188780391c2b8c:'"$shader" > "$shader"
+              test "$(git hash-object "$shader")" = eec895634c0d1283d4e08b617216960998ff5c77
+            fi
+            printf '%s %s\n' "$phase" "$(git hash-object "$shader")" | tee -a "$out/shader-blobs.txt"
+            "$GODOT" --headless --path src/Rts.Godot --import > "$out/$phase-import.log" 2>&1
+            for method in forward_plus gl_compatibility; do
+              dir="$out/$phase-$method"
+              mkdir -p "$dir"
+              driver=vulkan
+              if [[ "$method" == gl_compatibility ]]; then driver=opengl3; fi
+              BB_D06_SCREENSHOTS="$dir" timeout 150 xvfb-run -a -s "-screen 0 1920x1080x24" "$GODOT" --path src/Rts.Godot --rendering-method "$method" --rendering-driver "$driver" --audio-driver Dummy --resolution 1280x720 res://Tests/MinimapControlGroupsSmoke.tscn 2>&1 | tee "$dir/render.log"
+              grep -F 'BB-D06 SMOKE OK' "$dir/render.log"
+              grep -Ei 'llvmpipe|lavapipe' "$dir/render.log"
+              if grep -E '^(SHADER |SCRIPT |USER )?ERROR|Exception' "$dir/render.log"; then exit 1; fi
+              test -s "$dir/minimap-1280x720.png"
+              rm -f "$dir/minimap-1920x1080.png"
+              sha256sum "$dir/minimap-1280x720.png" | tee -a "$out/sha256.txt"
+            done
+          done
+          test -z "$(git diff --name-only)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: bb-d07-fog-matrix
+          path: ${{ runner.temp }}/bb-d07-evidence
+          retention-days: 7
