@@ -15,7 +15,8 @@ public partial class BoxSelector : Control
     private const double MaxClickSeconds = 0.25;
 
     private SimDriver _sim = null!;
-    private Camera3D _camera = null!;
+    private OrthoCamera _camera = null!;
+    private readonly ControlGroups _controlGroups = new();
 
     // The left button is down on the playfield. Until this becomes a selection box, releasing it is a click.
     private bool _isPressed;
@@ -37,7 +38,7 @@ public partial class BoxSelector : Control
     {
         MouseFilter = MouseFilterEnum.Ignore;
         _sim = GetParent<SimDriver>();
-        _camera = _sim.GetNode<Camera3D>("Camera3D");
+        _camera = _sim.GetNode<OrthoCamera>("Camera3D");
         MouseCursors.Load();
     }
 
@@ -52,6 +53,7 @@ public partial class BoxSelector : Control
 
     public override void _Process(double delta)
     {
+        _controlGroups.Prune(_sim.CurrentSnapshot);
         Vector2 mouse = GetViewport().GetMousePosition();
 
         // Every frame, not just on mouse motion: the box also grows when the map scrolls under a resting cursor.
@@ -89,7 +91,7 @@ public partial class BoxSelector : Control
     {
         if (@event is InputEventKey { Pressed: true, Echo: false } key)
         {
-            if (TryHandleHotkey(key.Keycode))
+            if (TryHandleGroupHotkey(key) || TryHandleHotkey(key.Keycode))
             {
                 GetViewport().SetInputAsHandled();
             }
@@ -239,6 +241,29 @@ public partial class BoxSelector : Control
                 _sim.SubmitCommand(new StopCommand(SimDriver.LocalPlayerId, unitIds));
                 break;
         }
+    }
+
+    private bool TryHandleGroupHotkey(InputEventKey key)
+    {
+        int group = (int)key.Keycode - (int)Key.Key1;
+        if (group < 0 || group >= 9 || key.AltPressed || key.MetaPressed || key.ShiftPressed) return false;
+        SimSnapshot snapshot = _sim.CurrentSnapshot;
+        if (key.CtrlPressed)
+        {
+            _controlGroups.Assign(group, _sim.SelectedUnitIds, snapshot);
+        }
+        else
+        {
+            var recall = _controlGroups.Recall(group, snapshot, Time.GetTicksMsec());
+            if (recall.Members.Length == 0) return true;
+            _sim.CancelPlacementMode();
+            _sim.SetCursorMode(CursorMode.Select);
+            _sim.SetSelectedUnits(recall.Members);
+            if (recall.Center is { } center)
+                _camera.FocusOnWorldPosition(new Vector3(center.X / (float)snapshot.MilliPerTile, 0,
+                    center.Y / (float)snapshot.MilliPerTile), setAsHome: false);
+        }
+        return true;
     }
 
     private bool TryHandleHotkey(Key keycode)

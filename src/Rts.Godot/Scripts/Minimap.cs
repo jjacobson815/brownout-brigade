@@ -1,0 +1,145 @@
+using Godot;
+using Rts.Core.Math;
+using Rts.Core.Simulation;
+using Rts.Core.Vision;
+
+namespace Rts.GodotApp;
+
+/// <summary>Player-filtered, north-up overview. No access to SimWorld or unfiltered snapshots.</summary>
+public partial class Minimap : Control
+{
+    private static readonly Color Unexplored = new(0.035f, 0.045f, 0.055f);
+    private static readonly Color Explored = new(0.16f, 0.20f, 0.19f);
+    private static readonly Color VisibleGround = new(0.32f, 0.39f, 0.34f);
+    private static readonly Color Ore = new(0.92f, 0.72f, 0.22f);
+    private static readonly Color OwnBuilding = new(0.32f, 0.72f, 1f);
+    private static readonly Color OwnUnit = new(0.37f, 1f, 0.48f);
+    private static readonly Color Enemy = new(1f, 0.30f, 0.28f);
+
+    private SimSnapshot? _snapshot;
+    private OrthoCamera _camera = null!;
+    private bool _dragging;
+
+    public void Initialize(OrthoCamera camera)
+    {
+        _camera = camera;
+        CustomMinimumSize = new Vector2(0, 142);
+        SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        MouseFilter = MouseFilterEnum.Stop;
+        MouseDefaultCursorShape = CursorShape.PointingHand;
+        FocusMode = FocusModeEnum.None;
+        TooltipText = "Minimap: click or drag to move the camera.";
+    }
+
+    public void SetSnapshot(SimSnapshot snapshot)
+    {
+        if (ReferenceEquals(snapshot, _snapshot)) return;
+        _snapshot = snapshot;
+        QueueRedraw();
+    }
+
+    // Fail closed: a caller cannot accidentally reveal the omniscient simulation snapshot.
+    internal static IEnumerable<BuildingSnapshot> VisibleBuildings(SimSnapshot snapshot) =>
+        snapshot.ViewerPlayerId == SimDriver.LocalPlayerId
+            ? snapshot.Buildings.Where(b => b.Hp > 0 && !b.IsRemembered)
+            : Enumerable.Empty<BuildingSnapshot>();
+
+    internal static IEnumerable<UnitSnapshot> VisibleUnits(SimSnapshot snapshot) =>
+        snapshot.ViewerPlayerId == SimDriver.LocalPlayerId
+            ? snapshot.Units.Where(u => u.Hp > 0)
+            : Enumerable.Empty<UnitSnapshot>();
+
+    private Rect2 MapRect(SimSnapshot snap)
+    {
+        const float margin = 2f;
+        float scale = Mathf.Max(0f, Mathf.Min((Size.X - margin * 2) / snap.MapWidth, (Size.Y - margin * 2) / snap.MapHeight));
+        Vector2 dimensions = new(snap.MapWidth * scale, snap.MapHeight * scale);
+        return new Rect2((Size - dimensions) * 0.5f, dimensions);
+    }
+
+    private static Color GroundColor(VisibilityState state) => state switch
+    {
+        VisibilityState.Visible => VisibleGround,
+        VisibilityState.Explored => Explored,
+        _ => Unexplored
+    };
+
+    public override void _Draw()
+    {
+        DrawRect(new Rect2(Vector2.Zero, Size), Unexplored);
+        if (_snapshot is not { ViewerPlayerId: SimDriver.LocalPlayerId, Visibility: { } visibility } snap) return;
+        Rect2 map = MapRect(snap);
+        if (map.Size.X <= 0 || map.Size.Y <= 0) return;
+        Vector2 tile = map.Size / new Vector2(snap.MapWidth, snap.MapHeight);
+
+        // Draw contiguous visibility runs rather than issuing thousands of separate tile draws.
+        for (int y = 0; y < snap.MapHeight; y++)
+        {
+            int start = 0;
+            VisibilityState state = visibility.GetState(new Int2(0, y));
+            for (int x = 1; x <= snap.MapWidth; x++)
+            {
+                VisibilityState next = x < snap.MapWidth ? visibility.GetState(new Int2(x, y)) : VisibilityState.Unexplored;
+                if (x < snap.MapWidth && next == state) continue;
+                DrawRect(new Rect2(map.Position + new Vector2(start * tile.X, y * tile.Y),
+                    new Vector2((x - start) * tile.X, tile.Y)), GroundColor(state));
+                start = x;
+                state = next;
+            }
+        }
+        // Ore comes from the viewer's known map, never the real map. Unexplored tiles remain black.
+        foreach (var ore in snap.OreTiles)
+        {
+            if (visibility.GetState(ore.Tile) == VisibilityState.Unexplored) continue;
+            DrawRect(new Rect2(map.Position + new Vector2(ore.Tile.X * tile.X, ore.Tile.Y * tile.Y), tile), Ore);
+        }
+        foreach (var building in VisibleBuildings(snap))
+        {
+            Vector2 origin = map.Position + new Vector2(building.OriginTile.X * tile.X, building.OriginTile.Y * tile.Y);
+            Vector2 size = new(building.Footprint.X * tile.X, building.Footprint.Y * tile.Y);
+            DrawRect(new Rect2(origin, size), building.OwnerId == SimDriver.LocalPlayerId ? OwnBuilding : Enemy);
+        }
+        foreach (var unit in VisibleUnits(snap))
+        {
+            Vector2 center = map.Position + new Vector2(unit.Pos.X / (float)snap.MilliPerTile * tile.X, unit.Pos.Y / (float)snap.MilliPerTile * tile.Y);
+            DrawCircle(center, Mathf.Clamp(tile.X * 0.7f, 2f, 4f), unit.OwnerId == SimDriver.LocalPlayerId ? OwnUnit : Enemy);
+        }
+        DrawRect(map, new Color(0.57f, 0.62f, 0.64f), filled: false, width: 1f);
+    }
+
+    public override void _Notification(int what)
+    {
+        if (what == NotificationWMWindowFocusOut) _dragging = false;
+        if (what == NotificationResized) QueueRedraw();
+    }
+
+    public override void _GuiInput(InputEvent @event)
+    {
+        if (@event is InputEventMouseButton { ButtonIndex: MouseButton.Left } button)
+        {
+            _dragging = button.Pressed;
+            if (_dragging) MoveCamera(button.Position);
+            AcceptEvent();
+        }
+        else if (@event is InputEventMouseMotion motion && _dragging)
+        {
+            _dragging = (motion.ButtonMask & MouseButtonMask.Left) != 0;
+            if (_dragging) MoveCamera(motion.Position);
+            AcceptEvent();
+        }
+    }
+
+    internal Vector3? WorldPositionAt(Vector2 position)
+    {
+        if (_snapshot is not { ViewerPlayerId: SimDriver.LocalPlayerId } snap) return null;
+        Rect2 map = MapRect(snap);
+        if (map.Size.X <= 0 || map.Size.Y <= 0) return null;
+        Vector2 relative = ((position - map.Position) / map.Size).Clamp(Vector2.Zero, Vector2.One);
+        return new Vector3(relative.X * snap.MapWidth, 0, relative.Y * snap.MapHeight);
+    }
+
+    private void MoveCamera(Vector2 position)
+    {
+        if (WorldPositionAt(position) is { } world) _camera.FocusOnWorldPosition(world, setAsHome: false);
+    }
+}

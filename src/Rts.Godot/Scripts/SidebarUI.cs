@@ -22,6 +22,7 @@ public partial class SidebarUI : PanelContainer
     private SimDriver _sim = null!;
     private ProductionTab _activeTab = ProductionTab.Buildings;
 
+    private Minimap _minimap = null!;
     private Label _creditsLabel = null!;
     private Label _powerLabel = null!;
     private ColorRect _powerFill = null!;
@@ -104,6 +105,13 @@ public partial class SidebarUI : PanelContainer
         };
         _creditsLabel.AddThemeFontSizeOverride("font_size", 20);
         mainCol.AddChild(_creditsLabel);
+
+        var mapLabel = new Label { Text = "MINIMAP · click / drag", HorizontalAlignment = HorizontalAlignment.Center };
+        mapLabel.AddThemeFontSizeOverride("font_size", 11);
+        mainCol.AddChild(mapLabel);
+        _minimap = new Minimap { Name = "Minimap" };
+        _minimap.Initialize(_sim.GetNode<OrthoCamera>("Camera3D"));
+        mainCol.AddChild(_minimap);
 
         var tabGrid = new GridContainer { Columns = 3 };
         tabGrid.AddThemeConstantOverride("h_separation", 4);
@@ -293,6 +301,7 @@ public partial class SidebarUI : PanelContainer
     public override void _Process(double delta)
     {
         var snap = _sim.CurrentSnapshot;
+        _minimap.SetSnapshot(snap);
         var player = snap.GetPlayer(SimDriver.LocalPlayerId);
         if (player is null) return;
 
