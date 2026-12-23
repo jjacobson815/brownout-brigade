@@ -22,7 +22,6 @@ public partial class OrthoCamera : Camera3D
     private const float ZoomLerpSpeed = 14f;
     private const float CameraDistance = 45f;
     private const float MapMin = 0f;
-    private const float MapMax = 64f;
 
     private Vector3 _focusPoint = new(10f, 0f, 10f);
     private Vector3 _homeFocusPoint = new(10f, 0f, 10f);
@@ -73,6 +72,7 @@ public partial class OrthoCamera : Camera3D
 
     public void FocusOnWorldPosition(Vector3 worldFocus, bool setAsHome = true)
     {
+        _hasZoomAnchor = false;
         _focusPoint = ClampFocus(worldFocus);
         if (setAsHome)
         {
@@ -267,12 +267,12 @@ public partial class OrthoCamera : Camera3D
         }
     }
 
-    private static Vector3 ClampFocus(Vector3 pos)
+    private Vector3 ClampFocus(Vector3 pos)
     {
         return new Vector3(
-            Mathf.Clamp(pos.X, MapMin, MapMax),
+            Mathf.Clamp(pos.X, MapMin, _sim.CurrentSnapshot.MapWidth),
             0f,
-            Mathf.Clamp(pos.Z, MapMin, MapMax));
+            Mathf.Clamp(pos.Z, MapMin, _sim.CurrentSnapshot.MapHeight));
     }
 
     private bool TryProjectScreenToGround(Vector2 screenPos, out Vector3 groundPos)
