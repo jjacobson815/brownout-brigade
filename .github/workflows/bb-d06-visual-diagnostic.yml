@@ -1,0 +1,57 @@
+name: BB-D06 temporary minimap screenshots
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/bb-d06-visual-diagnostic.yml'
+permissions:
+  contents: read
+jobs:
+  visual:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+      BB_D06_SCREENSHOTS: /tmp/bb-d06-screenshots
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - name: Build exact Godot presentation revision
+        run: dotnet build BrownoutBrigade.sln
+      - name: Download and verify official Godot Mono editor
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          base=https://github.com/godotengine/godot/releases/download/4.7.2-stable
+          file=Godot_v4.7.2-stable_mono_linux_x86_64.zip
+          curl -fsSL --retry 3 -O "$base/$file"
+          curl -fsSL --retry 3 -O "$base/SHA512-SUMS.txt"
+          grep -F "$file" SHA512-SUMS.txt | sha512sum --check --strict
+          unzip -q "$file"
+          echo "GODOT=$RUNNER_TEMP/Godot_v4.7.2-stable_mono_linux_x86_64/Godot_v4.7.2-stable_mono_linux.x86_64" >> "$GITHUB_ENV"
+      - name: Import resources and run headless assertions
+        run: |
+          set -euo pipefail
+          mkdir -p "$BB_D06_SCREENSHOTS"
+          "$GODOT" --headless --path src/Rts.Godot --import
+          timeout 60 "$GODOT" --headless --path src/Rts.Godot res://Tests/MinimapControlGroupsSmoke.tscn 2>&1 | tee "$BB_D06_SCREENSHOTS/headless.log"
+          grep -F "BB-D06 SMOKE OK" "$BB_D06_SCREENSHOTS/headless.log"
+      - name: Render the actual scene under Xvfb (software OpenGL)
+        run: |
+          set -euo pipefail
+          command -v xvfb-run
+          LIBGL_ALWAYS_SOFTWARE=1 timeout 120 xvfb-run -a -s "-screen 0 1920x1080x24" "$GODOT" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --resolution 1280x720 res://Tests/MinimapControlGroupsSmoke.tscn 2>&1 | tee "$BB_D06_SCREENSHOTS/visual.log"
+          grep -F "BB-D06 SMOKE OK" "$BB_D06_SCREENSHOTS/visual.log"
+          test -s "$BB_D06_SCREENSHOTS/minimap-1280x720.png"
+          test -s "$BB_D06_SCREENSHOTS/minimap-1920x1080.png"
+          sha256sum "$BB_D06_SCREENSHOTS/"*.png | tee "$BB_D06_SCREENSHOTS/sha256.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: bb-d06-minimap-actual-render
+          path: /tmp/bb-d06-screenshots
+          retention-days: 7
