@@ -15,7 +15,14 @@ void vertex() {
 }
 
 vec3 world_at(vec2 uv, float depth, mat4 inv_projection, mat4 inv_view) {
-	vec4 view = inv_projection * vec4(uv * 2.0 - 1.0, depth, 1.0);
+	// The sampled reverse-Z depth is [0,1] on both backends, but OpenGL
+	// Compatibility expects [-1,1] in clip/NDC Z before inverse projection.
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	vec3 ndc = vec3(uv, depth) * 2.0 - 1.0;
+#else
+	vec3 ndc = vec3(uv * 2.0 - 1.0, depth);
+#endif
+	vec4 view = inv_projection * vec4(ndc, 1.0);
 	return (inv_view * vec4(view.xyz / view.w, 1.0)).xyz;
 }
 
