@@ -41,6 +41,7 @@ A base-building real-time strategy game in the style of the early-2000s classics
 │   │   └── Simulation/         # SimWorld, SimSnapshot, PowerGrid, ProductionQueue, BaseManagement, MatchSystem, commands
 │   └── Rts.Godot/              # Godot 4.7.2 (.NET 8) thin 3D shell & sidebar UI
 │       ├── project.godot
+│       ├── Rts.Godot.sln          # Needed by Godot to export; use BrownoutBrigade.sln for everything else
 │       ├── Scenes/             # Main.tscn, Sidebar.tscn, UnitVisual.tscn
 │       ├── Shaders/            # Fire, smoke, fog, ground and other effect shaders
 │       └── Scripts/            # SimDriver.cs, SkirmishMap.cs, UnitView.cs, BattleEffects.cs, FogOverlay.cs, BoxSelector.cs, MouseCursors.cs, SidebarUI.cs, DisplaySettings.cs, ...
