@@ -1,0 +1,132 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  GODOT_VERSION: 4.7.2
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Both systems must agree, because the simulation has to be deterministic.
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - name: Build everything (warnings are errors)
+        run: dotnet build BrownoutBrigade.sln
+      - name: Run the simulation tests
+        run: dotnet test tests/Rts.Core.Tests/Rts.Core.Tests.csproj --no-build
+
+  package:
+    name: Package the game
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - name: Cache Godot
+        id: godot-cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/godot
+            ~/.local/share/godot/export_templates
+          key: godot-mono-${{ env.GODOT_VERSION }}-x86_64
+      - name: Download and verify Godot
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          base="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable"
+          editor="Godot_v${GODOT_VERSION}-stable_mono_linux_x86_64.zip"
+          templates="Godot_v${GODOT_VERSION}-stable_mono_export_templates.tpz"
+          work="$(mktemp -d)"
+          cd "$work"
+          for file in "$editor" "$templates" SHA512-SUMS.txt; do
+            curl -fsSL --retry 3 -O "$base/$file"
+          done
+          grep -F -e "$editor" -e "$templates" SHA512-SUMS.txt | sha512sum --check --strict
+          mkdir -p ~/godot
+          unzip -q "$editor" -d ~/godot
+          target=~/.local/share/godot/export_templates/${GODOT_VERSION}.stable.mono
+          mkdir -p "$target"
+          unzip -q "$templates"
+          mv templates/version.txt templates/windows_*_x86_64* templates/linux_*.x86_64 "$target"/
+      - name: Export for Windows and Linux
+        run: |
+          set -euo pipefail
+          godot="$(ls ~/godot/*/Godot_v*_linux.x86_64)"
+          mkdir -p dist/windows/data dist/linux/data
+          "$godot" --headless --path src/Rts.Godot --import
+          "$godot" --headless --path src/Rts.Godot --export-release Windows "$PWD/dist/windows/BrownoutBrigade.exe"
+          "$godot" --headless --path src/Rts.Godot --export-release Linux "$PWD/dist/linux/BrownoutBrigade.x86_64"
+          cp data/rules.json dist/windows/data/
+          cp data/rules.json dist/linux/data/
+          test -s dist/windows/BrownoutBrigade.exe
+          test -s dist/windows/BrownoutBrigade.pck
+          test -n "$(find dist/windows -name Rts.Core.dll)"
+      - name: Start the packaged game and play 10 seconds without a screen
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          timeout 120 "$GITHUB_WORKSPACE/dist/linux/BrownoutBrigade.x86_64" --headless --fixed-fps 60 --quit-after 600 2>&1 | tee smoke.log
+          if grep -E '^(SCRIPT |USER )?ERROR|Exception' smoke.log; then
+            echo "::error::The packaged game reported an error."
+            exit 1
+          fi
+      - name: Zip the builds
+        run: |
+          set -euo pipefail
+          mkdir out
+          (cd dist/windows && zip -qr ../../out/BrownoutBrigade-windows-x64.zip .)
+          (cd dist/linux && zip -qr ../../out/BrownoutBrigade-linux-x64.zip .)
+          ls -lh out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: BrownoutBrigade
+          path: out/
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish the release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: BrownoutBrigade
+          path: out
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" out/*.zip --verify-tag --generate-notes --title "Brownout Brigade $GITHUB_REF_NAME"

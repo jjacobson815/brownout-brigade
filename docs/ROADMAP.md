@@ -1,6 +1,6 @@
-# Development Roadmap — RA2-Style Headless RTS Prototype
+# Development Roadmap — Brownout Brigade
 
-This roadmap sequences seven self-contained milestones that evolve `rts_prototype` from its v0.1 vertical slice into a complete, deterministic Red Alert 2–style skirmish RTS.
+This roadmap sequences seven self-contained milestones that evolve the game from its v0.1 vertical slice into a complete, deterministic skirmish RTS.
 
 **Core Discipline**: Milestones 1–6 operate exclusively inside `src/Rts.Core`, `data/rules.json`, and `tests/Rts.Core.Tests` (zero Godot dependencies; verified with `dotnet test tests/Rts.Core.Tests/Rts.Core.Tests.csproj`). Milestone 7 wires the completed simulation features into `src/Rts.Godot`.
 
@@ -9,7 +9,7 @@ This roadmap sequences seven self-contained milestones that evolve `rts_prototyp
 ## Milestone 1 (Core): Tactical Orders, Armor/Warhead Matrix, Turrets & Match Lifecycle
 **Status**: Done in Core.
 
-**Goal**: Deepen combat, add essential RA2 base/unit commands, and track match Victory/Defeat.
+**Goal**: Deepen combat, add essential base/unit commands, and track match Victory/Defeat.
 - **Commands**: `AttackMoveCommand`, `StopCommand`, `SellBuildingCommand` (partial credit refund, data-driven refund percentage), `RepairBuildingCommand` (toggle drip-spend HP repair), `SetRallyPointCommand`.
 - **Combat & Defenses**:
   - Data-driven `warheads` and `armorType` integer percentage multipliers in `data/rules.json` (minimum 1 damage when base damage > 0 and multiplier > 0).
@@ -21,8 +21,8 @@ This roadmap sequences seven self-contained milestones that evolve `rts_prototyp
 ## Milestone 2 (Core): 4-Tab Tech Tree Expansion & Multi-Factory Production
 **Status**: Done in Core.
 
-**Goal**: Support classic RA2 4-tab production (`Buildings`, `Defenses`, `Infantry`, `Vehicles`) and a richer unit roster.
-- **Data (`data/rules.json`)**: Add `barracks`, `gun_turret`, `infantry` (GI), `rocket_infantry`, and `heavy_tank` with distinct warheads, armor types, speeds, and costs.
+**Goal**: Support classic 4-tab production (`Buildings`, `Defenses`, `Infantry`, `Vehicles`) and a richer unit roster.
+- **Data (`data/rules.json`)**: Add `barracks`, `gun_turret`, `infantry`, `rocket_infantry`, and `heavy_tank` with distinct warheads, armor types, speeds, and costs.
 - **Production System**:
   - Generalize `PlayerState` queues across all 4 `ProductionTab`s while preserving clean snapshot APIs.
   - Add data-driven multi-producer build-speed scaling (e.g., owning 2+ War Factories or Barracks accelerates that tab's production speed by an integer percentage bonus per extra producer, capped by rules).
@@ -84,4 +84,4 @@ This roadmap sequences seven self-contained milestones that evolve `rts_prototyp
 - **Sidebar & HUD (`SidebarUI.cs`)**: 4 production tabs (`Buildings`, `Defenses`, `Infantry`, `Vehicles`), Repair/Sell cursor modes, Primary Building indicator, and Victory/Defeat overlay.
 - **Controls (`BoxSelector.cs`, `OrthoCamera.cs`)**: `A`+Click Attack-Move, `S` Stop, `Ctrl+1..9` / `1..9` control groups, left-click rally point placement, and interactive clickable Minimap.
 - **Visuals (`SimDriver.cs`)**: Per-unit/building graybox silhouettes for new roster, Fog-of-War / Shroud ground overlay driven by `CreateSnapshotForPlayer(LocalPlayerId)`, turret rotation/tracers, and live `SkirmishAiController` driving Player 2.
-- **Acceptance**: `dotnet build ra2-proto.sln --nologo` succeeds with 0 warnings, zero gameplay logic leaks into `src/Rts.Godot`, and manual/headless smoke launch works cleanly.
+- **Acceptance**: `dotnet build BrownoutBrigade.sln --nologo` succeeds with 0 warnings, zero gameplay logic leaks into `src/Rts.Godot`, and manual/headless smoke launch works cleanly.

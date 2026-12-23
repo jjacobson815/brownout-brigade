@@ -179,7 +179,7 @@
       "prerequisites": ["refinery"]
     },
     "light_tank": {
-      "displayName": "Grizzly Tank",
+      "displayName": "Lancer Tank",
       "category": "vehicle",
       "cost": 700,
       "buildTicks": 100,
@@ -196,7 +196,7 @@
       "prerequisites": ["war_factory"]
     },
     "heavy_tank": {
-      "displayName": "Rhino Tank",
+      "displayName": "Mauler Tank",
       "category": "vehicle",
       "cost": 900,
       "buildTicks": 130,

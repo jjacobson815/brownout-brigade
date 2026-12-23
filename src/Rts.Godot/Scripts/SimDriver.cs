@@ -168,6 +168,15 @@ public partial class SimDriver : Node3D
 
     private static string ResolveRulesPath()
     {
+        // A packaged game has no project folder. Its data folder ships next to the executable.
+        if (!OS.HasFeature("editor"))
+        {
+            string packaged = Path.Combine(Path.GetDirectoryName(OS.GetExecutablePath()) ?? ".", "data", "rules.json");
+            return File.Exists(packaged)
+                ? packaged
+                : throw new FileNotFoundException("Could not locate data/rules.json next to the game.", packaged);
+        }
+
         string direct = ProjectSettings.GlobalizePath("res://../../data/rules.json");
         if (File.Exists(direct))
         {

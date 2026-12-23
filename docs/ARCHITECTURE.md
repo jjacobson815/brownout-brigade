@@ -2,7 +2,7 @@
 
 ## 1. Solution Structure
 
-`ra2-proto.sln` contains three `.NET 8` projects, all compiled with `<Nullable>enable</Nullable>` and `<TreatWarningsAsErrors>true</TreatWarningsAsErrors>`:
+`BrownoutBrigade.sln` contains three `.NET 8` projects, all compiled with `<Nullable>enable</Nullable>` and `<TreatWarningsAsErrors>true</TreatWarningsAsErrors>`:
 
 | Project | Path | SDK / Dependencies | Role |
 | :--- | :--- | :--- | :--- |
@@ -17,7 +17,7 @@
   ```
 - **Full Solution Build (requires `Godot.NET.Sdk/4.7.2` restore access):**
   ```bash
-  dotnet build ra2-proto.sln --nologo
+  dotnet build BrownoutBrigade.sln --nologo
   ```
 - **Run Playable Godot Prototype:**
   ```bash

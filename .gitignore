@@ -15,3 +15,7 @@ obj/
 .idea/
 .vscode/
 *.log
+
+# Packaged builds
+dist/
+out/

@@ -5,7 +5,7 @@ using Rts.Core.Units;
 namespace Rts.GodotApp;
 
 /// <summary>
-/// Fixed right-hand RA2-style sidebar (~240px wide): Credits, vertical Power bar,
+/// Fixed right-hand sidebar (~240px wide): Credits, vertical Power bar,
 /// Buildings/Defenses/Infantry/Vehicles/Aircraft tabs, build progress/READY tiles, right-click cancel,
 /// and Repair / Sell / Primary building tools.
 /// </summary>

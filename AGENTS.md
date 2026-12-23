@@ -1,4 +1,4 @@
-# Workspace Rules: RA2-Style Headless RTS Prototype
+# Workspace Rules: Brownout Brigade
 
 ## Architecture Boundaries
 1. `src/Rts.Core` MUST remain pure .NET 8 with ZERO references to `GodotSharp` or Godot namespaces.

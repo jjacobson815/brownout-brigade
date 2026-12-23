@@ -1,8 +1,8 @@
-# Game Design Document — RA2-Style Headless RTS Prototype
+# Game Design Document — Brownout Brigade
 
 ## 1. Vision & Core Pillars
 
-An isometric, base-building real-time strategy game inspired by **Command & Conquer: Red Alert 2**, engineered around four non-negotiable pillars:
+An isometric, base-building real-time strategy game in the style of the early-2000s classics, engineered around four non-negotiable pillars:
 
 1. **Classic Sidebar Macro + Snappy Tactical Micro**: Continuous drip-spend production via a right-hand tabbed sidebar, power-grid management, ore harvesting loops, and responsive unit control.
 2. **Bit-Exact Determinism**: Every tick runs at a fixed `20 Hz` (`50 ms`) using pure integer milli-tile math (`1000 = 1.0 tile`) and a seeded `SplitMix64` PRNG (`SimRng`). Two runs with the same seed and `ISimCommand` stream produce identical 64-bit FNV-1a state hashes on every tick.
@@ -37,8 +37,8 @@ The prototype already implements a working end-to-end economy, production, harve
 | Building | `flak_turret` | Flak Turret | 700 | 100 | 400 | 1x1 | -25 | `barracks` | Defense tab; anti-air only; range `8000m`, `26` `flak`, `10`-tick reload; offline in low power |
 | Building | `airfield` | Airfield | 1200 | 160 | 800 | 5x3 | -40 | `refinery` | Produces `aircraft`; 4 pads, one jet each |
 | Unit | `harvester` | Ore Miner | 1400 | 160 | 600 | 75 m/tick, r=420 | — | `refinery` | Carry `1000`, unload `40` ticks |
-| Unit | `light_tank` | Grizzly Tank | 700 | 100 | 300 | 110 m/tick, r=380 | — | `war_factory` | Range `5000m` (5 tiles), `44` `ap_shell`, `30`-tick reload; turret |
-| Unit | `heavy_tank` | Rhino Tank | 900 | 130 | 450 | 85 m/tick, r=420 | — | `war_factory` | Heavy armor; range `5500m`, `70` `ap_shell`, `40`-tick reload; slower turret |
+| Unit | `light_tank` | Lancer Tank | 700 | 100 | 300 | 110 m/tick, r=380 | — | `war_factory` | Range `5000m` (5 tiles), `44` `ap_shell`, `30`-tick reload; turret |
+| Unit | `heavy_tank` | Mauler Tank | 900 | 130 | 450 | 85 m/tick, r=420 | — | `war_factory` | Heavy armor; range `5500m`, `70` `ap_shell`, `40`-tick reload; slower turret |
 | Unit | `infantry` | Rifle Infantry | 200 | 50 | 125 | 60 m/tick, r=200 | — | `barracks` | Range `4000m`, `15` `small_arms`, `15`-tick reload |
 | Unit | `rocket_infantry` | Rocket Infantry | 300 | 70 | 100 | 50 m/tick, r=200 | — | `barracks` | Range `5500m`, `40` `rocket`, `50`-tick reload; hits ground and air |
 | Unit | `bomber` | Vulture Bomber | 1200 | 180 | 240 | 300 m/tick, flies | — | `airfield` | 4 bombs: `130` `bomb` each, `1700m` blast radius, `35%` at the edge; `40` ticks to rearm each |
@@ -74,7 +74,7 @@ The prototype already implements a working end-to-end economy, production, harve
 
 ## 3. Target Skirmish Experience (Design Goals)
 
-To grow the vertical slice into a complete, replayable RA2-style skirmish game, the design targets six core systems:
+To grow the vertical slice into a complete, replayable skirmish game, the design targets six core systems:
 
 1. **Tactical Orders & Base Management**:
    - `AttackMove`, `Stop`, `SetRallyPoint`, `SellBuilding` (partial credit refund + footprint clear), and `RepairBuilding` (continuous drip-spend HP restoration).
@@ -82,7 +82,7 @@ To grow the vertical slice into a complete, replayable RA2-style skirmish game, 
    - **Victory / Defeat Conditions**: Explicit match lifecycle tracking player elimination and match winner.
 2. **Classic 4-Tab Tech Tree & Base Defenses**:
    - Four production tabs: `Buildings`, `Defenses`, `Infantry`, `Vehicles`.
-   - New units & buildings: `barracks`, `infantry` (GI), `rocket_infantry`, `heavy_tank`, and power-dependent defensive turrets (`gun_turret` / `pillbox`) that auto-fire at enemies and go offline during low power if marked `requiresPower`.
+   - New units & buildings: `barracks`, `infantry`, `rocket_infantry`, `heavy_tank`, and power-dependent defensive turrets (`gun_turret` / `pillbox`) that auto-fire at enemies and go offline during low power if marked `requiresPower`.
    - Multiple production structures accelerate build speed (data-driven bonus) and support designating a Primary Producer.
 3. **Scalable Group Locomotion**:
    - Large armies (30–100+ units) move smoothly through chokepoints via cached integer flow-fields, spatial-hash neighbor queries, and anti-oscillation local steering without losing determinism or leaking allocations.
