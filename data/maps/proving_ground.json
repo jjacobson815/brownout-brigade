@@ -1,0 +1,264 @@
+{
+  "id": "proving_ground",
+  "name": "Proving Ground",
+  "description": "A starting base, forward outpost and defended opposing base.",
+  "width": 64,
+  "height": 64,
+  "starts": [
+    {
+      "playerId": 1,
+      "conyard": [
+        8,
+        8
+      ],
+      "conyardOrder": 0,
+      "placements": [
+        {
+          "kind": "building",
+          "id": "power_plant",
+          "tile": [
+            5,
+            8
+          ]
+        },
+        {
+          "kind": "building",
+          "id": "power_plant",
+          "tile": [
+            5,
+            11
+          ]
+        },
+        {
+          "kind": "building",
+          "id": "airfield",
+          "tile": [
+            8,
+            13
+          ]
+        },
+        {
+          "kind": "unit",
+          "id": "bomber",
+          "tile": [
+            8,
+            13
+          ]
+        },
+        {
+          "kind": "unit",
+          "id": "bomber",
+          "tile": [
+            8,
+            13
+          ]
+        },
+        {
+          "kind": "unit",
+          "id": "light_tank",
+          "tile": [
+            14,
+            15
+          ]
+        },
+        {
+          "kind": "unit",
+          "id": "light_tank",
+          "tile": [
+            16,
+            14
+          ]
+        },
+        {
+          "kind": "unit",
+          "id": "heavy_tank",
+          "tile": [
+            15,
+            17
+          ]
+        }
+      ]
+    },
+    {
+      "playerId": 2,
+      "conyard": [
+        48,
+        48
+      ],
+      "conyardOrder": 6,
+      "placements": [
+        {
+          "kind": "building",
+          "id": "power_plant",
+          "tile": [
+            29,
+            29
+          ]
+        },
+        {
+          "kind": "building",
+          "id": "barracks",
+          "tile": [
+            32,
+            29
+          ]
+        },
+        {
+          "kind": "unit",
+          "id": "light_tank",
+          "tile": [
+            27,
+            27
+          ]
+        },
+        {
+          "kind": "unit",
+          "id": "light_tank",
+          "tile": [
+            30,
+            26
+          ]
+        },
+        {
+          "kind": "unit",
+          "id": "infantry",
+          "tile": [
+            28,
+            32
+          ]
+        },
+        {
+          "kind": "unit",
+          "id": "infantry",
+          "tile": [
+            31,
+            33
+          ]
+        },
+        {
+          "kind": "building",
+          "id": "power_plant",
+          "tile": [
+            45,
+            48
+          ]
+        },
+        {
+          "kind": "building",
+          "id": "power_plant",
+          "tile": [
+            52,
+            48
+          ]
+        },
+        {
+          "kind": "building",
+          "id": "power_plant",
+          "tile": [
+            52,
+            51
+          ]
+        },
+        {
+          "kind": "building",
+          "id": "refinery",
+          "tile": [
+            48,
+            53
+          ]
+        },
+        {
+          "kind": "building",
+          "id": "war_factory",
+          "tile": [
+            43,
+            52
+          ]
+        },
+        {
+          "kind": "building",
+          "id": "flak_turret",
+          "tile": [
+            46,
+            45
+          ]
+        },
+        {
+          "kind": "building",
+          "id": "flak_turret",
+          "tile": [
+            51,
+            46
+          ]
+        },
+        {
+          "kind": "building",
+          "id": "gun_turret",
+          "tile": [
+            43,
+            46
+          ]
+        },
+        {
+          "kind": "unit",
+          "id": "heavy_tank",
+          "tile": [
+            41,
+            48
+          ]
+        },
+        {
+          "kind": "unit",
+          "id": "light_tank",
+          "tile": [
+            42,
+            45
+          ]
+        },
+        {
+          "kind": "unit",
+          "id": "light_tank",
+          "tile": [
+            47,
+            43
+          ]
+        },
+        {
+          "kind": "unit",
+          "id": "rocket_infantry",
+          "tile": [
+            44,
+            44
+          ]
+        },
+        {
+          "kind": "unit",
+          "id": "rocket_infantry",
+          "tile": [
+            49,
+            45
+          ]
+        },
+        {
+          "kind": "unit",
+          "id": "infantry",
+          "tile": [
+            42,
+            50
+          ]
+        }
+      ]
+    }
+  ],
+  "ore": [
+    {
+      "x": 15,
+      "y": 8,
+      "width": 4,
+      "height": 4,
+      "amount": 1000
+    }
+  ],
+  "blocked": [],
+  "opaque": []
+}

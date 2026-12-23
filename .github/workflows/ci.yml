@@ -84,8 +84,8 @@ jobs:
           "$godot" --headless --path src/Rts.Godot --import
           "$godot" --headless --path src/Rts.Godot --export-release Windows "$PWD/dist/windows/BrownoutBrigade.exe"
           "$godot" --headless --path src/Rts.Godot --export-release Linux "$PWD/dist/linux/BrownoutBrigade.x86_64"
-          cp data/rules.json dist/windows/data/
-          cp data/rules.json dist/linux/data/
+          cp -r data/. dist/windows/data/
+          cp -r data/. dist/linux/data/
           test -s dist/windows/BrownoutBrigade.exe
           test -s dist/windows/BrownoutBrigade.pck
           test -n "$(find dist/windows -name Rts.Core.dll)"
