@@ -266,7 +266,7 @@ public sealed class SkirmishAiCombatTests
                 rows.Add($"{mapId}:{seed}:{r.WinnerPlayerId}:{r.EndedAtTick}:{r.FinalHash:X16}:{s.WinnerPlayerId}:{s.EndedAtTick}:{s.FinalHash:X16}");
             }
         }
-        Assert.True(false, "BB_OS_HASH_WITNESS|" + string.Join("|", rows));
+        Assert.Fail("BB_OS_HASH_WITNESS|" + string.Join("|", rows));
     }
 
     [Fact]
