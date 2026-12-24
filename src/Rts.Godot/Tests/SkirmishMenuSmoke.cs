@@ -247,6 +247,13 @@ public partial class SkirmishMenuSmoke : Node
                 var overlay = first.GetNode<MatchOverlay>("MatchOverlay");
                 for (int i = 0; i < 120 && !overlay.Visible; i++) await Frames(1);
                 Check(overlay.Visible, "actual match ended with replay controls");
+                await Frames(4);
+                foreach (string name in new[] { "PlayAgain", "ChangeMap", "Quit" })
+                {
+                    var rect = ((Button)overlay.FindChild(name, true, false)!).GetGlobalRect();
+                    Check(GetViewport().GetVisibleRect().Encloses(rect), $"{name} is on screen at {size}");
+                }
+                await Capture("results", size, "BB_RESULTS_SCREENSHOTS");
                 ulong endedSeed = first.MatchSeed;
                 var replay = (Button)overlay.FindChild("PlayAgain", true, false)!;
                 await Click(replay.GetGlobalRect().GetCenter());
