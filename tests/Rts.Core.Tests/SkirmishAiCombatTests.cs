@@ -469,6 +469,42 @@ public sealed class SkirmishAiCombatTests
         Assert.NotEqual(first, PlayTo(20));
     }
 
+
+    [Theory]
+    [InlineData("switchyard")]
+    [InlineData("spillway")]
+    [InlineData("gridiron_basin")]
+    public void NormalVsNormal_StartPositionFairness_TenSeedsPerShippedMap(string mapId)
+    {
+        var normal = SkirmishAiBaseTests.LoadAiDb().GetProfile("normal");
+        ulong[] seeds = [101, 202, 303, 404, 505, 606, 707, 808, 909, 1010];
+
+        int p1Wins = 0;
+        int p2Wins = 0;
+        int draws = 0;
+
+        for (int i = 0; i < seeds.Length; i++)
+        {
+            ulong seed = seeds[i];
+            var result = RunAiMatch(CreateMapWorld(mapId, seed), normal, normal, seed);
+            Assert.True(result.MaxSilentTicksP1 < MaxSilentTicksWhileAffordable,
+                $"{mapId} seed {seed}: P1 stalled {result.MaxSilentTicksP1} ticks.");
+            Assert.True(result.MaxSilentTicksP2 < MaxSilentTicksWhileAffordable,
+                $"{mapId} seed {seed}: P2 stalled {result.MaxSilentTicksP2} ticks.");
+
+            if (result.WinnerPlayerId == 1) p1Wins++;
+            else if (result.WinnerPlayerId == 2) p2Wins++;
+            else draws++;
+
+            _output.WriteLine($"{mapId} seed={seed}: winner=P{result.WinnerPlayerId?.ToString() ?? "Draw"} tick={result.EndedAtTick}");
+        }
+
+        _output.WriteLine($"{mapId} Normal vs Normal (10 seeds): P1={p1Wins}, P2={p2Wins}, Draws={draws} (limit <= 7 each).");
+
+        Assert.True(p1Wins <= 7, $"{mapId}: Player 1 won {p1Wins}/10 (fairness limit <= 7).");
+        Assert.True(p2Wins <= 7, $"{mapId}: Player 2 won {p2Wins}/10 (fairness limit <= 7).");
+    }
+
     private static int CountExplored(SimWorld world, int playerId)
     {
         var vis = world.GetVisibility(playerId).RawStates;

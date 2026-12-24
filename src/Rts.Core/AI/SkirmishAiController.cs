@@ -68,6 +68,8 @@ public sealed class SkirmishAiController
 
     private bool _enemyAirSpotted;
     private bool _scoutWaypointsBuilt;
+    private bool _orientationResolved;
+    private bool _isFlippedStart;
     private int _scoutUnitId = -1;
     private Int2? _scoutGoalTile;
     private int _scoutStalledDecisions;
@@ -138,8 +140,14 @@ public sealed class SkirmishAiController
         }
 
         Int2 homeTile = GetHomeCenterTile(snapshot);
+        Int2 homeCenter2x = GetHomeCenter2x(snapshot);
+        if (!_orientationResolved)
+        {
+            _isFlippedStart = ComputeFlippedStart(homeCenter2x, snapshot.MapWidth, snapshot.MapHeight);
+            _orientationResolved = true;
+        }
         EnsureScoutWaypoints(snapshot, homeTile);
-        Int2 stagingTile = ComputeStagingTile(snapshot, knownMap, homeTile);
+        Int2 stagingTile = ComputeStagingTile(snapshot, knownMap, homeTile, homeCenter2x, _isFlippedStart);
 
         bool baseUnderAttack = DetectBaseOrHarvesterThreat(snapshot, homeTile, out Int2? threatTile);
 
@@ -165,7 +173,7 @@ public sealed class SkirmishAiController
         {
             ManageAttackWaves(world, snapshot, knownMap, homeTile, stagingTile, tick);
         }
-        ManageBombers(world, tick);
+        ManageBombers(world, snapshot, homeCenter2x, tick);
 
         // 4. Anti-stall safeguard: never stay silent while able to spend or act.
         if (tick - _lastCommandTick >= AntiStallThresholdTicks)
@@ -328,7 +336,8 @@ public sealed class SkirmishAiController
             if (nearAsset)
             {
                 long d = enemyTile.DistanceSquared(homeTile);
-                if (d < bestDistSq)
+                if (d < bestDistSq ||
+                    (d == bestDistSq && threatTile is { } prevThreat && CompareCanonicalTile(enemyTile, prevThreat, _isFlippedStart) < 0))
                 {
                     bestDistSq = d;
                     threatTile = enemyTile;
@@ -1144,7 +1153,7 @@ public sealed class SkirmishAiController
         _lastAttackLaunchTick = tick;
     }
 
-    private void ManageBombers(SimWorld world, int tick)
+    private void ManageBombers(SimWorld world, SimSnapshot snapshot, Int2 homeCenter2x, int tick)
     {
         if (!Profile.UsesBombers || _ownBombers.Count == 0)
         {
@@ -1168,7 +1177,7 @@ public sealed class SkirmishAiController
             return;
         }
 
-        BuildingSnapshot? bestBuilding = PickBestBomberBuildingTarget();
+        BuildingSnapshot? bestBuilding = PickBestBomberBuildingTarget(homeCenter2x);
         if (bestBuilding is not null)
         {
             Enqueue(world, new AttackTargetCommand(PlayerId, _scratchUnitIds.ToArray(), bestBuilding.Id), tick);
@@ -1177,6 +1186,9 @@ public sealed class SkirmishAiController
 
         UnitSnapshot? bestUnit = null;
         int bestPriority = -1;
+        long bestUnitDistSq = long.MaxValue;
+        Int2 bestUnitTile = default;
+        int mpt = snapshot.MilliPerTile;
         for (int i = 0; i < _visibleEnemyUnits.Count; i++)
         {
             var u = _visibleEnemyUnits[i];
@@ -1193,9 +1205,18 @@ public sealed class SkirmishAiController
                 _ => 1
             };
 
-            if (prio > bestPriority || (prio == bestPriority && bestUnit is not null && u.Id < bestUnit.Id))
+            Int2 uTile = u.Pos.ToTile(mpt);
+            long distSq = DistSq2x(new Int2(uTile.X * 2, uTile.Y * 2), homeCenter2x);
+            bool better = prio > bestPriority ||
+                          (prio == bestPriority && (distSq < bestUnitDistSq ||
+                           (distSq == bestUnitDistSq && bestUnit is not null &&
+                            (CompareCanonicalTile(uTile, bestUnitTile, _isFlippedStart) < 0 ||
+                             (uTile == bestUnitTile && u.Id < bestUnit.Id)))));
+            if (better)
             {
                 bestPriority = prio;
+                bestUnitDistSq = distSq;
+                bestUnitTile = uTile;
                 bestUnit = u;
             }
         }
@@ -1248,10 +1269,12 @@ public sealed class SkirmishAiController
         }
     }
 
-    private BuildingSnapshot? PickBestBomberBuildingTarget()
+    private BuildingSnapshot? PickBestBomberBuildingTarget(Int2 homeCenter2x)
     {
         BuildingSnapshot? best = null;
         int bestScore = int.MinValue;
+        long bestDistSq = long.MaxValue;
+        Int2 bestCenter2x = default;
 
         for (int i = 0; i < _enemyBuildings.Count; i++)
         {
@@ -1274,13 +1297,13 @@ public sealed class SkirmishAiController
                 score += 10;
             }
 
+            Int2 bCenter2x = GetBuildingCenter2x(b);
             if (Profile.RetreatsDamagedTanks && b.DefId != PowerPlantId && b.DefId != FlakTurretId)
             {
-                Int2 bCenter = GetBuildingCenterTile(b);
                 for (int f = 0; f < _enemyBuildings.Count; f++)
                 {
                     var other = _enemyBuildings[f];
-                    if (other.DefId == FlakTurretId && bCenter.DistanceSquared(GetBuildingCenterTile(other)) <= 64)
+                    if (other.DefId == FlakTurretId && DistSq2x(bCenter2x, GetBuildingCenter2x(other)) <= 256)
                     {
                         score -= 25;
                         break;
@@ -1288,9 +1311,17 @@ public sealed class SkirmishAiController
                 }
             }
 
-            if (score > bestScore || (score == bestScore && best is not null && b.Id < best.Id))
+            long distSq = DistSq2x(bCenter2x, homeCenter2x);
+            bool better = score > bestScore ||
+                          (score == bestScore && (distSq < bestDistSq ||
+                           (distSq == bestDistSq && best is not null &&
+                            (CompareCanonicalTile(bCenter2x, bestCenter2x, _isFlippedStart) < 0 ||
+                             (bCenter2x == bestCenter2x && b.Id < best.Id)))));
+            if (better)
             {
                 bestScore = score;
+                bestDistSq = distSq;
+                bestCenter2x = bCenter2x;
                 best = b;
             }
         }
@@ -1300,9 +1331,11 @@ public sealed class SkirmishAiController
 
     private Int2? PickAttackTargetTile(SimSnapshot snapshot, PlayerMap knownMap, Int2 homeTile)
     {
+        Int2 homeCenter2x = GetHomeCenter2x(snapshot);
         BuildingSnapshot? bestBuilding = null;
         int bestPrio = -1;
         long bestDistSq = long.MaxValue;
+        Int2 bestCenter2x = default;
 
         for (int i = 0; i < _enemyBuildings.Count; i++)
         {
@@ -1317,12 +1350,18 @@ public sealed class SkirmishAiController
                 _ => 2
             };
 
-            Int2 center = GetBuildingCenterTile(b);
-            long d = center.DistanceSquared(homeTile);
-            if (prio > bestPrio || (prio == bestPrio && (d < bestDistSq || (d == bestDistSq && bestBuilding is not null && b.Id < bestBuilding.Id))))
+            Int2 center2x = GetBuildingCenter2x(b);
+            long d = DistSq2x(center2x, homeCenter2x);
+            bool better = prio > bestPrio ||
+                          (prio == bestPrio && (d < bestDistSq ||
+                           (d == bestDistSq && bestBuilding is not null &&
+                            (CompareCanonicalTile(center2x, bestCenter2x, _isFlippedStart) < 0 ||
+                             (center2x == bestCenter2x && b.Id < bestBuilding.Id)))));
+            if (better)
             {
                 bestPrio = prio;
                 bestDistSq = d;
+                bestCenter2x = center2x;
                 bestBuilding = b;
             }
         }
@@ -1330,7 +1369,7 @@ public sealed class SkirmishAiController
         if (bestBuilding is not null)
         {
             Int2 center = GetBuildingCenterTile(bestBuilding);
-            return knownMap.FindNearestPassableTile(center, maxRadius: 8) ?? center;
+            return FindNearestPassableSymmetric(knownMap, center, maxRadius: 8, _isFlippedStart) ?? center;
         }
 
         Int2? nearestEnemy = null;
@@ -1345,8 +1384,9 @@ public sealed class SkirmishAiController
             }
 
             Int2 tile = u.Pos.ToTile(mpt);
-            long d = tile.DistanceSquared(homeTile);
-            if (d < nearestUnitDistSq)
+            long d = DistSq2x(new Int2(tile.X * 2, tile.Y * 2), homeCenter2x);
+            if (d < nearestUnitDistSq ||
+                (d == nearestUnitDistSq && nearestEnemy is { } prevEnemy && CompareCanonicalTile(tile, prevEnemy, _isFlippedStart) < 0))
             {
                 nearestUnitDistSq = d;
                 nearestEnemy = tile;
@@ -1355,7 +1395,7 @@ public sealed class SkirmishAiController
 
         if (nearestEnemy is { } enemyTile)
         {
-            return knownMap.FindNearestPassableTile(enemyTile, maxRadius: 8) ?? enemyTile;
+            return FindNearestPassableSymmetric(knownMap, enemyTile, maxRadius: 8, _isFlippedStart) ?? enemyTile;
         }
 
         Int2? unexplored = PickNextUnexploredTile(snapshot, knownMap);
@@ -1368,7 +1408,7 @@ public sealed class SkirmishAiController
         {
             Int2 wp = _scoutWaypoints[_sweepSectorCursor % _scoutWaypoints.Count];
             _sweepSectorCursor++;
-            return knownMap.FindNearestPassableTile(wp, maxRadius: 8) ?? wp;
+            return FindNearestPassableSymmetric(knownMap, wp, maxRadius: 8, _isFlippedStart) ?? wp;
         }
 
         return null;
@@ -1388,7 +1428,7 @@ public sealed class SkirmishAiController
             Int2 wp = _scoutWaypoints[idx];
             if (vis.GetState(wp) == VisibilityState.Unexplored)
             {
-                Int2? passable = knownMap.FindNearestPassableTile(wp, maxRadius: 8);
+                Int2? passable = FindNearestPassableSymmetric(knownMap, wp, maxRadius: 8, _isFlippedStart);
                 if (passable is { } tile)
                 {
                     _scoutWaypointCursor = (idx + 1) % _scoutWaypoints.Count;
@@ -1400,9 +1440,11 @@ public sealed class SkirmishAiController
         int step = IntMath.Max(4, IntMath.Min(snapshot.MapWidth, snapshot.MapHeight) / 10);
         for (int y = step / 2; y < snapshot.MapHeight; y += step)
         {
+            int sy = _isFlippedStart ? (snapshot.MapHeight - 1 - y) : y;
             for (int x = step / 2; x < snapshot.MapWidth; x += step)
             {
-                var candidate = new Int2(x, y);
+                int sx = _isFlippedStart ? (snapshot.MapWidth - 1 - x) : x;
+                var candidate = new Int2(sx, sy);
                 if (vis.GetState(candidate) == VisibilityState.Unexplored && knownMap.IsPassable(candidate))
                 {
                     return candidate;
@@ -1432,16 +1474,20 @@ public sealed class SkirmishAiController
             IntMath.Clamp(w - 1 - homeTile.X, marginX, w - 1 - marginX),
             IntMath.Clamp(h - 1 - homeTile.Y, marginY, h - 1 - marginY));
 
+        Int2 Sym(int x, int y) => _isFlippedStart ? new Int2(w - 1 - x, h - 1 - y) : new Int2(x, y);
+        int midX = (w - 1) / 2;
+        int midY = (h - 1) / 2;
+
         _scoutWaypoints.Add(opposite);
-        _scoutWaypoints.Add(new Int2(w - 1 - marginX, marginY));
-        _scoutWaypoints.Add(new Int2(marginX, h - 1 - marginY));
-        _scoutWaypoints.Add(new Int2(w / 2, h / 2));
-        _scoutWaypoints.Add(new Int2(w / 2, marginY));
-        _scoutWaypoints.Add(new Int2(w / 2, h - 1 - marginY));
-        _scoutWaypoints.Add(new Int2(marginX, h / 2));
-        _scoutWaypoints.Add(new Int2(w - 1 - marginX, h / 2));
-        _scoutWaypoints.Add(new Int2(marginX, marginY));
-        _scoutWaypoints.Add(new Int2(w - 1 - marginX, h - 1 - marginY));
+        _scoutWaypoints.Add(Sym(w - 1 - marginX, marginY));
+        _scoutWaypoints.Add(Sym(marginX, h - 1 - marginY));
+        _scoutWaypoints.Add(Sym(midX, midY));
+        _scoutWaypoints.Add(Sym(midX, marginY));
+        _scoutWaypoints.Add(Sym(midX, h - 1 - marginY));
+        _scoutWaypoints.Add(Sym(marginX, midY));
+        _scoutWaypoints.Add(Sym(w - 1 - marginX, midY));
+        _scoutWaypoints.Add(Sym(marginX, marginY));
+        _scoutWaypoints.Add(Sym(w - 1 - marginX, h - 1 - marginY));
 
         // The likeliest enemy corner always comes first. The order of the rest varies by seed.
         for (int i = _scoutWaypoints.Count - 1; i > 1; i--)
@@ -1508,11 +1554,17 @@ public sealed class SkirmishAiController
         return new Int2(snapshot.MapWidth / 2, snapshot.MapHeight / 2);
     }
 
-    private static Int2 ComputeStagingTile(SimSnapshot snapshot, PlayerMap knownMap, Int2 homeTile)
+    private static Int2 ComputeStagingTile(
+        SimSnapshot snapshot,
+        PlayerMap knownMap,
+        Int2 homeTile,
+        Int2 homeCenter2x,
+        bool flippedStart)
     {
-        Int2 mapCenter = new(snapshot.MapWidth / 2, snapshot.MapHeight / 2);
-        int dx = mapCenter.X - homeTile.X;
-        int dy = mapCenter.Y - homeTile.Y;
+        int centerX2 = snapshot.MapWidth - 1;
+        int centerY2 = snapshot.MapHeight - 1;
+        int dx = centerX2 - homeCenter2x.X;
+        int dy = centerY2 - homeCenter2x.Y;
         int stepX = dx > 0 ? 7 : (dx < 0 ? -7 : 0);
         int stepY = dy > 0 ? 7 : (dy < 0 ? -7 : 0);
 
@@ -1520,7 +1572,7 @@ public sealed class SkirmishAiController
             IntMath.Clamp(homeTile.X + stepX, 2, snapshot.MapWidth - 3),
             IntMath.Clamp(homeTile.Y + stepY, 2, snapshot.MapHeight - 3));
 
-        return knownMap.FindNearestPassableTile(raw, maxRadius: 10) ?? homeTile;
+        return FindNearestPassableSymmetric(knownMap, raw, maxRadius: 10, flippedStart) ?? homeTile;
     }
 
     private Int2? FindPlacementTile(
@@ -1536,9 +1588,9 @@ public sealed class SkirmishAiController
             return null;
         }
 
-        Int2 anchorCenter = GetBuildingCenterTile(_buildRadiusProviders[0]);
-        Int2 mapCenter = new(snapshot.MapWidth / 2, snapshot.MapHeight / 2);
-        Int2? nearestOre = knownMap.FindNearestOreTile(anchorCenter);
+        Int2 anchorCenter2x = GetBuildingCenter2x(_buildRadiusProviders[0]);
+        Int2 mapCenter2x = new(snapshot.MapWidth - 1, snapshot.MapHeight - 1);
+        Int2? nearestOre = FindNearestKnownOreTile(knownMap, anchorCenter2x, _isFlippedStart);
 
         bool isRefinery = defId == RefineryId && nearestOre.HasValue;
         bool isDefense = def.Category == BuildingCategories.Defense;
@@ -1575,16 +1627,21 @@ public sealed class SkirmishAiController
                         continue;
                     }
 
-                    long score = ScorePlacement(origin, def, anchorCenter, mapCenter, nearestOre, isRefinery, isDefense);
+                    long score = ScorePlacement(origin, def, anchorCenter2x, mapCenter2x, nearestOre, isRefinery, isDefense);
                     bool coversOre = FootprintCoversKnownOre(origin, def.Footprint, knownMap);
 
-                    if (!coversOre && (score < bestNoOreScore || (score == bestNoOreScore && bestNoOre is { } bno && origin.CompareTo(bno) < 0)))
+                    if (!coversOre &&
+                        (score < bestNoOreScore ||
+                         (score == bestNoOreScore && bestNoOre is { } bno &&
+                          CompareCanonicalFootprint(origin, bno, def.Footprint, _isFlippedStart) < 0)))
                     {
                         bestNoOreScore = score;
                         bestNoOre = origin;
                     }
 
-                    if (score < bestAnyScore || (score == bestAnyScore && bestAny is { } ba && origin.CompareTo(ba) < 0))
+                    if (score < bestAnyScore ||
+                        (score == bestAnyScore && bestAny is { } ba &&
+                         CompareCanonicalFootprint(origin, ba, def.Footprint, _isFlippedStart) < 0))
                     {
                         bestAnyScore = score;
                         bestAny = origin;
@@ -1661,8 +1718,8 @@ public sealed class SkirmishAiController
     private static long ScorePlacement(
         Int2 origin,
         BuildingDef def,
-        Int2 anchorCenter,
-        Int2 mapCenter,
+        Int2 anchorCenter2x,
+        Int2 mapCenter2x,
         Int2? nearestOre,
         bool isRefinery,
         bool isDefense)
@@ -1670,16 +1727,166 @@ public sealed class SkirmishAiController
         if (isRefinery && nearestOre is { } oreTile)
         {
             Int2 dock = def.DockOffset is { } d ? origin + d : origin;
-            return dock.DistanceSquared(oreTile);
+            return DistSq2x(new Int2(dock.X * 2, dock.Y * 2), new Int2(oreTile.X * 2, oreTile.Y * 2));
         }
 
-        Int2 center = new(origin.X + def.Footprint.X / 2, origin.Y + def.Footprint.Y / 2);
+        Int2 center2x = new(origin.X * 2 + def.Footprint.X - 1, origin.Y * 2 + def.Footprint.Y - 1);
         if (isDefense)
         {
-            return center.DistanceSquared(mapCenter);
+            return DistSq2x(center2x, mapCenter2x);
         }
 
-        return center.DistanceSquared(anchorCenter);
+        return DistSq2x(center2x, anchorCenter2x);
+    }
+
+    private Int2 GetHomeCenter2x(SimSnapshot snapshot)
+    {
+        if (_buildRadiusProviders.Count > 0)
+        {
+            return GetBuildingCenter2x(_buildRadiusProviders[0]);
+        }
+
+        if (_ownBuildings.Count > 0)
+        {
+            return GetBuildingCenter2x(_ownBuildings[0]);
+        }
+
+        if (_ownCombatUnits.Count > 0)
+        {
+            Int2 tile = _ownCombatUnits[0].Pos.ToTile(snapshot.MilliPerTile);
+            return new Int2(tile.X * 2, tile.Y * 2);
+        }
+
+        return new Int2(snapshot.MapWidth - 1, snapshot.MapHeight - 1);
+    }
+
+    private static Int2 GetBuildingCenter2x(BuildingSnapshot building) =>
+        new(building.OriginTile.X * 2 + building.Footprint.X - 1, building.OriginTile.Y * 2 + building.Footprint.Y - 1);
+
+    private static long DistSq2x(Int2 a, Int2 b)
+    {
+        long dx = (long)a.X - b.X;
+        long dy = (long)a.Y - b.Y;
+        return dx * dx + dy * dy;
+    }
+
+    private static bool ComputeFlippedStart(Int2 homeCenter2x, int mapWidth, int mapHeight)
+    {
+        int centerX2 = mapWidth - 1;
+        int centerY2 = mapHeight - 1;
+        return homeCenter2x.X > centerX2 || (homeCenter2x.X == centerX2 && homeCenter2x.Y > centerY2);
+    }
+
+    private static int CompareCanonicalTile(Int2 a, Int2 b, bool flipped)
+    {
+        int ay = flipped ? -a.Y : a.Y;
+        int by = flipped ? -b.Y : b.Y;
+        int cmpY = ay.CompareTo(by);
+        if (cmpY != 0)
+        {
+            return cmpY;
+        }
+
+        int ax = flipped ? -a.X : a.X;
+        int bx = flipped ? -b.X : b.X;
+        return ax.CompareTo(bx);
+    }
+
+    private static int CompareCanonicalFootprint(Int2 originA, Int2 originB, Int2 footprint, bool flipped)
+    {
+        int ay = flipped ? -(originA.Y + footprint.Y - 1) : originA.Y;
+        int by = flipped ? -(originB.Y + footprint.Y - 1) : originB.Y;
+        int cmpY = ay.CompareTo(by);
+        if (cmpY != 0)
+        {
+            return cmpY;
+        }
+
+        int ax = flipped ? -(originA.X + footprint.X - 1) : originA.X;
+        int bx = flipped ? -(originB.X + footprint.X - 1) : originB.X;
+        return ax.CompareTo(bx);
+    }
+
+    private static Int2? FindNearestKnownOreTile(PlayerMap knownMap, Int2 fromCenter2x, bool flipped)
+    {
+        ReadOnlySpan<int> rawOre = knownMap.RawOre;
+        int width = knownMap.Width;
+        Int2? best = null;
+        long bestDistSq = long.MaxValue;
+
+        for (int i = 0; i < rawOre.Length; i++)
+        {
+            if (rawOre[i] <= 0)
+            {
+                continue;
+            }
+
+            var candidate = new Int2(i % width, i / width);
+            if (!knownMap.IsPassable(candidate))
+            {
+                continue;
+            }
+
+            long distSq = DistSq2x(new Int2(candidate.X * 2, candidate.Y * 2), fromCenter2x);
+            if (distSq < bestDistSq ||
+                (distSq == bestDistSq && best is { } prev && CompareCanonicalTile(candidate, prev, flipped) < 0))
+            {
+                bestDistSq = distSq;
+                best = candidate;
+            }
+        }
+
+        return best;
+    }
+
+    private static Int2? FindNearestPassableSymmetric(PlayerMap knownMap, Int2 target, int maxRadius, bool flipped)
+    {
+        if (knownMap.IsPassable(target))
+        {
+            return target;
+        }
+
+        for (int r = 1; r <= maxRadius; r++)
+        {
+            Int2? best = null;
+            long bestDistSq = long.MaxValue;
+            int minY = IntMath.Max(0, target.Y - r);
+            int maxY = IntMath.Min(knownMap.Height - 1, target.Y + r);
+            int minX = IntMath.Max(0, target.X - r);
+            int maxX = IntMath.Min(knownMap.Width - 1, target.X + r);
+
+            for (int y = minY; y <= maxY; y++)
+            {
+                for (int x = minX; x <= maxX; x++)
+                {
+                    if (IntMath.Abs(x - target.X) != r && IntMath.Abs(y - target.Y) != r)
+                    {
+                        continue;
+                    }
+
+                    var candidate = new Int2(x, y);
+                    if (!knownMap.IsPassable(candidate))
+                    {
+                        continue;
+                    }
+
+                    long distSq = candidate.DistanceSquared(target);
+                    if (distSq < bestDistSq ||
+                        (distSq == bestDistSq && best is { } prev && CompareCanonicalTile(candidate, prev, flipped) < 0))
+                    {
+                        bestDistSq = distSq;
+                        best = candidate;
+                    }
+                }
+            }
+
+            if (best.HasValue)
+            {
+                return best;
+            }
+        }
+
+        return null;
     }
 
     private bool HasCoreBase() =>
