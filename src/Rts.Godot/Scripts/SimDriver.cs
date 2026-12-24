@@ -93,6 +93,7 @@ public partial class SimDriver : Node3D
     private Node3D _oreLayer = null!;
     private Node3D _bombsLayer = null!;
     private BattleEffects _effects = null!;
+    public SkirmishAudio Audio { get; private set; } = null!;
     private FogOverlay _fog = null!;
     private MeshInstance3D _placementGhost = null!;
     private StandardMaterial3D _ghostMaterial = null!;
@@ -164,6 +165,8 @@ public partial class SimDriver : Node3D
         AddChild(_oreLayer);
         AddChild(_bombsLayer);
         AddChild(_effects);
+        Audio = new SkirmishAudio { Name = "SkirmishAudio" };
+        AddChild(Audio);
         AddChild(_fog);
         _effects.Initialize(_camera, new Vector2(_world.Map.Width, _world.Map.Height));
 
@@ -224,8 +227,10 @@ public partial class SimDriver : Node3D
         {
             _accumulator -= _tickIntervalSeconds;
             if (_snapshot.Match.Phase != MatchPhase.Ended) _opponent.Think(_world);
+            var previous = _snapshot;
             _world.Step();
             _snapshot = _world.CreateSnapshotForPlayer(LocalPlayerId);
+            SkirmishSoundCues.Observe(previous, _snapshot, LocalPlayerId, sound => Audio.TryPlay(sound, _snapshot.CurrentTick));
             PlayTickEvents();
             PruneDeadSelections();
         }
@@ -242,6 +247,11 @@ public partial class SimDriver : Node3D
     public void SubmitCommand(ISimCommand command)
     {
         _world.EnqueueCommand(command);
+        // The acknowledgement says the local UI submitted an order, not that
+        // a hidden target was hit or that the command succeeded.
+        if (command.PlayerId == LocalPlayerId && command is (MoveUnitsCommand or AttackTargetCommand or
+            AttackMoveCommand or AirStrikeCommand or StopCommand or SetRallyPointCommand))
+            Audio.TryPlay(SkirmishSound.Order, _snapshot.CurrentTick);
     }
 
     public void BeginPlacementMode(string buildingDefId)
