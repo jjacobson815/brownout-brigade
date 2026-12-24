@@ -231,6 +231,32 @@ public sealed class MatchStatsRecorderTests
         Assert.Equal(1, recorder.GetReportForViewer(1).GetPlayer(2)!.BuildingsLost);
     }
 
+    [Fact]
+    public void RefusesAnotherWorld_AndKeepsTheRunningMatchHidden()
+    {
+        var world = new SimWorld(TestRules.Load());
+        world.SpawnBuildingDirect(1, "conyard", new Int2(5, 5));
+        world.SpawnBuildingDirect(2, "conyard", new Int2(50, 50));
+        var recorder = new MatchStatsRecorder(world);
+        world.SpawnUnitDirect(2, "light_tank", new Int2(45, 45));
+        world.Step();
+        recorder.RecordTick(world);
+
+        var ended = new SimWorld(TestRules.Load());
+        ended.SpawnBuildingDirect(1, "conyard", new Int2(5, 5));
+        var lastBuilding = ended.SpawnBuildingDirect(2, "conyard", new Int2(50, 50));
+        ended.Step();
+        lastBuilding.Damage(lastBuilding.MaxHp);
+        ended.Step();
+        Assert.Equal(MatchPhase.Ended, ended.Match.Phase);
+
+        Assert.Throws<ArgumentException>(() => recorder.RecordTick(ended));
+        var report = recorder.GetReportForViewer(1);
+        Assert.False(report.MatchEnded);
+        Assert.Null(report.GetPlayer(2));
+        Assert.Equal(1, report.RecordedTick);
+    }
+
     private static void EndMatchByDestroying(SimWorld world, MatchStatsRecorder recorder, BuildingEntity lastBuilding)
     {
         lastBuilding.Damage(lastBuilding.MaxHp);
