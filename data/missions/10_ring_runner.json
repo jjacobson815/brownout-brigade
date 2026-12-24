@@ -1,0 +1,341 @@
+{
+  "id": "ring_runner",
+  "order": 10,
+  "name": "Mission 10: Ring Runner",
+  "summary": "Escort at least 3 Mauler Tanks around the central mesa of Ring Road to the southeastern extraction zone.",
+  "briefing": "A heavy armored column is cut off in the northwest sector of Ring Road while enemy hunter-killer teams close both highway lanes. The towering central mesa blocks all sightlines across the loop, making ambush checkpoints deadly. Escort at least three Mauler Tanks safely into the southeastern extraction zone before enemy patrols wipe them out.",
+  "hint": "Commit your whole column down one lane of the Ring Road instead of splitting up, using Rifle Infantry to screen Rocket Infantry ambushes.",
+  "mapId": "ring_road",
+  "difficulty": "normal",
+  "enemyAiEnabled": false,
+  "useStandardMatchEnd": false,
+  "clearStartsForPlayers": [
+    1,
+    2
+  ],
+  "startingCredits": {
+    "1": 0,
+    "2": 0
+  },
+  "tagExistingBuildings": [],
+  "initialPlacements": [
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "heavy_tank",
+      "tile": [
+        6,
+        6
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "heavy_tank",
+      "tile": [
+        8,
+        6
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "heavy_tank",
+      "tile": [
+        6,
+        8
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "heavy_tank",
+      "tile": [
+        8,
+        8
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "light_tank",
+      "tile": [
+        10,
+        7
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "light_tank",
+      "tile": [
+        7,
+        10
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "infantry",
+      "tile": [
+        9,
+        9
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "infantry",
+      "tile": [
+        10,
+        9
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "infantry",
+      "tile": [
+        9,
+        10
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "infantry",
+      "tile": [
+        10,
+        10
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "rocket_infantry",
+      "tile": [
+        7,
+        7
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "rocket_infantry",
+      "tile": [
+        9,
+        6
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "power_plant",
+      "tile": [
+        8,
+        30
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "pillbox",
+      "tile": [
+        6,
+        28
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "gun_turret",
+      "tile": [
+        11,
+        28
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 2,
+      "defId": "light_tank",
+      "tile": [
+        8,
+        34
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 2,
+      "defId": "rocket_infantry",
+      "tile": [
+        9,
+        34
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "power_plant",
+      "tile": [
+        54,
+        30
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "pillbox",
+      "tile": [
+        52,
+        28
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "gun_turret",
+      "tile": [
+        57,
+        28
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 2,
+      "defId": "light_tank",
+      "tile": [
+        55,
+        34
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 2,
+      "defId": "rocket_infantry",
+      "tile": [
+        54,
+        34
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "pillbox",
+      "tile": [
+        50,
+        50
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 2,
+      "defId": "heavy_tank",
+      "tile": [
+        53,
+        52
+      ]
+    }
+  ],
+  "goals": [
+    {
+      "id": "reach_extraction",
+      "description": "Escort at least 3 Mauler Tanks to the SE extraction zone",
+      "role": "win",
+      "condition": {
+        "type": "units_in_area",
+        "playerId": 1,
+        "defId": "heavy_tank",
+        "count": 3,
+        "areaMin": [
+          52,
+          52
+        ],
+        "areaMax": [
+          61,
+          61
+        ]
+      },
+      "showProgress": true
+    },
+    {
+      "id": "keep_maulers_alive",
+      "description": "Keep at least 3 Mauler Tanks alive",
+      "role": "fail",
+      "condition": {
+        "type": "units_left",
+        "playerId": 1,
+        "defId": "heavy_tank",
+        "maxCount": 2
+      },
+      "showProgress": true
+    }
+  ],
+  "triggers": [
+    {
+      "id": "pursuit_north",
+      "condition": {
+        "type": "time_reached",
+        "atTick": 1000
+      },
+      "actions": [
+        {
+          "type": "spawn_wave",
+          "playerId": 2,
+          "spawnTile": [
+            30,
+            4
+          ],
+          "attackMoveTile": [
+            10,
+            32
+          ],
+          "units": [
+            {
+              "defId": "light_tank",
+              "count": 2
+            },
+            {
+              "defId": "infantry",
+              "count": 4
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "intercept_south",
+      "condition": {
+        "type": "time_reached",
+        "atTick": 2000
+      },
+      "actions": [
+        {
+          "type": "spawn_wave",
+          "playerId": 2,
+          "spawnTile": [
+            30,
+            58
+          ],
+          "attackMoveTile": [
+            54,
+            54
+          ],
+          "units": [
+            {
+              "defId": "heavy_tank",
+              "count": 1
+            },
+            {
+              "defId": "light_tank",
+              "count": 2
+            },
+            {
+              "defId": "rocket_infantry",
+              "count": 2
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

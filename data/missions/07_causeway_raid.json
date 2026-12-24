@@ -1,0 +1,317 @@
+{
+  "id": "causeway_raid",
+  "order": 7,
+  "name": "Mission 7: Causeway Raid",
+  "summary": "Lead a rapid strike force down Rail Causeway to destroy the enemy War Factory and Ore Refinery before reinforcements arrive.",
+  "briefing": "Enemy logistics crews have fortified the southeastern yard of Rail Causeway behind its rubble embankments. Recon sweeps confirm a War Factory and Ore Refinery supplying their front line from the far corner. Strike down the causeways with your combined-arms task force and demolish both facilities before your squad is wiped out.",
+  "hint": "Push together down the western or eastern outer causeway to flank the Pillboxes with your Mauler Tanks.",
+  "mapId": "rail_causeway",
+  "difficulty": "normal",
+  "enemyAiEnabled": false,
+  "useStandardMatchEnd": false,
+  "clearStartsForPlayers": [
+    1,
+    2
+  ],
+  "startingCredits": {
+    "1": 0,
+    "2": 0
+  },
+  "tagExistingBuildings": [],
+  "initialPlacements": [
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "heavy_tank",
+      "tile": [
+        5,
+        5
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "heavy_tank",
+      "tile": [
+        7,
+        5
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "heavy_tank",
+      "tile": [
+        6,
+        7
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "light_tank",
+      "tile": [
+        8,
+        6
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "light_tank",
+      "tile": [
+        5,
+        8
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "light_tank",
+      "tile": [
+        9,
+        8
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "infantry",
+      "tile": [
+        4,
+        6
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "infantry",
+      "tile": [
+        4,
+        7
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "infantry",
+      "tile": [
+        5,
+        9
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "infantry",
+      "tile": [
+        6,
+        9
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "rocket_infantry",
+      "tile": [
+        7,
+        8
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "rocket_infantry",
+      "tile": [
+        8,
+        8
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "war_factory",
+      "tile": [
+        39,
+        39
+      ],
+      "tag": "causeway_factory"
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "refinery",
+      "tile": [
+        35,
+        42
+      ],
+      "tag": "causeway_refinery",
+      "spawnAttachedUnit": false
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "power_plant",
+      "tile": [
+        43,
+        39
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "power_plant",
+      "tile": [
+        43,
+        42
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "pillbox",
+      "tile": [
+        36,
+        36
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "gun_turret",
+      "tile": [
+        38,
+        36
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "pillbox",
+      "tile": [
+        35,
+        39
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 2,
+      "defId": "light_tank",
+      "tile": [
+        28,
+        30
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 2,
+      "defId": "light_tank",
+      "tile": [
+        25,
+        29
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 2,
+      "defId": "heavy_tank",
+      "tile": [
+        36,
+        37
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 2,
+      "defId": "infantry",
+      "tile": [
+        37,
+        37
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 2,
+      "defId": "infantry",
+      "tile": [
+        37,
+        38
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 2,
+      "defId": "rocket_infantry",
+      "tile": [
+        39,
+        37
+      ]
+    }
+  ],
+  "goals": [
+    {
+      "id": "destroy_factory",
+      "description": "Destroy the enemy War Factory",
+      "role": "win",
+      "condition": {
+        "type": "building_destroyed",
+        "buildingTag": "causeway_factory"
+      },
+      "showProgress": false
+    },
+    {
+      "id": "destroy_refinery",
+      "description": "Destroy the enemy Ore Refinery",
+      "role": "win",
+      "condition": {
+        "type": "building_destroyed",
+        "buildingTag": "causeway_refinery"
+      },
+      "showProgress": false
+    },
+    {
+      "id": "keep_squad_alive",
+      "description": "Keep at least one unit alive",
+      "role": "fail",
+      "condition": {
+        "type": "units_left",
+        "playerId": 1,
+        "maxCount": 0
+      },
+      "showProgress": false
+    }
+  ],
+  "triggers": [
+    {
+      "id": "flank_counter",
+      "condition": {
+        "type": "time_reached",
+        "atTick": 1200
+      },
+      "actions": [
+        {
+          "type": "spawn_wave",
+          "playerId": 2,
+          "spawnTile": [
+            44,
+            6
+          ],
+          "attackMoveTile": [
+            24,
+            24
+          ],
+          "units": [
+            {
+              "defId": "light_tank",
+              "count": 2
+            },
+            {
+              "defId": "infantry",
+              "count": 3
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

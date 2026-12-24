@@ -10,6 +10,7 @@ public partial class PauseOverlay : CanvasLayer
     private Button _resume = null!;
     private bool _leaving;
     private ControlsPage _controls = null!;
+    private FieldGuidePage _fieldGuide = null!;
 
     public override void _Ready()
     {
@@ -58,11 +59,20 @@ public partial class PauseOverlay : CanvasLayer
         var hints = new CheckButton { Name = "Hints", Text = "Hints", ButtonPressed = _sim.HintsEnabled };
         hints.Toggled += _sim.SetHintsEnabled;
         column.AddChild(hints);
-        var controls = AddButton(column, "Controls", "Controls", () => { });
+        var refsRow = new HBoxContainer { CustomMinimumSize = new Vector2(300, 44) };
+        refsRow.AddThemeConstantOverride("separation", 8);
+        var controls = new Button { Name = "Controls", Text = "Controls", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         controls.Pressed += () => _controls.Open(controls, panel);
+        var fieldGuide = new Button { Name = "FieldGuide", Text = "Field guide", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        fieldGuide.Pressed += () => _fieldGuide.Open(fieldGuide, panel);
+        refsRow.AddChild(controls);
+        refsRow.AddChild(fieldGuide);
+        column.AddChild(refsRow);
         column.AddChild(new Label { Text = "Esc to resume", HorizontalAlignment = HorizontalAlignment.Center });
         _controls = new ControlsPage();
         AddChild(_controls);
+        _fieldGuide = new FieldGuidePage(_sim.Rules);
+        AddChild(_fieldGuide);
     }
 
     private static Button AddButton(VBoxContainer parent, string name, string text, Action action)
@@ -91,7 +101,8 @@ public partial class PauseOverlay : CanvasLayer
         if (Visible && @event is InputEventKey { Keycode: Key.Escape, Pressed: true, Echo: false })
         {
             GetViewport().SetInputAsHandled();
-            if (_controls.Visible) _controls.Close();
+            if (_fieldGuide.Visible) _fieldGuide.Close();
+            else if (_controls.Visible) _controls.Close();
             else Resume();
         }
     }

@@ -1,0 +1,282 @@
+{
+  "id": "causeway_hold",
+  "order": 8,
+  "name": "Mission 8: Causeway Hold",
+  "summary": "Hold the northern bridgehead on Rail Causeway for 3 minutes without letting your power grid stay in brownout.",
+  "briefing": "Enemy armored columns are massing south of Rail Causeway to smash our northern railhead. Our power grid is already stretched thin, and a sustained blackout will shut down our defensive turrets. Hold the northern bank for three minutes, keep your Construction Yard intact, and avoid prolonged low power.",
+  "hint": "Build an extra Power Plant immediately before placing Gun Turrets at the central gap and side approaches.",
+  "mapId": "rail_causeway",
+  "difficulty": "normal",
+  "enemyAiEnabled": false,
+  "useStandardMatchEnd": false,
+  "clearStartsForPlayers": [
+    2
+  ],
+  "startingCredits": {
+    "1": 4000,
+    "2": 0
+  },
+  "tagExistingBuildings": [
+    {
+      "playerId": 1,
+      "defId": "conyard",
+      "tag": "north_conyard"
+    }
+  ],
+  "initialPlacements": [
+    {
+      "kind": "building",
+      "playerId": 1,
+      "defId": "power_plant",
+      "tile": [
+        2,
+        5
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 1,
+      "defId": "barracks",
+      "tile": [
+        9,
+        5
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 1,
+      "defId": "refinery",
+      "tile": [
+        10,
+        8
+      ],
+      "spawnAttachedUnit": true
+    },
+    {
+      "kind": "building",
+      "playerId": 1,
+      "defId": "pillbox",
+      "tile": [
+        21,
+        18
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 1,
+      "defId": "pillbox",
+      "tile": [
+        26,
+        18
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "light_tank",
+      "tile": [
+        23,
+        18
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "light_tank",
+      "tile": [
+        24,
+        18
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "infantry",
+      "tile": [
+        22,
+        17
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "infantry",
+      "tile": [
+        25,
+        17
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 2,
+      "defId": "light_tank",
+      "tile": [
+        23,
+        40
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 2,
+      "defId": "light_tank",
+      "tile": [
+        24,
+        40
+      ]
+    }
+  ],
+  "goals": [
+    {
+      "id": "hold_three_minutes",
+      "description": "Hold the causeway for 3 minutes",
+      "role": "win",
+      "condition": {
+        "type": "time_reached",
+        "atTick": 3600
+      },
+      "showProgress": true
+    },
+    {
+      "id": "protect_conyard",
+      "description": "Keep your Construction Yard standing",
+      "role": "fail",
+      "condition": {
+        "type": "building_destroyed",
+        "buildingTag": "north_conyard"
+      },
+      "showProgress": false
+    },
+    {
+      "id": "no_prolonged_blackout",
+      "description": "Do not stay in low power for 10 seconds total",
+      "role": "fail",
+      "condition": {
+        "type": "low_power",
+        "playerId": 1,
+        "ticks": 200
+      },
+      "showProgress": true
+    }
+  ],
+  "triggers": [
+    {
+      "id": "wave_1_center",
+      "condition": {
+        "type": "time_reached",
+        "atTick": 600
+      },
+      "actions": [
+        {
+          "type": "spawn_wave",
+          "playerId": 2,
+          "spawnTile": [
+            23,
+            42
+          ],
+          "attackMoveTile": [
+            10,
+            10
+          ],
+          "units": [
+            {
+              "defId": "infantry",
+              "count": 5
+            },
+            {
+              "defId": "light_tank",
+              "count": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wave_2_flanks",
+      "condition": {
+        "type": "time_reached",
+        "atTick": 1600
+      },
+      "actions": [
+        {
+          "type": "spawn_wave",
+          "playerId": 2,
+          "spawnTile": [
+            4,
+            42
+          ],
+          "attackMoveTile": [
+            8,
+            8
+          ],
+          "units": [
+            {
+              "defId": "light_tank",
+              "count": 2
+            },
+            {
+              "defId": "rocket_infantry",
+              "count": 3
+            }
+          ]
+        },
+        {
+          "type": "spawn_wave",
+          "playerId": 2,
+          "spawnTile": [
+            43,
+            42
+          ],
+          "attackMoveTile": [
+            12,
+            10
+          ],
+          "units": [
+            {
+              "defId": "heavy_tank",
+              "count": 1
+            },
+            {
+              "defId": "infantry",
+              "count": 4
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wave_3_final_push",
+      "condition": {
+        "type": "time_reached",
+        "atTick": 2700
+      },
+      "actions": [
+        {
+          "type": "spawn_wave",
+          "playerId": 2,
+          "spawnTile": [
+            23,
+            43
+          ],
+          "attackMoveTile": [
+            8,
+            8
+          ],
+          "units": [
+            {
+              "defId": "heavy_tank",
+              "count": 3
+            },
+            {
+              "defId": "light_tank",
+              "count": 2
+            },
+            {
+              "defId": "rocket_infantry",
+              "count": 4
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

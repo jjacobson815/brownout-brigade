@@ -57,7 +57,7 @@ public sealed class CampaignMissionsTests
             rules,
             maps);
 
-        Assert.Equal(6, missions.Length);
+        Assert.Equal(10, missions.Length);
         for (int i = 0; i < missions.Length; i++)
         {
             Assert.Equal(i + 1, missions[i].Order);

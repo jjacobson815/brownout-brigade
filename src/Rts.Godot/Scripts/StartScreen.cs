@@ -20,7 +20,9 @@ public partial class StartScreen : Control
     private Button _start = null!;
     private Button _startMission = null!;
     private bool _starting;
+    private RulesDatabase _rules = null!;
     private ControlsPage _controls = null!;
+    private FieldGuidePage _fieldGuide = null!;
     private MissionBriefingOverlay _briefing = null!;
 
     public override void _Ready()
@@ -30,9 +32,9 @@ public partial class StartScreen : Control
         try
         {
             string data = SkirmishLaunch.DataDirectory();
-            var rules = RulesDatabase.LoadFromFile(Path.Combine(data, "rules.json"));
-            _maps = SkirmishLaunch.LoadMaps(data, rules);
-            _missions = SkirmishLaunch.LoadMissions(data, rules, _maps);
+            _rules = RulesDatabase.LoadFromFile(Path.Combine(data, "rules.json"));
+            _maps = SkirmishLaunch.LoadMaps(data, _rules);
+            _missions = SkirmishLaunch.LoadMissions(data, _rules, _maps);
             var ai = AiDatabase.LoadFromFile(Path.Combine(data, "ai.json"));
             foreach (string level in Difficulties) ai.GetProfile(level);
             var cli = SkirmishLaunch.Choice is null ? SkirmishLaunch.ParseArguments(OS.GetCmdlineUserArgs()) : null;
@@ -109,9 +111,12 @@ public partial class StartScreen : Control
         var help = new HBoxContainer();
         var controls = new Button { Name = "Controls", Text = "Controls", SizeFlagsHorizontal = SizeFlags.ExpandFill };
         controls.Pressed += () => _controls.Open(controls, _mainPanel);
+        var fieldGuide = new Button { Name = "FieldGuide", Text = "Field Guide", SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        fieldGuide.Pressed += () => _fieldGuide.Open(fieldGuide, _mainPanel);
         var hints = new CheckButton { Name = "Hints", Text = "Hints", ButtonPressed = HintPreferences.Load() };
         hints.Toggled += HintPreferences.Save;
         help.AddChild(controls);
+        help.AddChild(fieldGuide);
         help.AddChild(hints);
         options.AddChild(help);
 
@@ -164,6 +169,8 @@ public partial class StartScreen : Control
 
         _controls = new ControlsPage();
         AddChild(_controls);
+        _fieldGuide = new FieldGuidePage(_rules);
+        AddChild(_fieldGuide);
         _briefing = new MissionBriefingOverlay();
         AddChild(_briefing);
 
@@ -201,6 +208,11 @@ public partial class StartScreen : Control
         {
             GetViewport().SetInputAsHandled();
             _briefing.Close();
+        }
+        else if (_fieldGuide is { Visible: true })
+        {
+            GetViewport().SetInputAsHandled();
+            _fieldGuide.Close();
         }
         else if (_controls is { Visible: true })
         {
