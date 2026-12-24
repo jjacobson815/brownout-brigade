@@ -1538,6 +1538,8 @@ public sealed class SkirmishAiController
 
         Int2 anchorCenter = GetBuildingCenterTile(_buildRadiusProviders[0]);
         Int2 mapCenter = new(snapshot.MapWidth / 2, snapshot.MapHeight / 2);
+        bool reversePlacementTie = anchorCenter.X > mapCenter.X ||
+            (anchorCenter.X == mapCenter.X && anchorCenter.Y > mapCenter.Y);
         Int2? nearestOre = knownMap.FindNearestOreTile(anchorCenter);
 
         bool isRefinery = defId == RefineryId && nearestOre.HasValue;
@@ -1578,13 +1580,13 @@ public sealed class SkirmishAiController
                     long score = ScorePlacement(origin, def, anchorCenter, mapCenter, nearestOre, isRefinery, isDefense);
                     bool coversOre = FootprintCoversKnownOre(origin, def.Footprint, knownMap);
 
-                    if (!coversOre && (score < bestNoOreScore || (score == bestNoOreScore && bestNoOre is { } bno && origin.CompareTo(bno) < 0)))
+                    if (!coversOre && (score < bestNoOreScore || (score == bestNoOreScore && bestNoOre is { } bno && (reversePlacementTie ? origin.CompareTo(bno) > 0 : origin.CompareTo(bno) < 0))))
                     {
                         bestNoOreScore = score;
                         bestNoOre = origin;
                     }
 
-                    if (score < bestAnyScore || (score == bestAnyScore && bestAny is { } ba && origin.CompareTo(ba) < 0))
+                    if (score < bestAnyScore || (score == bestAnyScore && bestAny is { } ba && (reversePlacementTie ? origin.CompareTo(ba) > 0 : origin.CompareTo(ba) < 0)))
                     {
                         bestAnyScore = score;
                         bestAny = origin;
