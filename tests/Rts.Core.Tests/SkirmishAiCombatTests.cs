@@ -248,6 +248,27 @@ public sealed class SkirmishAiCombatTests
         Assert.Equal(worldA.ComputeStateHash(), worldB.ComputeStateHash());
     }
 
+    // Temporary review-only witness; deliberately emits match hashes via one failing assertion.
+    [Fact]
+    public void CrossPlatformReview_EmitHashes_NotForMerge()
+    {
+        var db = SkirmishAiBaseTests.LoadAiDb();
+        var normal = db.GetProfile("normal");
+        var brutal = db.GetProfile("brutal");
+        var easy = db.GetProfile("easy");
+        var rows = new List<string>();
+        foreach (string mapId in new[] { "switchyard", "spillway", "gridiron_basin" })
+        {
+            foreach (ulong seed in new ulong[] { 101, 202 })
+            {
+                var r = RunAiMatch(CreateMapWorld(mapId, seed), brutal, easy, seed);
+                var s = RunAiMatch(CreateMapWorld(mapId, seed), normal, normal, seed);
+                rows.Add($"{mapId}:{seed}:{r.WinnerPlayerId}:{r.EndedAtTick}:{r.FinalHash:X16}:{s.WinnerPlayerId}:{s.EndedAtTick}:{s.FinalHash:X16}");
+            }
+        }
+        Assert.True(false, "BB_OS_HASH_WITNESS|" + string.Join("|", rows));
+    }
+
     [Fact]
     public void NormalAi_ScoutsUnexploredMap_PullsSquadToDefendHitBuilding_AndBuildsFlakAfterSeeingBomber()
     {
