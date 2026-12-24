@@ -148,3 +148,23 @@ On **Proving Ground**, you start with an airfield, two armed **Vulture Bombers**
 2. Box-select your tanks, press **A**, and left-click toward the outpost. They fight whatever they meet on the way.
 3. The main enemy base in the far south-east corner is covered by two **Flak Turrets** and two **Rocket Infantry**. Two bombers can hit it, but will hardly make it home. Knock out the flak or its power plants with tanks first, or send more jets.
 4. To build more jets, you need a **Power Plant**, an **Ore Refinery**, and a free airfield pad (4 per **Airfield**). They are in the **Aircraft** tab. The **Flak Turret** is in the **Defenses** tab and needs a **Barracks**.
+
+### Sound effects
+
+The pause menu's Sound volume slider and Mute switch are remembered in the local
+`user://settings.cfg` audio section. All audio is generated in `art/build_sounds.py`
+(Python standard library); no recorded sound, voice lines or music. Regenerate with
+`python art/build_sounds.py`. Sound cues use only the local player's filtered
+snapshot (a masked shooter is silent), plus acknowledgements of local input.
+The playback pool has six combat voices and two UI voices, with per-event
+tick cooldowns. Pausing stops all active audio instead of queuing it.
+
+| Event | File in Assets/Sounds |
+|---|---|
+| Rifle / rocket / cannon / flak | rifle.wav / rocket.wav / cannon.wav / flak.wav |
+| Visible or own bomb detonation | bomb.wav |
+| Known destroyed building | building_destroyed.wav |
+| New own building / unit | building_placed.wav / unit_ready.wav |
+| Local order submitted | order.wav |
+| Low power transition / own base damaged | low_power.wav / base_attack.wav |
+| Match victory / defeat | victory.wav / defeat.wav |

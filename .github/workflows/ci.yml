@@ -91,6 +91,15 @@ jobs:
           grep -F "BB-D09 PAUSE QUIT OK" "$RUNNER_TEMP/menu-smoke.log"
           timeout 60 "$godot" --headless --path src/Rts.Godot --fixed-fps 60 res://Tests/SkirmishMenuSmoke.tscn -- --bb-d09-quit-start 2>&1 | tee "$RUNNER_TEMP/start-quit.log"
           grep -F "BB-D09 START QUIT OK" "$RUNNER_TEMP/start-quit.log"
+          timeout 120 "$godot" --headless --path src/Rts.Godot --audio-driver Dummy --max-fps 60 res://Tests/SkirmishAudioSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/audio-smoke.log"
+          grep -F "BB-D10 AUDIO SMOKE OK" "$RUNNER_TEMP/audio-smoke.log"
+          if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/audio-smoke.log"; then exit 1; fi
+          mkdir -p "$RUNNER_TEMP/bb-d10-settings"
+          for mode in write read; do
+            XDG_DATA_HOME="$RUNNER_TEMP/bb-d10-settings" BB_D10_ISOLATED_SETTINGS_TEST=1 timeout 60 "$godot" --headless --path src/Rts.Godot --audio-driver Dummy res://Tests/SkirmishAudioSmoke.tscn -- --bb-d10-$mode-settings 2>&1 | tee "$RUNNER_TEMP/audio-settings-$mode.log"
+            grep -F "BB-D10 SETTINGS ${mode^^} OK" "$RUNNER_TEMP/audio-settings-$mode.log"
+            if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/audio-settings-$mode.log"; then exit 1; fi
+          done
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/start-quit.log"; then exit 1; fi
           for i in 1 2; do
             timeout 120 "$godot" --headless --path src/Rts.Godot --fixed-fps 60 res://Tests/SeedSmoke.tscn -- --map switchyard --difficulty normal --seed 2026 2>&1 | tee "$RUNNER_TEMP/seed-$i.log"
@@ -140,7 +149,8 @@ jobs:
           for file in "$GITHUB_WORKSPACE"/data/maps/*.json; do
             map="$(basename "$file" .json)"
             log="smoke-$map.log"
-            timeout 120 "$GITHUB_WORKSPACE/dist/linux/BrownoutBrigade.x86_64" --headless --fixed-fps 60 --quit-after 600 -- --map "$map" --difficulty normal --seed 2026 2>&1 | tee "$log"
+            # Real-time frames allow the audio mixer to finish playback; retain 600 frames on every map.
+            timeout 120 "$GITHUB_WORKSPACE/dist/linux/BrownoutBrigade.x86_64" --headless --audio-driver Dummy --max-fps 60 --quit-after 600 -- --map "$map" --difficulty normal --seed 2026 2>&1 | tee "$log"
             grep -E "SKIRMISH READY map=$map difficulty=normal .* seed=2026$" "$log"
             if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$log"; then
               echo "::error::The packaged game reported an error on $map."

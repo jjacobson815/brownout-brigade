@@ -45,6 +45,15 @@ public partial class PauseOverlay : CanvasLayer
             _leaving = true;
             GetTree().Quit();
         });
+        var audioLabel = new Label { Text = "Sound volume", HorizontalAlignment = HorizontalAlignment.Center };
+        column.AddChild(audioLabel);
+        var slider = new HSlider { Name = "SoundVolume", MinValue = 0, MaxValue = 100, Step = 5, Value = _sim.Audio.Volume * 100,
+            CustomMinimumSize = new Vector2(300, 28), TooltipText = "Sound volume" };
+        slider.ValueChanged += value => _sim.Audio.SetVolume((float)(value / 100));
+        column.AddChild(slider);
+        var mute = new CheckButton { Name = "MuteSound", Text = "Mute sound", ButtonPressed = _sim.Audio.Muted };
+        mute.Toggled += _sim.Audio.SetMuted;
+        column.AddChild(mute);
         column.AddChild(new Label { Text = "Esc to resume", HorizontalAlignment = HorizontalAlignment.Center });
     }
 
@@ -62,6 +71,7 @@ public partial class PauseOverlay : CanvasLayer
         if (Visible || _leaving || snapshot.Match.Phase == MatchPhase.Ended ||
             snapshot.GetPlayer(SimDriver.LocalPlayerId)?.IsDefeated == true) return;
         Visible = true;
+        _sim.Audio.SetPaused(true);
         GetTree().Paused = true;
         Input.MouseMode = Input.MouseModeEnum.Visible;
         MouseCursors.Show(PlayfieldCursor.Arrow);
@@ -84,6 +94,7 @@ public partial class PauseOverlay : CanvasLayer
         if (GetViewport().GuiGetFocusOwner() is { } focused) focused.ReleaseFocus();
         Visible = false;
         GetTree().Paused = false;
+        _sim.Audio.SetPaused(false);
     }
 
     private void Leave(string scene)
