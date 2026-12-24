@@ -1,0 +1,85 @@
+{
+  "id": "rail_causeway",
+  "name": "Rail Causeway",
+  "description": "Low rubble embankments split the yard into two wide outer causeways and a tight central pass.",
+  "width": 48,
+  "height": 48,
+  "starts": [
+    {
+      "playerId": 1,
+      "conyard": [
+        5,
+        5
+      ],
+      "conyardOrder": 0,
+      "placements": []
+    },
+    {
+      "playerId": 2,
+      "conyard": [
+        40,
+        40
+      ],
+      "conyardOrder": 0,
+      "placements": []
+    }
+  ],
+  "ore": [
+    {
+      "x": 14,
+      "y": 5,
+      "width": 4,
+      "height": 4,
+      "amount": 1000
+    },
+    {
+      "x": 36,
+      "y": 6,
+      "width": 4,
+      "height": 4,
+      "amount": 900
+    },
+    {
+      "x": 30,
+      "y": 39,
+      "width": 4,
+      "height": 4,
+      "amount": 1000
+    },
+    {
+      "x": 8,
+      "y": 38,
+      "width": 4,
+      "height": 4,
+      "amount": 900
+    }
+  ],
+  "blocked": [
+    {
+      "x": 8,
+      "y": 22,
+      "width": 12,
+      "height": 4
+    },
+    {
+      "x": 28,
+      "y": 22,
+      "width": 12,
+      "height": 4
+    }
+  ],
+  "opaque": [
+    {
+      "x": 22,
+      "y": 10,
+      "width": 4,
+      "height": 4
+    },
+    {
+      "x": 22,
+      "y": 34,
+      "width": 4,
+      "height": 4
+    }
+  ]
+}
