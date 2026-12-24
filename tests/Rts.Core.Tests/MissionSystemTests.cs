@@ -385,6 +385,9 @@ public sealed class MissionSystemTests
         """ "triggers":[{"id":"bad","condition":{"type":"time_reached","atTick":2},"actions":[{"type":"spawn_wave","playerId":99,"spawnTile":[20,20],"units":[{"defId":"infantry","count":1}]}]}], """,
         """ "triggers":[{"id":"bad","condition":{"type":"building_built","playerId":99,"defId":"conyard"},"actions":[{"type":"grant_credits","playerId":1,"amount":100}]}], """,
         """ "triggers":[{"id":"bad","condition":{"type":"units_left","playerId":99,"maxCount":0},"actions":[{"type":"grant_credits","playerId":1,"amount":100}]}], """,
+        """ "triggers":[{"id":"bad","condition":{"type":"units_in_area","playerId":99,"count":1,"areaMin":[5,5],"areaMax":[10,10]},"actions":[{"type":"grant_credits","playerId":1,"amount":100}]}], """,
+        """ "triggers":[{"id":"bad","condition":{"type":"low_power","playerId":99},"actions":[{"type":"grant_credits","playerId":1,"amount":100}]}], """,
+        """ "triggers":[{"id":"bad","condition":{"type":"buildings_left","playerId":99,"maxCount":0},"actions":[{"type":"grant_credits","playerId":1,"amount":100}]}], """,
     };
 
     [Theory]
@@ -400,6 +403,30 @@ public sealed class MissionSystemTests
         Assert.Contains("player 99", refused.Message);
 
         // Without the map the file loads, so the world has to refuse it.
+        var mission = MissionDefinition.LoadFromJson(json, rules);
+        var world = new SimWorld(rules, seed: 1, mapWidth: map.Width, mapHeight: map.Height, 1, 2);
+        map.ApplyTo(world);
+        ulong before = world.ComputeStateHash();
+        Assert.Throws<ArgumentException>(() => world.AttachMission(mission));
+        Assert.Null(world.ActiveMission);
+        Assert.Equal(before, world.ComputeStateHash());
+    }
+
+    [Theory]
+    [InlineData("""{"type":"units_in_area","playerId":99,"count":1,"areaMin":[5,5],"areaMax":[10,10]}""")]
+    [InlineData("""{"type":"low_power","playerId":99}""")]
+    [InlineData("""{"type":"buildings_left","playerId":99,"maxCount":0}""")]
+    [InlineData("""{"type":"units_left","playerId":99,"maxCount":0}""")]
+    public void GoalNamingAPlayerWithoutAStart_IsRefusedBeforeAnythingChanges(string condition)
+    {
+        var rules = TestRules.Load();
+        var map = LoadMaps(rules)["switchyard"];
+        string json = "{\"id\":\"probe\",\"order\":1,\"name\":\"Probe\",\"summary\":\"Probe\",\"mapId\":\"switchyard\"," +
+            "\"goals\":[{\"id\":\"g\",\"description\":\"Probe\",\"role\":\"win\",\"condition\":" + condition + "}]}";
+
+        var refused = Assert.Throws<MissionValidationException>(() => MissionDefinition.LoadFromJson(json, rules, map));
+        Assert.Contains("player 99", refused.Message);
+
         var mission = MissionDefinition.LoadFromJson(json, rules);
         var world = new SimWorld(rules, seed: 1, mapWidth: map.Width, mapHeight: map.Height, 1, 2);
         map.ApplyTo(world);

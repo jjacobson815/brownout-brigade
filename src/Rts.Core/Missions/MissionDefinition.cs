@@ -353,8 +353,7 @@ public sealed class MissionDefinition
                 return new MissionCondition(kind, BuildingTag: tag);
 
             case MissionConditionKind.UnitsInArea:
-                if (dto.PlayerId is null || dto.PlayerId <= 0)
-                    throw Error(field + ".playerId", "must be positive");
+                int areaOwner = RequirePlayer(dto.PlayerId ?? 0, field + ".playerId", map);
                 string? areaDef = string.IsNullOrWhiteSpace(dto.DefId) ? null : dto.DefId.Trim();
                 if (areaDef is not null && !rules.TryGetUnit(areaDef, out _))
                     throw Error(field + ".defId", $"unknown unit '{areaDef}'");
@@ -366,7 +365,7 @@ public sealed class MissionDefinition
                     throw Error(field, $"areaMin {areaMin} cannot exceed areaMax {areaMax}");
                 return new MissionCondition(
                     kind,
-                    PlayerId: dto.PlayerId.Value,
+                    PlayerId: areaOwner,
                     DefId: areaDef,
                     Count: areaCount,
                     ExcludeHarvesters: dto.ExcludeHarvesters ?? false,
@@ -374,15 +373,13 @@ public sealed class MissionDefinition
                     AreaMax: areaMax);
 
             case MissionConditionKind.LowPower:
-                if (dto.PlayerId is null || dto.PlayerId <= 0)
-                    throw Error(field + ".playerId", "must be positive");
+                int powerOwner = RequirePlayer(dto.PlayerId ?? 0, field + ".playerId", map);
                 int minDur = dto.MinDurationTicks ?? 1;
                 if (minDur <= 0) throw Error(field + ".minDurationTicks", "must be positive");
-                return new MissionCondition(kind, PlayerId: dto.PlayerId.Value, MinDurationTicks: minDur);
+                return new MissionCondition(kind, PlayerId: powerOwner, MinDurationTicks: minDur);
 
             case MissionConditionKind.BuildingsLeft:
-                if (dto.PlayerId is null || dto.PlayerId <= 0)
-                    throw Error(field + ".playerId", "must be positive");
+                int buildingOwner = RequirePlayer(dto.PlayerId ?? 0, field + ".playerId", map);
                 string? blDef = string.IsNullOrWhiteSpace(dto.DefId) ? null : dto.DefId.Trim();
                 if (blDef is not null && !rules.TryGetBuilding(blDef, out _))
                     throw Error(field + ".defId", $"unknown building '{blDef}'");
@@ -394,7 +391,7 @@ public sealed class MissionDefinition
                     throw Error(field, "minCount cannot exceed maxCount");
                 return new MissionCondition(
                     kind,
-                    PlayerId: dto.PlayerId.Value,
+                    PlayerId: buildingOwner,
                     DefId: blDef,
                     MinCount: dto.MinCount,
                     MaxCount: dto.MaxCount);
