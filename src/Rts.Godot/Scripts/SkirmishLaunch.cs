@@ -9,7 +9,12 @@ using Rts.Core.World;
 namespace Rts.GodotApp;
 
 /// <summary>Only the immutable launch choices survive a scene change, never simulation or UI state.</summary>
-public sealed record SkirmishChoice(string MapId, string Difficulty, ulong? Seed = null, string? MissionId = null);
+public sealed record SkirmishChoice(
+    string MapId,
+    string Difficulty,
+    ulong? Seed = null,
+    string? MissionId = null,
+    bool OpenBriefing = false);
 
 public static class SkirmishLaunch
 {

@@ -3,41 +3,229 @@
   "order": 3,
   "name": "Mission 3: Substation Strike",
   "summary": "No base and no reinforcements. Push through enemy defenses with your strike force and destroy the enemy Command Relay.",
+  "briefing": "Intelligence has located the enemy Command Relay deep inside the Switchyard industrial corridor. With no Construction Yard or supply line available, every tank and soldier in your strike group counts. Punch through the perimeter defenses and level the relay before your column is wiped out.",
+  "hint": "Lead with Mauler Tanks to absorb turret fire while Rocket Infantry focus down enemy armor and structures from behind.",
   "mapId": "switchyard",
   "difficulty": "normal",
   "enemyAiEnabled": false,
   "useStandardMatchEnd": false,
-  "clearStartsForPlayers": [1],
+  "clearStartsForPlayers": [
+    1
+  ],
   "startingCredits": {
     "1": 0,
     "2": 0
   },
   "tagExistingBuildings": [],
   "initialPlacements": [
-    { "kind": "unit", "playerId": 1, "defId": "heavy_tank", "tile": [5, 5] },
-    { "kind": "unit", "playerId": 1, "defId": "heavy_tank", "tile": [7, 5] },
-    { "kind": "unit", "playerId": 1, "defId": "heavy_tank", "tile": [6, 7] },
-    { "kind": "unit", "playerId": 1, "defId": "light_tank", "tile": [9, 5] },
-    { "kind": "unit", "playerId": 1, "defId": "light_tank", "tile": [9, 7] },
-    { "kind": "unit", "playerId": 1, "defId": "light_tank", "tile": [8, 9] },
-    { "kind": "unit", "playerId": 1, "defId": "rocket_infantry", "tile": [5, 8] },
-    { "kind": "unit", "playerId": 1, "defId": "rocket_infantry", "tile": [6, 9] },
-    { "kind": "unit", "playerId": 1, "defId": "rocket_infantry", "tile": [7, 9] },
-    { "kind": "unit", "playerId": 1, "defId": "rocket_infantry", "tile": [5, 10] },
-    { "kind": "unit", "playerId": 1, "defId": "infantry", "tile": [10, 8] },
-    { "kind": "unit", "playerId": 1, "defId": "infantry", "tile": [10, 9] },
-    { "kind": "unit", "playerId": 1, "defId": "infantry", "tile": [9, 10] },
-    { "kind": "unit", "playerId": 1, "defId": "infantry", "tile": [8, 10] },
-
-    { "kind": "building", "playerId": 2, "defId": "war_factory", "tile": [36, 40], "tag": "relay_core" },
-    { "kind": "building", "playerId": 2, "defId": "power_plant", "tile": [40, 37] },
-    { "kind": "building", "playerId": 2, "defId": "pillbox", "tile": [35, 38] },
-    { "kind": "building", "playerId": 2, "defId": "gun_turret", "tile": [38, 37] },
-    { "kind": "unit", "playerId": 2, "defId": "light_tank", "tile": [35, 36] },
-    { "kind": "unit", "playerId": 2, "defId": "light_tank", "tile": [37, 35] },
-    { "kind": "unit", "playerId": 2, "defId": "infantry", "tile": [34, 37] },
-    { "kind": "unit", "playerId": 2, "defId": "infantry", "tile": [36, 35] },
-    { "kind": "unit", "playerId": 2, "defId": "infantry", "tile": [39, 36] }
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "heavy_tank",
+      "tile": [
+        5,
+        5
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "heavy_tank",
+      "tile": [
+        7,
+        5
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "heavy_tank",
+      "tile": [
+        6,
+        7
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "light_tank",
+      "tile": [
+        9,
+        5
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "light_tank",
+      "tile": [
+        9,
+        7
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "light_tank",
+      "tile": [
+        8,
+        9
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "rocket_infantry",
+      "tile": [
+        5,
+        8
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "rocket_infantry",
+      "tile": [
+        6,
+        9
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "rocket_infantry",
+      "tile": [
+        7,
+        9
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "rocket_infantry",
+      "tile": [
+        5,
+        10
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "infantry",
+      "tile": [
+        10,
+        8
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "infantry",
+      "tile": [
+        10,
+        9
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "infantry",
+      "tile": [
+        9,
+        10
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "infantry",
+      "tile": [
+        8,
+        10
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "war_factory",
+      "tile": [
+        36,
+        40
+      ],
+      "tag": "relay_core"
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "power_plant",
+      "tile": [
+        40,
+        37
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "pillbox",
+      "tile": [
+        35,
+        38
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "gun_turret",
+      "tile": [
+        38,
+        37
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 2,
+      "defId": "light_tank",
+      "tile": [
+        35,
+        36
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 2,
+      "defId": "light_tank",
+      "tile": [
+        37,
+        35
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 2,
+      "defId": "infantry",
+      "tile": [
+        34,
+        37
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 2,
+      "defId": "infantry",
+      "tile": [
+        36,
+        35
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 2,
+      "defId": "infantry",
+      "tile": [
+        39,
+        36
+      ]
+    }
   ],
   "goals": [
     {
@@ -73,10 +261,19 @@
         {
           "type": "spawn_wave",
           "playerId": 2,
-          "spawnTile": [36, 34],
-          "attackMoveTile": [24, 24],
+          "spawnTile": [
+            36,
+            34
+          ],
+          "attackMoveTile": [
+            24,
+            24
+          ],
           "units": [
-            { "defId": "infantry", "count": 2 }
+            {
+              "defId": "infantry",
+              "count": 2
+            }
           ]
         }
       ]

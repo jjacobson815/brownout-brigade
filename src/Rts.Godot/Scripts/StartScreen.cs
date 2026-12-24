@@ -11,6 +11,7 @@ public partial class StartScreen : Control
     private static readonly string[] Difficulties = ["easy", "normal", "brutal"];
     private MapDefinition[] _maps = [];
     private MissionDefinition[] _missions = [];
+    private PanelContainer _mainPanel = null!;
     private ItemList _list = null!;
     private ItemList _missionList = null!;
     private OptionButton _difficulty = null!;
@@ -20,6 +21,7 @@ public partial class StartScreen : Control
     private Button _startMission = null!;
     private bool _starting;
     private ControlsPage _controls = null!;
+    private MissionBriefingOverlay _briefing = null!;
 
     public override void _Ready()
     {
@@ -68,17 +70,17 @@ public partial class StartScreen : Control
         var center = new CenterContainer();
         center.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         AddChild(center);
-        var panel = new PanelContainer { CustomMinimumSize = new Vector2(880, 580) };
-        panel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        _mainPanel = new PanelContainer { CustomMinimumSize = new Vector2(880, 580) };
+        _mainPanel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
         {
             BgColor = new Color("#1c2a30"), BorderColor = new Color("#68848b"),
             BorderWidthLeft = 1, BorderWidthRight = 1, BorderWidthTop = 1, BorderWidthBottom = 1,
             ContentMarginLeft = 32, ContentMarginRight = 32, ContentMarginTop = 24, ContentMarginBottom = 24
         });
-        center.AddChild(panel);
+        center.AddChild(_mainPanel);
         var column = new VBoxContainer();
         column.AddThemeConstantOverride("separation", 12);
-        panel.AddChild(column);
+        _mainPanel.AddChild(column);
         var title = new Label { Text = "BROWNOUT BRIGADE", HorizontalAlignment = HorizontalAlignment.Center };
         title.AddThemeFontSizeOverride("font_size", 36);
         title.AddThemeColorOverride("font_color", new Color("#e4f2e9"));
@@ -106,7 +108,7 @@ public partial class StartScreen : Control
         options.AddChild(quit);
         var help = new HBoxContainer();
         var controls = new Button { Name = "Controls", Text = "Controls", SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        controls.Pressed += () => _controls.Open(controls, panel);
+        controls.Pressed += () => _controls.Open(controls, _mainPanel);
         var hints = new CheckButton { Name = "Hints", Text = "Hints", ButtonPressed = HintPreferences.Load() };
         hints.Toggled += HintPreferences.Save;
         help.AddChild(controls);
@@ -116,31 +118,33 @@ public partial class StartScreen : Control
         var details = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
         details.AddThemeConstantOverride("separation", 8);
         row.AddChild(details);
-        _preview = new MapPreview { Name = "MapPreview", CustomMinimumSize = new Vector2(280, 230), SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        _preview = new MapPreview { Name = "MapPreview", CustomMinimumSize = new Vector2(280, 210), SizeFlagsHorizontal = SizeFlags.ExpandFill };
         details.AddChild(_preview);
-        _description = new Label { Name = "Description", AutowrapMode = TextServer.AutowrapMode.WordSmart, CustomMinimumSize = new Vector2(380, 52) };
+        _description = new Label { Name = "Description", AutowrapMode = TextServer.AutowrapMode.WordSmart, CustomMinimumSize = new Vector2(380, 48) };
         details.AddChild(_description);
         details.AddChild(new Label { Text = "Blue / you    Red / opponent    Gold / ore    Grey / terrain" });
 
+        var completedMissions = MissionProgress.Load();
         if (_missions.Length > 0)
         {
-            details.AddChild(new Label { Text = "MISSIONS" });
-            _missionList = new ItemList { Name = "MissionList", CustomMinimumSize = new Vector2(380, 96) };
+            details.AddChild(new Label { Text = $"MISSIONS  ({completedMissions.Count(id => _missions.Any(m => m.Id == id))}/{_missions.Length} completed)" });
+            _missionList = new ItemList { Name = "MissionList", CustomMinimumSize = new Vector2(380, 124) };
             foreach (var mission in _missions)
             {
-                _missionList.AddItem(mission.Name);
+                string label = completedMissions.Contains(mission.Id) ? $"{mission.Name}  [Done]" : mission.Name;
+                _missionList.AddItem(label);
             }
             details.AddChild(_missionList);
 
-            _startMission = new Button { Name = "StartMission", Text = "PLAY MISSION", CustomMinimumSize = new Vector2(0, 40) };
+            _startMission = new Button { Name = "StartMission", Text = "MISSION BRIEFING", CustomMinimumSize = new Vector2(0, 40) };
             details.AddChild(_startMission);
 
             int selectedMission = Array.FindIndex(_missions, m => m.Id == SkirmishLaunch.Choice?.MissionId);
             if (selectedMission < 0) selectedMission = 0;
             _missionList.Select(selectedMission);
             _missionList.ItemSelected += UpdateMission;
-            _missionList.ItemActivated += _ => StartSelectedMission();
-            _startMission.Pressed += StartSelectedMission;
+            _missionList.ItemActivated += _ => OpenSelectedMissionBriefing();
+            _startMission.Pressed += OpenSelectedMissionBriefing;
         }
 
         column.AddChild(new Label { Text = "Tab / arrows to choose   ·   Enter to confirm", HorizontalAlignment = HorizontalAlignment.Center });
@@ -158,25 +162,47 @@ public partial class StartScreen : Control
         _start.FocusNeighborBottom = quit.GetPath();
         quit.FocusNeighborTop = _start.GetPath();
 
+        _controls = new ControlsPage();
+        AddChild(_controls);
+        _briefing = new MissionBriefingOverlay();
+        AddChild(_briefing);
+
         if (SkirmishLaunch.Choice?.MissionId is { } lastMissionId && _missions.Length > 0)
         {
             int idx = Array.FindIndex(_missions, m => m.Id == lastMissionId);
-            if (idx >= 0) UpdateMission(idx);
-            else UpdateMap(selected);
+            if (idx >= 0)
+            {
+                UpdateMission(idx);
+                if (SkirmishLaunch.Choice.OpenBriefing)
+                {
+                    SkirmishLaunch.Select(SkirmishLaunch.Choice with { OpenBriefing = false });
+                    var mission = _missions[idx];
+                    _briefing.Open(mission, _startMission, _mainPanel, () => LaunchMission(mission));
+                    return;
+                }
+            }
+            else
+            {
+                UpdateMap(selected);
+            }
         }
         else
         {
             UpdateMap(selected);
         }
 
-        _controls = new ControlsPage();
-        AddChild(_controls);
         _list.GrabFocus();
     }
 
     public override void _Input(InputEvent @event)
     {
-        if (_controls is { Visible: true } && @event is InputEventKey { Keycode: Key.Escape, Pressed: true, Echo: false })
+        if (@event is not InputEventKey { Keycode: Key.Escape, Pressed: true, Echo: false }) return;
+        if (_briefing is { Visible: true })
+        {
+            GetViewport().SetInputAsHandled();
+            _briefing.Close();
+        }
+        else if (_controls is { Visible: true })
         {
             GetViewport().SetInputAsHandled();
             _controls.Close();
@@ -209,12 +235,18 @@ public partial class StartScreen : Control
         OpenMatch();
     }
 
-    private void StartSelectedMission()
+    private void OpenSelectedMissionBriefing()
     {
         if (_starting || _missions.Length == 0) return;
         int[] selected = _missionList.GetSelectedItems();
         if (selected.Length != 1) return;
         var mission = _missions[selected[0]];
+        _briefing.Open(mission, _startMission, _mainPanel, () => LaunchMission(mission));
+    }
+
+    private void LaunchMission(MissionDefinition mission)
+    {
+        if (_starting) return;
         SkirmishLaunch.Select(new SkirmishChoice(mission.MapId, mission.Difficulty, Seed: null, MissionId: mission.Id));
         OpenMatch();
     }

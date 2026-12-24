@@ -3,6 +3,8 @@
   "order": 1,
   "name": "Mission 1: First Shift",
   "summary": "Build a Power Plant, Ore Refinery, and Barracks, then train 3 Rifle Infantry. Enemy forces will not attack until your Barracks is built.",
+  "briefing": "The regional grid has collapsed and your crew is the first unit back on site at Switchyard. Get a Power Plant, Ore Refinery, and Barracks online before rival scavengers push into the yard. Enemy patrols are holding off for now, giving you time to establish a working base.",
+  "hint": "Build your Power Plant first, then place the Ore Refinery close to the nearby ore field before starting your Barracks.",
   "mapId": "switchyard",
   "difficulty": "easy",
   "enemyAiEnabled": false,
@@ -25,13 +27,19 @@
       "kind": "building",
       "playerId": 2,
       "defId": "power_plant",
-      "tile": [37, 40]
+      "tile": [
+        37,
+        40
+      ]
     },
     {
       "kind": "building",
       "playerId": 2,
       "defId": "barracks",
-      "tile": [40, 37]
+      "tile": [
+        40,
+        37
+      ]
     }
   ],
   "goals": [
@@ -107,11 +115,23 @@
         {
           "type": "spawn_wave",
           "playerId": 2,
-          "spawnTile": [36, 36],
-          "attackMoveTile": [8, 8],
+          "spawnTile": [
+            36,
+            36
+          ],
+          "attackMoveTile": [
+            8,
+            8
+          ],
           "units": [
-            { "defId": "infantry", "count": 2 },
-            { "defId": "light_tank", "count": 1 }
+            {
+              "defId": "infantry",
+              "count": 2
+            },
+            {
+              "defId": "light_tank",
+              "count": 1
+            }
           ]
         }
       ]

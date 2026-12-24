@@ -17,6 +17,8 @@ public sealed class MissionRuntime
     private readonly HashSet<string> _destroyedTags = new(StringComparer.Ordinal);
     private readonly Dictionary<(int PlayerId, string DefId), int> _builtBuildingCounts = new();
     private readonly List<(int PlayerId, string DefId)> _orderedBuiltKeys = new();
+    private readonly Dictionary<int, int> _lowPowerTicksByPlayer = new();
+    private readonly List<int> _orderedLowPowerPlayers = new();
     private readonly HashSet<int> _seenBuildingIds = new();
     private readonly bool[] _firedTriggers;
     private readonly MissionGoalStatus[] _goalStatuses;
@@ -254,7 +256,27 @@ public sealed class MissionRuntime
                 }
                 break;
 
-            // BuildingDestroyed and any enemy-owned condition intentionally omit numeric progress
+            case MissionConditionKind.UnitsInArea when condition.PlayerId == viewerPlayerId:
+                int inArea = CountUnitsInArea(world, condition);
+                current = IntMath.Min(inArea, condition.Count);
+                target = condition.Count;
+                break;
+
+            case MissionConditionKind.BuildingsLeft when condition.PlayerId == viewerPlayerId:
+                int aliveB = CountAliveBuildings(world, condition.PlayerId, condition.DefId);
+                if (condition.MinCount is { } bMin)
+                {
+                    current = IntMath.Min(aliveB, bMin);
+                    target = bMin;
+                }
+                else
+                {
+                    current = aliveB;
+                    target = null;
+                }
+                break;
+
+            // BuildingDestroyed, LowPower, and any enemy-owned condition intentionally omit numeric progress
             // so nothing about hidden enemy units/buildings is ever leaked.
         }
     }
@@ -304,6 +326,36 @@ public sealed class MissionRuntime
                 _destroyedTags.Add(tag);
             }
         }
+
+        // Track consecutive low-power ticks deterministically for any player referenced by a LowPower condition.
+        for (int i = 0; i < Definition.Goals.Count; i++)
+        {
+            var c = Definition.Goals[i].Condition;
+            if (c.Kind == MissionConditionKind.LowPower)
+            {
+                EnsureLowPowerTracked(c.PlayerId);
+            }
+        }
+        for (int i = 0; i < Definition.Triggers.Count; i++)
+        {
+            var c = Definition.Triggers[i].Condition;
+            if (c.Kind == MissionConditionKind.LowPower)
+            {
+                EnsureLowPowerTracked(c.PlayerId);
+            }
+        }
+        for (int i = 0; i < _orderedLowPowerPlayers.Count; i++)
+        {
+            int pid = _orderedLowPowerPlayers[i];
+            if (world.TryGetPlayer(pid, out var p) && p is not null && p.IsLowPower)
+            {
+                _lowPowerTicksByPlayer[pid] = _lowPowerTicksByPlayer[pid] + 1;
+            }
+            else
+            {
+                _lowPowerTicksByPlayer[pid] = 0;
+            }
+        }
     }
 
     private bool EvaluateCondition(SimWorld world, MissionCondition c, int effectiveTick) => c.Kind switch
@@ -312,6 +364,9 @@ public sealed class MissionRuntime
         MissionConditionKind.BuildingBuilt => GetBuildingCount(world, c.PlayerId, c.DefId!, c.RequireAlive) >= c.Count,
         MissionConditionKind.UnitsLeft => EvaluateUnitsLeft(world, c),
         MissionConditionKind.BuildingDestroyed => c.BuildingTag is not null && _destroyedTags.Contains(c.BuildingTag),
+        MissionConditionKind.UnitsInArea => CountUnitsInArea(world, c) >= c.Count,
+        MissionConditionKind.LowPower => _lowPowerTicksByPlayer.TryGetValue(c.PlayerId, out int lp) && lp >= c.MinDurationTicks,
+        MissionConditionKind.BuildingsLeft => EvaluateBuildingsLeft(world, c),
         _ => false
     };
 
@@ -323,20 +378,52 @@ public sealed class MissionRuntime
         return true;
     }
 
+    private static bool EvaluateBuildingsLeft(SimWorld world, MissionCondition c)
+    {
+        int count = CountAliveBuildings(world, c.PlayerId, c.DefId);
+        if (c.MinCount is { } min && count < min) return false;
+        if (c.MaxCount is { } max && count > max) return false;
+        return true;
+    }
+
+    private static int CountUnitsInArea(SimWorld world, MissionCondition c)
+    {
+        if (c.AreaMin is not { } min || c.AreaMax is not { } max) return 0;
+        int milliPerTile = world.Rules.Sim.MilliPerTile;
+        int count = 0;
+        for (int i = 0; i < world.Units.Count; i++)
+        {
+            var u = world.Units[i];
+            if (u.IsDestroyed || u.OwnerId != c.PlayerId) continue;
+            if (c.ExcludeHarvesters && u.Harvester is not null) continue;
+            if (c.DefId is not null && !string.Equals(u.DefId, c.DefId, StringComparison.Ordinal)) continue;
+            Int2 tile = u.Pos.ToTile(milliPerTile);
+            if (tile.X >= min.X && tile.X <= max.X && tile.Y >= min.Y && tile.Y <= max.Y)
+            {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static int CountAliveBuildings(SimWorld world, int playerId, string? defId)
+    {
+        int count = 0;
+        for (int i = 0; i < world.Buildings.Count; i++)
+        {
+            var b = world.Buildings[i];
+            if (b.IsDestroyed || b.OwnerId != playerId) continue;
+            if (defId is not null && !string.Equals(b.DefId, defId, StringComparison.Ordinal)) continue;
+            count++;
+        }
+        return count;
+    }
+
     private int GetBuildingCount(SimWorld world, int playerId, string defId, bool requireAlive)
     {
         if (requireAlive)
         {
-            int alive = 0;
-            for (int i = 0; i < world.Buildings.Count; i++)
-            {
-                var b = world.Buildings[i];
-                if (!b.IsDestroyed && b.OwnerId == playerId && string.Equals(b.DefId, defId, StringComparison.Ordinal))
-                {
-                    alive++;
-                }
-            }
-            return alive;
+            return CountAliveBuildings(world, playerId, defId);
         }
 
         return _builtBuildingCounts.TryGetValue((playerId, defId), out int built) ? built : 0;
@@ -392,6 +479,16 @@ public sealed class MissionRuntime
         _taggedBuildingIds[tag] = buildingId;
         _orderedTags.Add(tag);
         _orderedTags.Sort(StringComparer.Ordinal);
+    }
+
+    private void EnsureLowPowerTracked(int playerId)
+    {
+        if (!_lowPowerTicksByPlayer.ContainsKey(playerId))
+        {
+            _lowPowerTicksByPlayer[playerId] = 0;
+            _orderedLowPowerPlayers.Add(playerId);
+            _orderedLowPowerPlayers.Sort();
+        }
     }
 
     private void IncrementBuiltCount(int playerId, string defId)
@@ -466,6 +563,14 @@ public sealed class MissionRuntime
             hash = MixInt(hash, prime, key.PlayerId);
             hash = MixString(hash, prime, key.DefId);
             hash = MixInt(hash, prime, _builtBuildingCounts[key]);
+        }
+
+        hash = MixInt(hash, prime, _orderedLowPowerPlayers.Count);
+        for (int i = 0; i < _orderedLowPowerPlayers.Count; i++)
+        {
+            int pid = _orderedLowPowerPlayers[i];
+            hash = MixInt(hash, prime, pid);
+            hash = MixInt(hash, prime, _lowPowerTicksByPlayer[pid]);
         }
 
         return hash;

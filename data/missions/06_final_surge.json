@@ -1,0 +1,57 @@
+{
+  "id": "final_surge",
+  "order": 6,
+  "name": "Mission 6: Final Surge",
+  "summary": "Defeat the rival commander on Gridiron Basin and maintain an operational Airfield to secure regional air superiority.",
+  "briefing": "The rival commander has dug into the southern sector of Gridiron Basin with a full base and automated war economy. Command requires both total elimination of the enemy base and an operational Airfield on the ground to lock down the airspace. Expand to the flank ore fields, build your Airfield, and flatten every enemy structure.",
+  "hint": "Expand to a second Ore Refinery early so you can fund both an Airfield with Vulture Bombers and a heavy tank push across the basin.",
+  "mapId": "gridiron_basin",
+  "difficulty": "normal",
+  "enemyAiEnabled": true,
+  "useStandardMatchEnd": false,
+  "clearStartsForPlayers": [],
+  "startingCredits": {
+    "1": 5000,
+    "2": 5000
+  },
+  "tagExistingBuildings": [],
+  "initialPlacements": [],
+  "goals": [
+    {
+      "id": "defeat_enemy",
+      "description": "Destroy all enemy buildings",
+      "role": "win",
+      "condition": {
+        "type": "buildings_left",
+        "playerId": 2,
+        "maxCount": 0
+      },
+      "showProgress": false
+    },
+    {
+      "id": "build_airfield",
+      "description": "Have an operational Airfield",
+      "role": "win",
+      "condition": {
+        "type": "building_built",
+        "playerId": 1,
+        "defId": "airfield",
+        "count": 1,
+        "requireAlive": true
+      },
+      "showProgress": true
+    },
+    {
+      "id": "keep_base_standing",
+      "description": "Keep at least one of your buildings standing",
+      "role": "fail",
+      "condition": {
+        "type": "buildings_left",
+        "playerId": 1,
+        "maxCount": 0
+      },
+      "showProgress": false
+    }
+  ],
+  "triggers": []
+}

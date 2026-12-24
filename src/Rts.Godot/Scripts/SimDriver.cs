@@ -84,6 +84,7 @@ public partial class SimDriver : Node3D
     private MatchStatsRecorder _matchRecorder = null!;
     private SkirmishAiController? _opponent;
     public SkirmishChoice MatchChoice { get; private set; } = null!;
+    public MissionDefinition? NextMission { get; private set; }
     public ulong MatchSeed { get; private set; }
     private SimSnapshot _snapshot = null!;
     private double _accumulator;
@@ -157,9 +158,18 @@ public partial class SimDriver : Node3D
 
         MatchChoice = SkirmishLaunch.Choice ?? new SkirmishChoice("proving_ground", "normal");
         var maps = SkirmishLaunch.LoadMaps(data, _rules);
-        MissionDefinition? mission = MatchChoice.MissionId is { } missionId
-            ? SkirmishLaunch.ResolveMission(SkirmishLaunch.LoadMissions(data, _rules, maps), missionId)
-            : null;
+        MissionDefinition? mission = null;
+        NextMission = null;
+        if (MatchChoice.MissionId is { } missionId)
+        {
+            var missions = SkirmishLaunch.LoadMissions(data, _rules, maps);
+            mission = SkirmishLaunch.ResolveMission(missions, missionId);
+            int idx = Array.FindIndex(missions, m => string.Equals(m.Id, mission.Id, StringComparison.Ordinal));
+            if (idx >= 0 && idx + 1 < missions.Length)
+            {
+                NextMission = missions[idx + 1];
+            }
+        }
         var map = SkirmishLaunch.ResolveMap(maps, mission?.MapId ?? MatchChoice.MapId);
         var profile = AiDatabase.LoadFromFile(Path.Combine(data, "ai.json")).GetProfile(mission?.Difficulty ?? MatchChoice.Difficulty);
         MatchSeed = MatchChoice.Seed ?? SkirmishLaunch.NewSeed();
