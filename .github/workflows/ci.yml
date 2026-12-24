@@ -87,11 +87,37 @@ jobs:
           timeout 180 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/SkirmishMenuSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/menu-smoke.log"
           grep -F "BB-D04 SMOKE OK" "$RUNNER_TEMP/menu-smoke.log"
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/menu-smoke.log"; then exit 1; fi
-          test "$(find "$BB_D04_SCREENSHOTS" -name '*.png' | wc -l)" -eq 4
+          test "$(find "$BB_D04_SCREENSHOTS" -name '*.png' | wc -l)" -eq 6
+          grep -F "BB-D09 PAUSE QUIT OK" "$RUNNER_TEMP/menu-smoke.log"
+          timeout 60 "$godot" --headless --path src/Rts.Godot --fixed-fps 60 res://Tests/SkirmishMenuSmoke.tscn -- --bb-d09-quit-start 2>&1 | tee "$RUNNER_TEMP/start-quit.log"
+          grep -F "BB-D09 START QUIT OK" "$RUNNER_TEMP/start-quit.log"
+          if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/start-quit.log"; then exit 1; fi
+          for i in 1 2; do
+            timeout 120 "$godot" --headless --path src/Rts.Godot --fixed-fps 60 res://Tests/SeedSmoke.tscn -- --map switchyard --difficulty normal --seed 2026 2>&1 | tee "$RUNNER_TEMP/seed-$i.log"
+            grep -F "BB-D09 SEED OK seed=2026 tick=1000 hash=" "$RUNNER_TEMP/seed-$i.log" > "$RUNNER_TEMP/seed-$i.hash"
+            if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/seed-$i.log"; then exit 1; fi
+          done
+          cmp "$RUNNER_TEMP/seed-1.hash" "$RUNNER_TEMP/seed-2.hash"
       - uses: actions/upload-artifact@v7
         with:
           name: BB-D04-menu-screenshots
           path: ${{ runner.temp }}/bb-d04-screenshots
+          if-no-files-found: error
+          retention-days: 14
+      - name: Capture actual map edges and terrain
+        run: |
+          set -euo pipefail
+          godot="$(ls ~/godot/*/Godot_v*_linux.x86_64)"
+          export BB_D09_SCREENSHOTS="$RUNNER_TEMP/bb-d09-terrain"
+          mkdir -p "$BB_D09_SCREENSHOTS"
+          timeout 180 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/TerrainComparisonSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/terrain-smoke.log"
+          grep -F "BB-D09 TERRAIN SCREENSHOTS OK" "$RUNNER_TEMP/terrain-smoke.log"
+          if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/terrain-smoke.log"; then exit 1; fi
+          test "$(find "$BB_D09_SCREENSHOTS" -name '*.png' | wc -l)" -eq 10
+      - uses: actions/upload-artifact@v7
+        with:
+          name: BB-D09-terrain-screenshots
+          path: ${{ runner.temp }}/bb-d09-terrain
           if-no-files-found: error
           retention-days: 14
       - name: Export for Windows and Linux
@@ -114,8 +140,8 @@ jobs:
           for file in "$GITHUB_WORKSPACE"/data/maps/*.json; do
             map="$(basename "$file" .json)"
             log="smoke-$map.log"
-            timeout 120 "$GITHUB_WORKSPACE/dist/linux/BrownoutBrigade.x86_64" --headless --fixed-fps 60 --quit-after 600 -- --map "$map" --difficulty normal 2>&1 | tee "$log"
-            grep -F "SKIRMISH READY map=$map difficulty=normal " "$log"
+            timeout 120 "$GITHUB_WORKSPACE/dist/linux/BrownoutBrigade.x86_64" --headless --fixed-fps 60 --quit-after 600 -- --map "$map" --difficulty normal --seed 2026 2>&1 | tee "$log"
+            grep -E "SKIRMISH READY map=$map difficulty=normal .* seed=2026$" "$log"
             if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$log"; then
               echo "::error::The packaged game reported an error on $map."
               exit 1

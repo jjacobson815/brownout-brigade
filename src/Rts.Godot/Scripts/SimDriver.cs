@@ -82,6 +82,7 @@ public partial class SimDriver : Node3D
     private SimWorld _world = null!;
     private SkirmishAiController _opponent = null!;
     public SkirmishChoice MatchChoice { get; private set; } = null!;
+    public ulong MatchSeed { get; private set; }
     private SimSnapshot _snapshot = null!;
     private double _accumulator;
     private double _tickIntervalSeconds;
@@ -142,11 +143,12 @@ public partial class SimDriver : Node3D
         MatchChoice = SkirmishLaunch.Choice ?? new SkirmishChoice("proving_ground", "normal");
         var map = SkirmishLaunch.ResolveMap(SkirmishLaunch.LoadMaps(data, _rules), MatchChoice.MapId);
         var profile = AiDatabase.LoadFromFile(Path.Combine(data, "ai.json")).GetProfile(MatchChoice.Difficulty);
-        _world = new SimWorld(_rules, seed: 2026, mapWidth: map.Width, mapHeight: map.Height, 1, 2);
+        MatchSeed = MatchChoice.Seed ?? SkirmishLaunch.NewSeed();
+        _world = new SimWorld(_rules, seed: MatchSeed, mapWidth: map.Width, mapHeight: map.Height, 1, 2);
         map.ApplyTo(_world);
-        _opponent = new SkirmishAiController(2, _rules, profile, seed: 2027);
+        _opponent = new SkirmishAiController(2, _rules, profile, seed: unchecked(MatchSeed + 1));
         BuildTerrain(map);
-        GD.Print($"SKIRMISH READY map={map.Id} difficulty={profile.Id} size={map.Width}x{map.Height}");
+        GD.Print($"SKIRMISH READY map={map.Id} difficulty={profile.Id} size={map.Width}x{map.Height} seed={MatchSeed}");
         _snapshot = _world.CreateSnapshotForPlayer(LocalPlayerId);
 
         _unitVisualScene = GD.Load<PackedScene>("res://Scenes/UnitVisual.tscn");
@@ -168,6 +170,7 @@ public partial class SimDriver : Node3D
         CreatePlacementGhost();
         CreateRallyMarker();
         AddChild(new MatchOverlay { Name = "MatchOverlay" });
+        AddChild(new PauseOverlay { Name = "PauseOverlay" });
         SyncVisuals(1f, 1f);
 
         if (GetNodeOrNull<OrthoCamera>("Camera3D") is { } cam)
@@ -192,17 +195,23 @@ public partial class SimDriver : Node3D
         blocked.UnionWith(opaque);
         foreach (var group in blocked.OrderBy(t => t.Y).ThenBy(t => t.X).GroupBy(opaque.Contains))
         {
-            float height = group.Key ? 1.25f : 0.55f;
             var tiles = group.ToArray();
-            var material = new StandardMaterial3D { AlbedoColor = group.Key ? new Color("#736d65") : new Color("#505b60"), Roughness = 0.92f };
+            var material = new StandardMaterial3D
+            {
+                AlbedoColor = group.Key ? new Color("#82786a") : new Color("#505b60"),
+                Roughness = .93f
+            };
             var instances = new MultiMesh
             {
                 TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
-                Mesh = new BoxMesh { Size = new Vector3(1f, height, 1f), Material = material },
+                Mesh = TerrainRockMesh.Create(group.Key, material),
                 InstanceCount = tiles.Length
             };
             for (int i = 0; i < tiles.Length; i++)
-                instances.SetInstanceTransform(i, new Transform3D(Basis.Identity, new Vector3(tiles[i].X + .5f, height / 2f, tiles[i].Y + .5f)));
+            {
+                var tile = tiles[i];
+                instances.SetInstanceTransform(i, TerrainRockMesh.InstanceTransform(tile.X, tile.Y));
+            }
             layer.AddChild(new MultiMeshInstance3D { Multimesh = instances });
         }
     }
@@ -227,6 +236,8 @@ public partial class SimDriver : Node3D
         UpdateStrikeMarkers();
         _effects.Advance((float)delta);
     }
+
+    public void OpenPauseMenu() => GetNode<PauseOverlay>("PauseOverlay").Open();
 
     public void SubmitCommand(ISimCommand command)
     {
