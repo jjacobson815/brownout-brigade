@@ -34,6 +34,7 @@ public partial class SidebarUI : PanelContainer
     private DisplaySettings _display = null!;
     private GridContainer _grid = null!;
     private Label _hintLabel = null!;
+    private Label _tutorialLabel = null!;
 
     private readonly List<TileSlot> _slots = new();
     private string _lastCatalogKey = string.Empty;
@@ -175,6 +176,16 @@ public partial class SidebarUI : PanelContainer
         _hintLabel.AddThemeFontSizeOverride("font_size", 11);
         mainCol.AddChild(_hintLabel);
 
+        // A layout-managed strip, never an overlay over the build grid, minimap, or playfield.
+        _tutorialLabel = new Label
+        {
+            Name = "TutorialHint", AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            MouseFilter = MouseFilterEnum.Ignore, Visible = false
+        };
+        _tutorialLabel.AddThemeFontSizeOverride("font_size", 12);
+        _tutorialLabel.AddThemeColorOverride("font_color", new Color("#f9db8a"));
+        mainCol.AddChild(_tutorialLabel);
+
         _fullScreenBtn = CreateRowButton("Full Screen (F11)", toggle: true);
         _fullScreenBtn.SizeFlagsVertical = SizeFlags.ShrinkEnd;
         _fullScreenBtn.Toggled += _display.SetFullScreen;
@@ -223,6 +234,9 @@ public partial class SidebarUI : PanelContainer
         _sellBtn.SetPressedNoSignal(_sim.CursorMode == CursorMode.Sell);
         _primaryBtn.Disabled = _sim.SelectedBuilding is not { IsProducer: true, IsPrimary: false };
         _hintLabel.Text = DescribeHint();
+        string? tutorial = _sim.CurrentHint;
+        _tutorialLabel.Visible = tutorial is not null;
+        _tutorialLabel.Text = tutorial is null ? "" : "HINT  ·  " + tutorial;
     }
 
     private string DescribeHint()

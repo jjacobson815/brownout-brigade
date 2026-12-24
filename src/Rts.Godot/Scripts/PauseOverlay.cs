@@ -9,6 +9,7 @@ public partial class PauseOverlay : CanvasLayer
     private SimDriver _sim = null!;
     private Button _resume = null!;
     private bool _leaving;
+    private ControlsPage _controls = null!;
 
     public override void _Ready()
     {
@@ -54,7 +55,14 @@ public partial class PauseOverlay : CanvasLayer
         var mute = new CheckButton { Name = "MuteSound", Text = "Mute sound", ButtonPressed = _sim.Audio.Muted };
         mute.Toggled += _sim.Audio.SetMuted;
         column.AddChild(mute);
+        var hints = new CheckButton { Name = "Hints", Text = "Hints", ButtonPressed = _sim.HintsEnabled };
+        hints.Toggled += _sim.SetHintsEnabled;
+        column.AddChild(hints);
+        var controls = AddButton(column, "Controls", "Controls", () => { });
+        controls.Pressed += () => _controls.Open(controls, panel);
         column.AddChild(new Label { Text = "Esc to resume", HorizontalAlignment = HorizontalAlignment.Center });
+        _controls = new ControlsPage();
+        AddChild(_controls);
     }
 
     private static Button AddButton(VBoxContainer parent, string name, string text, Action action)
@@ -83,7 +91,8 @@ public partial class PauseOverlay : CanvasLayer
         if (Visible && @event is InputEventKey { Keycode: Key.Escape, Pressed: true, Echo: false })
         {
             GetViewport().SetInputAsHandled();
-            Resume();
+            if (_controls.Visible) _controls.Close();
+            else Resume();
         }
     }
 

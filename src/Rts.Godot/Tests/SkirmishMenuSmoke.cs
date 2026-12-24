@@ -49,15 +49,56 @@ public partial class SkirmishMenuSmoke : Node
         await Frames();
     }
 
-    private async Task Capture(string name, Vector2I size)
+    private async Task Capture(string name, Vector2I size, string env = "BB_D04_SCREENSHOTS")
     {
-        string? folder = System.Environment.GetEnvironmentVariable("BB_D04_SCREENSHOTS");
+        string? folder = System.Environment.GetEnvironmentVariable(env);
         if (string.IsNullOrWhiteSpace(folder) || DisplayServer.GetName() == "headless") return;
         Directory.CreateDirectory(folder);
         await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
         var image = GetViewport().GetTexture().GetImage();
         Check(image.GetWidth() == size.X && image.GetHeight() == size.Y, $"rendered {size}");
         Check(image.SavePng(Path.Combine(folder, $"{name}-{size.X}x{size.Y}.png")) == Error.Ok, "screenshot saved");
+    }
+
+    private static void VerifyTutorial(SimSnapshot snapshot)
+    {
+        var local = snapshot.Buildings.First(b => b.OwnerId == 1 && b.DefId == "conyard");
+        // Fixtures are local-view records, not changes to an active match.
+        var power = local with { DefId = "power_plant", Id = 901 };
+        var refinery = local with { DefId = "refinery", Id = 902 };
+        var barracks = local with { DefId = "barracks", Id = 903 };
+        var enemy = local with { OwnerId = 2, Id = 904 };
+        var soldier = new UnitSnapshot(905, 1, "infantry", default, default, 100, 100, null, 0, 0,
+            null, null, default, default, null, null, 0, 0, null);
+        var ordered = soldier with { AttackMoveGoal = new Int2(15, 15) };
+        var view = snapshot with { Buildings = [local], Units = [] };
+        var hints = new TutorialHints();
+        string? Step(SimSnapshot v, bool enabled = true, params int[] selected) => hints.Observe(v, selected, 1, enabled);
+        Check(Step(view)?.StartsWith("Build a Power Plant") == true, "D11 initial power hint");
+        Check(Step(view with { Buildings = [local, power with { OwnerId = 2 }] })?.StartsWith("Build a Power Plant") == true, "D11 enemy power does not advance");
+        view = view with { Buildings = [local, power] };
+        Check(Step(view)?.StartsWith("Build an Ore Refinery") == true, "D11 refinery next");
+        view = view with { Buildings = [local, power, refinery] };
+        Check(Step(view)?.StartsWith("Build a Barracks") == true, "D11 prerequisite shown");
+        view = view with { Buildings = [local, power, refinery, barracks] };
+        Check(Step(view)?.StartsWith("Train soldiers") == true, "D11 training hint");
+        view = view with { Units = [soldier] };
+        Check(Step(view)?.StartsWith("Left-click or drag") == true, "D11 select units");
+        Check(Step(view, true, soldier.Id)?.StartsWith("Press A") == true, "D11 attack-move with selected unit");
+        Check(Step(view with { Units = [ordered] })?.StartsWith("Explore") == true, "D11 accepted attack-move next");
+        Check(Step(view with { Buildings = [local, enemy with { IsRemembered = true }] })?.StartsWith("Explore") == true, "D11 remembered enemy does not advance");
+        Check(Step(view with { ViewerPlayerId = null, Buildings = [local, enemy] }) is null, "D11 unfiltered snapshot rejected");
+        Check(Step(view)?.StartsWith("Explore") == true, "D11 unfiltered snapshot did not latch discovery");
+        Check(Step(view with { Buildings = [local, enemy] }) is null, "D11 visible enemy yard finishes hints");
+        Check(Step(view) is null, "D11 finished hints do not return after losing sight");
+
+        var early = new TutorialHints();
+        Check(early.Observe(view with { Buildings = [local, refinery, enemy], Units = [ordered] }, [], 1, false) is null, "D11 off hides hints");
+        Check(early.Observe(view with { Buildings = [local], Units = [] }, [], 1, true)?.StartsWith("Build a Power Plant") == true, "D11 off tracks skipped steps but still requires power");
+        Check(early.Observe(view with { Buildings = [local, power], Units = [] }, [], 1, true) is null, "D11 early completed refinery/training/order/base skipped");
+        var ended = view with { Match = new MatchSnapshot(MatchPhase.Ended, 1, 1) };
+        Check(new TutorialHints().Observe(ended, [], 1, true) is null, "D11 no hint after match ends");
+        Check(ControlsPage.Rows.Length == 24, "D11 controls reference has all README rows");
     }
 
     private async void Run()
@@ -98,6 +139,16 @@ public partial class SkirmishMenuSmoke : Node
                 Check(list.GetGlobalRect().End.X <= size.X && start.GetGlobalRect().End.Y <= size.Y, "menu controls fit viewport");
                 Check(((Button)menu.FindChild("Quit", true, false)!).GetGlobalRect().End.Y <= size.Y, "start Quit fits viewport");
                 await Capture("menu", size);
+                var startControls = (Button)menu.FindChild("Controls", true, false)!;
+                await Click(startControls.GetGlobalRect().GetCenter());
+                var startPage = (ControlsPage)menu.FindChild("ControlsPage", true, false)!;
+                Check(startPage.Visible && !start.IsVisibleInTree(), "D11 start Controls opens, underlying panel hidden");
+                await Capture("controls-start", size, "BB_D11_SCREENSHOTS");
+                await KeyPress(Key.Pagedown);
+                Check(((ScrollContainer)startPage.FindChild("ControlsScroll", true, false)!).ScrollVertical > 0,
+                    "D11 keyboard scrolls Controls");
+                await KeyPress(Key.Escape);
+                Check(!startPage.Visible && startControls.HasFocus(), "D11 start Controls Escape restores focus");
                 // Actual keyboard selection and focus traversal.
                 list.GrabFocus();
                 int old = list.GetSelectedItems().Single();
@@ -122,6 +173,14 @@ public partial class SkirmishMenuSmoke : Node
                 Check(first.GetNode<MeshInstance3D>("Ground").Mesh is PlaneMesh p && p.Size == new Vector2(loaded.Width, loaded.Height), "ground dimensions match data");
                 Check(first.GetNode<Node3D>("TerrainLayer").GetChildCount() > 0 || loaded.Blocked.Count + loaded.Opaque.Count == 0, "terrain geometry created");
                 await Capture("match", size);
+                VerifyTutorial(first.CurrentSnapshot);
+                var tutorial = (Label)first.FindChild("TutorialHint", true, false)!;
+                var minimap = (Control)first.FindChild("Minimap", true, false)!;
+                var sidebar = (Control)first.FindChild("SidebarPanel", true, false)!;
+                Check(tutorial.Visible && tutorial.Text.StartsWith("HINT"), "D11 default hint visible");
+                Check(sidebar.GetGlobalRect().Encloses(tutorial.GetGlobalRect()) &&
+                      !tutorial.GetGlobalRect().Intersects(minimap.GetGlobalRect()), "D11 hint contained in reserved sidebar layout");
+                await Capture("hint-match", size, "BB_D11_SCREENSHOTS");
 
                 var pauseOverlay = first.GetNode<PauseOverlay>("PauseOverlay");
                 first.BeginPlacementMode("power_plant");
@@ -150,6 +209,19 @@ public partial class SkirmishMenuSmoke : Node
                 await Frames(18);
                 Check(pausedWorld.CurrentTick == pausedTick && pausedWorld.ComputeStateHash() == pausedHash, "simulation and opponent unchanged during pause");
                 await Capture("pause", size);
+                var hintToggle = (CheckButton)pauseOverlay.FindChild("Hints", true, false)!;
+                await Click(hintToggle.GetGlobalRect().GetCenter());
+                Check(!first.HintsEnabled && first.CurrentHint is null && !HintPreferences.Load(), "D11 pause toggle off and persisted");
+                await Click(hintToggle.GetGlobalRect().GetCenter());
+                Check(first.HintsEnabled && HintPreferences.Load(), "D11 pause toggle back on and persisted");
+                var pauseControls = (Button)pauseOverlay.FindChild("Controls", true, false)!;
+                await Click(pauseControls.GetGlobalRect().GetCenter());
+                var pausePage = (ControlsPage)pauseOverlay.FindChild("ControlsPage", true, false)!;
+                Check(pausePage.Visible && GetTree().Paused && !resume.IsVisibleInTree(), "D11 pause Controls opens without resuming");
+                await Capture("controls-pause", size, "BB_D11_SCREENSHOTS");
+                await KeyPress(Key.Escape);
+                Check(GetTree().Paused && !pausePage.Visible && pauseControls.HasFocus(), "D11 Controls Escape returns to pause");
+                resume.GrabFocus();
                 await KeyPress(Key.Enter);
                 await Frames(8);
                 Check(!GetTree().Paused && !pauseOverlay.Visible && pausedWorld.CurrentTick > pausedTick, "keyboard Resume advances simulation");

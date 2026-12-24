@@ -94,6 +94,17 @@ public partial class SimDriver : Node3D
     private Node3D _bombsLayer = null!;
     private BattleEffects _effects = null!;
     public SkirmishAudio Audio { get; private set; } = null!;
+    private readonly TutorialHints _tutorialHints = new();
+    public bool HintsEnabled { get; private set; } = true;
+    public string? CurrentHint { get; private set; }
+    public void SetHintsEnabled(bool enabled)
+    {
+        HintsEnabled = enabled;
+        HintPreferences.Save(enabled);
+        RefreshTutorialHint();
+    }
+    private void RefreshTutorialHint() =>
+        CurrentHint = _tutorialHints.Observe(_snapshot, _selectedUnitIds, LocalPlayerId, HintsEnabled);
     private FogOverlay _fog = null!;
     private MeshInstance3D _placementGhost = null!;
     private StandardMaterial3D _ghostMaterial = null!;
@@ -151,6 +162,8 @@ public partial class SimDriver : Node3D
         BuildTerrain(map);
         GD.Print($"SKIRMISH READY map={map.Id} difficulty={profile.Id} size={map.Width}x{map.Height} seed={MatchSeed}");
         _snapshot = _world.CreateSnapshotForPlayer(LocalPlayerId);
+        HintsEnabled = HintPreferences.Load();
+        RefreshTutorialHint();
 
         _unitVisualScene = GD.Load<PackedScene>("res://Scenes/UnitVisual.tscn");
 
@@ -233,7 +246,9 @@ public partial class SimDriver : Node3D
             SkirmishSoundCues.Observe(previous, _snapshot, LocalPlayerId, sound => Audio.TryPlay(sound, _snapshot.CurrentTick));
             PlayTickEvents();
             PruneDeadSelections();
+            RefreshTutorialHint();
         }
+        RefreshTutorialHint();
 
         SyncVisuals((float)(_accumulator / _tickIntervalSeconds), (float)delta);
         UpdatePlacementGhost();
