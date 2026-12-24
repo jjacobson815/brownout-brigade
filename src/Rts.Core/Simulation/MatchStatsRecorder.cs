@@ -113,6 +113,7 @@ public sealed class MatchStatsRecorder
     private readonly Dictionary<int, int> _prevHarvesterCargo = new();
     private readonly List<MutableFightCluster> _fights = new();
     private int _lastRecordedTick;
+    private bool _matchEnded;
 
     /// <summary>
     /// Initializes the recorder against the starting state of <paramref name="world"/>.
@@ -123,6 +124,7 @@ public sealed class MatchStatsRecorder
     {
         ArgumentNullException.ThrowIfNull(world);
         _lastRecordedTick = world.CurrentTick;
+        _matchEnded = world.Match.Phase == MatchPhase.Ended;
 
         for (int i = 0; i < world.Players.Count; i++)
         {
@@ -159,6 +161,7 @@ public sealed class MatchStatsRecorder
             return;
         }
         _lastRecordedTick = world.CurrentTick;
+        _matchEnded = world.Match.Phase == MatchPhase.Ended;
         int eventTick = world.CurrentTick - 1;
 
         // 1. Process destructions first so a destroyed loaded harvester never counts as an unload,
@@ -228,12 +231,12 @@ public sealed class MatchStatsRecorder
 
     /// <summary>
     /// Returns match stats visible to <paramref name="viewerPlayerId"/>.
-    /// Opponent numbers and biggest-fight totals are only included once <paramref name="matchPhase"/>
-    /// is <see cref="MatchPhase.Ended"/>.
+    /// Opponent numbers and biggest-fight totals are only included once the last recorded tick
+    /// showed the match as <see cref="MatchPhase.Ended"/>. The recorder decides this itself, so no caller can ask early.
     /// </summary>
-    public MatchStatsReport GetReportForViewer(int viewerPlayerId, MatchPhase matchPhase)
+    public MatchStatsReport GetReportForViewer(int viewerPlayerId)
     {
-        bool ended = matchPhase == MatchPhase.Ended;
+        bool ended = _matchEnded;
         var players = new List<PlayerMatchStats>(ended ? _orderedPlayerIds.Count : 1);
 
         if (ended)

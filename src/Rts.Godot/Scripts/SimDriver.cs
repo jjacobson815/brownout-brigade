@@ -128,7 +128,7 @@ public partial class SimDriver : Node3D
 
     public SimSnapshot CurrentSnapshot => _snapshot;
     public RulesDatabase Rules => _rules;
-    public MatchStatsReport GetMatchResults() => _matchRecorder.GetReportForViewer(LocalPlayerId, _snapshot.Match.Phase);
+    public MatchStatsReport GetMatchResults() => _matchRecorder.GetReportForViewer(LocalPlayerId);
     public string? PlacingBuildingDefId => _placingBuildingDefId;
     public IReadOnlyCollection<int> SelectedUnitIds => _selectedUnitIds;
     public CursorMode CursorMode => _cursorMode;
