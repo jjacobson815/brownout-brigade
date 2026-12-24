@@ -80,6 +80,7 @@ public partial class SimDriver : Node3D
 
     private RulesDatabase _rules = null!;
     private SimWorld _world = null!;
+    private MatchStatsRecorder _matchRecorder = null!;
     private SkirmishAiController _opponent = null!;
     public SkirmishChoice MatchChoice { get; private set; } = null!;
     public ulong MatchSeed { get; private set; }
@@ -127,6 +128,7 @@ public partial class SimDriver : Node3D
 
     public SimSnapshot CurrentSnapshot => _snapshot;
     public RulesDatabase Rules => _rules;
+    public MatchStatsReport GetMatchResults() => _matchRecorder.GetReportForViewer(LocalPlayerId, _snapshot.Match.Phase);
     public string? PlacingBuildingDefId => _placingBuildingDefId;
     public IReadOnlyCollection<int> SelectedUnitIds => _selectedUnitIds;
     public CursorMode CursorMode => _cursorMode;
@@ -158,6 +160,7 @@ public partial class SimDriver : Node3D
         MatchSeed = MatchChoice.Seed ?? SkirmishLaunch.NewSeed();
         _world = new SimWorld(_rules, seed: MatchSeed, mapWidth: map.Width, mapHeight: map.Height, 1, 2);
         map.ApplyTo(_world);
+        _matchRecorder = new MatchStatsRecorder(_world);
         _opponent = new SkirmishAiController(2, _rules, profile, seed: unchecked(MatchSeed + 1));
         BuildTerrain(map);
         GD.Print($"SKIRMISH READY map={map.Id} difficulty={profile.Id} size={map.Width}x{map.Height} seed={MatchSeed}");
@@ -242,6 +245,7 @@ public partial class SimDriver : Node3D
             if (_snapshot.Match.Phase != MatchPhase.Ended) _opponent.Think(_world);
             var previous = _snapshot;
             _world.Step();
+            _matchRecorder.RecordTick(_world);
             _snapshot = _world.CreateSnapshotForPlayer(LocalPlayerId);
             SkirmishSoundCues.Observe(previous, _snapshot, LocalPlayerId, sound => Audio.TryPlay(sound, _snapshot.CurrentTick));
             PlayTickEvents();
