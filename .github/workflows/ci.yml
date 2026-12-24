@@ -84,7 +84,7 @@ jobs:
           "$godot" --headless --path src/Rts.Godot --import
           mkdir -p "$RUNNER_TEMP/bb-d04-screenshots"
           export BB_D04_SCREENSHOTS="$RUNNER_TEMP/bb-d04-screenshots"
-          timeout 180 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --fixed-fps 60 res://Tests/SkirmishMenuSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/menu-smoke.log"
+          timeout 180 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/SkirmishMenuSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/menu-smoke.log"
           grep -F "BB-D04 SMOKE OK" "$RUNNER_TEMP/menu-smoke.log"
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/menu-smoke.log"; then exit 1; fi
           test "$(find "$BB_D04_SCREENSHOTS" -name '*.png' | wc -l)" -eq 4
