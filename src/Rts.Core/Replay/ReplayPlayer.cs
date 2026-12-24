@@ -33,6 +33,7 @@ public sealed class ReplayPlayer
     private readonly Dictionary<int, ulong> _checkpointsByTick;
     private readonly bool _verifyRulesHash;
     private SimWorld? _validatedWorld;
+    private SimWorld? _startCheckedWorld;
 
     public ReplayData Replay => _replay;
 
@@ -122,11 +123,18 @@ public sealed class ReplayPlayer
 
     /// <summary>
     /// Enqueues recorded commands for the current tick, advances <paramref name="world"/> by one tick,
-    /// and verifies any checkpoint at the resulting tick.
+    /// and verifies any checkpoint at the resulting tick. A world that differs from the checkpoint it starts at is
+    /// reported and not stepped.
     /// </summary>
     public ReplayCheckpointMismatch? StepNext(SimWorld world)
     {
         ValidateWorld(world);
+        if (!ReferenceEquals(world, _startCheckedWorld))
+        {
+            var startMismatch = VerifyCheckpointAtCurrentTick(world, out _);
+            if (startMismatch is not null) return startMismatch;
+            _startCheckedWorld = world;
+        }
         EnqueueCommandsForCurrentTick(world);
         world.Step();
         return VerifyCheckpointAtCurrentTick(world, out _);
@@ -175,6 +183,7 @@ public sealed class ReplayPlayer
             }
         }
 
+        _startCheckedWorld = world;
         while (world.CurrentTick < targetTick)
         {
             EnqueueCommandsForCurrentTick(world);
@@ -207,6 +216,15 @@ public sealed class ReplayPlayer
             FinalHash: finalHash,
             FirstMismatch: firstMismatch,
             CheckpointsVerified: checkpointsVerified);
+    }
+
+    internal void ThrowIfStartDiffers(SimWorld world)
+    {
+        if (VerifyCheckpointAtCurrentTick(world, out _) is { } mismatch)
+        {
+            throw new ReplayValidationException(
+                $"The world does not match the replay's checkpoint at tick {mismatch.Tick}.");
+        }
     }
 
     private ReplayCheckpointMismatch? VerifyCheckpointAtCurrentTick(SimWorld world, out bool hadCheckpoint)

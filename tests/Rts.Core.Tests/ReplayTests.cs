@@ -343,6 +343,69 @@ public sealed class ReplayTests
         Assert.Equal(20, bare.TicksExecuted);
     }
 
+    [Fact]
+    public void ReplayPlayer_StepNext_ReportsAWrongStartBeforeStepping()
+    {
+        const ulong seed = 97UL;
+        var rules = TestRules.Load();
+        var map = LoadShippedMap("switchyard", rules);
+        ReplayData replay = RecordScriptedReplay(rules, map, seed, 20);
+        Assert.Contains(replay.Checkpoints, c => c.Tick == 0);
+
+        var wrong = CreateMapWorld(rules, map, seed);
+        wrong.GetPlayer(1).Credits += 1;
+        var player = new ReplayPlayer(replay, rules);
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            var mismatch = player.StepNext(wrong);
+            Assert.NotNull(mismatch);
+            Assert.Equal(0, mismatch!.Tick);
+            Assert.Equal(0, wrong.CurrentTick);
+        }
+
+        var right = CreateMapWorld(rules, map, seed);
+        while (right.CurrentTick < replay.TotalTicks) Assert.Null(player.StepNext(right));
+    }
+
+    [Fact]
+    public void DesyncFinder_CountsTicksFromTheMatchStart_ForWorldsThatStartLater()
+    {
+        const ulong seed = 96UL;
+        const int start = 25;
+        const int total = 40;
+        var rules = TestRules.Load();
+        var map = LoadShippedMap("switchyard", rules);
+        SimWorld Late(int tick)
+        {
+            var world = CreateMapWorld(rules, map, seed);
+            while (world.CurrentTick < tick) world.Step();
+            return world;
+        }
+
+        int lastTick = 0;
+        var same = DesyncFinder.FindInWorlds(total, () => Late(start), () => Late(start), (world, _) => world.Step(), (world, _) =>
+        {
+            world.Step();
+            lastTick = world.CurrentTick;
+        });
+        Assert.False(same.IsDesynced);
+        Assert.Equal(total, lastTick);
+        Assert.Equal(total - start + 1, same.TicksCompared);
+
+        var differs = DesyncFinder.FindInWorlds(total, () => Late(start), () => Late(start), (world, _) => world.Step(), (world, _) =>
+        {
+            world.Step();
+            if (world.CurrentTick == 30) world.GetPlayer(1).Credits += 1;
+        });
+        Assert.True(differs.IsDesynced);
+        Assert.Equal(30, differs.FirstDivergentTick);
+
+        void Compare(int referenceStart, int candidateStart, int lastTickToCompare) => DesyncFinder.FindInWorlds(
+            lastTickToCompare, () => Late(referenceStart), () => Late(candidateStart), (w, _) => w.Step(), (w, _) => w.Step());
+        Assert.Throws<ArgumentException>(() => Compare(start, start + 1, total));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Compare(start, start, start - 1));
+    }
+
     private static MapDefinition LoadShippedMap(string mapId, RulesDatabase rules)
     {
         string path = Path.Combine(AppContext.BaseDirectory, "data", "maps", $"{mapId}.json");

@@ -108,6 +108,7 @@ public static class DesyncFinder
         {
             var world = createReferenceWorld();
             player.ValidateWorld(world);
+            player.ThrowIfStartDiffers(world);
             return world;
         }
 
@@ -129,7 +130,8 @@ public static class DesyncFinder
     }
 
     /// <summary>
-    /// Compares any two deterministic runs (e.g., AI-vs-AI or custom command harnesses).
+    /// Compares any two deterministic runs (e.g., AI-vs-AI or custom command harnesses). Both worlds must stand at the
+    /// same tick, which may be later than 0. All ticks, <paramref name="totalTicks"/> included, count from the match start.
     /// </summary>
     public static DesyncResult FindInWorlds(
         int totalTicks,
@@ -147,18 +149,31 @@ public static class DesyncFinder
         var reference = createReferenceWorld();
         var candidate = createCandidateWorld();
 
-        for (int tick = 0; ; tick++)
+        int startTick = reference.CurrentTick;
+        if (candidate.CurrentTick != startTick)
+        {
+            throw new ArgumentException(
+                $"The worlds start at different ticks: reference {startTick}, candidate {candidate.CurrentTick}.",
+                nameof(createCandidateWorld));
+        }
+        if (startTick > totalTicks)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(totalTicks), $"The worlds start at tick {startTick}, after the last tick {totalTicks}.");
+        }
+
+        for (int tick = startTick; ; tick++)
         {
             ulong referenceHash = reference.ComputeStateHash();
             ulong candidateHash = candidate.ComputeStateHash();
             if (referenceHash != candidateHash)
             {
                 var diff = DiffSnapshots(reference.CreateSnapshot(), candidate.CreateSnapshot(), referenceHash, candidateHash);
-                return new DesyncResult(true, tick, referenceHash, candidateHash, diff, tick + 1);
+                return new DesyncResult(true, tick, referenceHash, candidateHash, diff, tick - startTick + 1);
             }
             if (tick == totalTicks)
             {
-                return new DesyncResult(false, null, referenceHash, candidateHash, null, tick + 1);
+                return new DesyncResult(false, null, referenceHash, candidateHash, null, tick - startTick + 1);
             }
             stepReference(reference, tick);
             stepCandidate(candidate, tick);
