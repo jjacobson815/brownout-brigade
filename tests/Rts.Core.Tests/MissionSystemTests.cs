@@ -374,4 +374,38 @@ public sealed class MissionSystemTests
 
         Assert.Throws<MissionValidationException>(() => MissionDefinition.LoadFromJson(badTagJson, rules));
     }
+
+    public static TheoryData<string> MissionsNamingPlayer99 => new()
+    {
+        """ "clearStartsForPlayers":[99], """,
+        """ "startingCredits":{"99":500}, """,
+        """ "initialPlacements":[{"kind":"unit","playerId":99,"defId":"infantry","tile":[20,20]}], """,
+        """ "tagExistingBuildings":[{"playerId":99,"defId":"conyard","tag":"hq"}], """,
+        """ "triggers":[{"id":"bad","condition":{"type":"time_reached","atTick":2},"actions":[{"type":"grant_credits","playerId":99,"amount":100}]}], """,
+        """ "triggers":[{"id":"bad","condition":{"type":"time_reached","atTick":2},"actions":[{"type":"spawn_wave","playerId":99,"spawnTile":[20,20],"units":[{"defId":"infantry","count":1}]}]}], """,
+        """ "triggers":[{"id":"bad","condition":{"type":"building_built","playerId":99,"defId":"conyard"},"actions":[{"type":"grant_credits","playerId":1,"amount":100}]}], """,
+        """ "triggers":[{"id":"bad","condition":{"type":"units_left","playerId":99,"maxCount":0},"actions":[{"type":"grant_credits","playerId":1,"amount":100}]}], """,
+    };
+
+    [Theory]
+    [MemberData(nameof(MissionsNamingPlayer99))]
+    public void MissionNamingAPlayerWithoutAStart_IsRefusedBeforeAnythingChanges(string part)
+    {
+        var rules = TestRules.Load();
+        var map = LoadMaps(rules)["switchyard"];
+        string json = "{\"id\":\"probe\",\"order\":1,\"name\":\"Probe\",\"summary\":\"Probe\",\"mapId\":\"switchyard\"," + part +
+            "\"goals\":[{\"id\":\"g\",\"description\":\"Wait\",\"role\":\"win\",\"condition\":{\"type\":\"time_reached\",\"atTick\":40}}]}";
+
+        var refused = Assert.Throws<MissionValidationException>(() => MissionDefinition.LoadFromJson(json, rules, map));
+        Assert.Contains("player 99", refused.Message);
+
+        // Without the map the file loads, so the world has to refuse it.
+        var mission = MissionDefinition.LoadFromJson(json, rules);
+        var world = new SimWorld(rules, seed: 1, mapWidth: map.Width, mapHeight: map.Height, 1, 2);
+        map.ApplyTo(world);
+        ulong before = world.ComputeStateHash();
+        Assert.Throws<ArgumentException>(() => world.AttachMission(mission));
+        Assert.Null(world.ActiveMission);
+        Assert.Equal(before, world.ComputeStateHash());
+    }
 }
