@@ -2,6 +2,7 @@ using Rts.Core.AI;
 using Rts.Core.Math;
 using Rts.Core.Rules;
 using Rts.Core.Simulation;
+using Rts.Core.World;
 using Xunit;
 
 namespace Rts.Core.Tests;
@@ -61,7 +62,7 @@ public sealed class MatchStatsRecorderTests
         // Mid-match: Player 1 viewer must NOT see Player 2 numbers or BiggestFight.
         world.Step();
         recorder.RecordTick(world);
-        var midReport = recorder.GetReportForViewer(1, world.Match.Phase);
+        var midReport = recorder.GetReportForViewer(1);
         Assert.False(midReport.MatchEnded);
         Assert.Single(midReport.Players);
         Assert.Equal(1, midReport.Players[0].PlayerId);
@@ -77,7 +78,7 @@ public sealed class MatchStatsRecorderTests
         }
 
         Assert.Equal(MatchPhase.Ended, world.Match.Phase);
-        var finalReport = recorder.GetReportForViewer(1, world.Match.Phase);
+        var finalReport = recorder.GetReportForViewer(1);
         Assert.True(finalReport.MatchEnded);
         Assert.Equal(2, finalReport.Players.Count);
         Assert.NotNull(finalReport.GetPlayer(1));
@@ -92,7 +93,7 @@ public sealed class MatchStatsRecorderTests
     {
         var world = new SimWorld(TestRules.Load());
         world.SpawnBuildingDirect(1, "conyard", new Int2(5, 5));
-        world.SpawnBuildingDirect(2, "conyard", new Int2(50, 50));
+        var p2Yard = world.SpawnBuildingDirect(2, "conyard", new Int2(50, 50));
 
         var recorder = new MatchStatsRecorder(world);
 
@@ -117,7 +118,10 @@ public sealed class MatchStatsRecorderTests
         world.Step();
         recorder.RecordTick(world);
 
-        var report = recorder.GetReportForViewer(1, MatchPhase.Ended);
+        Assert.Null(recorder.GetReportForViewer(1).GetPlayer(2));
+        EndMatchByDestroying(world, recorder, p2Yard);
+
+        var report = recorder.GetReportForViewer(1);
         var p1 = report.GetPlayer(1)!;
         var p2 = report.GetPlayer(2)!;
 
@@ -127,7 +131,7 @@ public sealed class MatchStatsRecorderTests
         Assert.Equal(1, p1.UnitsLost);
 
         Assert.Equal(0, p2.BuildingsBuilt);
-        Assert.Equal(0, p2.BuildingsLost);
+        Assert.Equal(1, p2.BuildingsLost); // the construction yard that ended the match
         Assert.Equal(1, p2.UnitsBuilt);
         Assert.Equal(1, p2.UnitsLost);
     }
@@ -152,7 +156,7 @@ public sealed class MatchStatsRecorderTests
             recorder.RecordTick(world);
         }
 
-        var p1 = recorder.GetReportForViewer(1, MatchPhase.Ended).GetPlayer(1)!;
+        var p1 = recorder.GetReportForViewer(1).GetPlayer(1)!;
         Assert.True(p1.OreUnitsGathered > 0, "Expected harvester to gather and unload ore.");
         Assert.Equal(p1.OreUnitsGathered * rules.Ore.CreditsPerUnit, p1.OreCreditsGathered);
         Assert.Equal(world.GetPlayer(1).Credits - startCredits, p1.OreCreditsGathered);
@@ -163,7 +167,7 @@ public sealed class MatchStatsRecorderTests
     {
         var world = new SimWorld(TestRules.Load());
         world.SpawnBuildingDirect(1, "conyard", new Int2(5, 5));
-        world.SpawnBuildingDirect(2, "conyard", new Int2(55, 55));
+        var p2Yard = world.SpawnBuildingDirect(2, "conyard", new Int2(55, 55));
 
         var recorder = new MatchStatsRecorder(world);
 
@@ -195,7 +199,10 @@ public sealed class MatchStatsRecorderTests
         world.Step();
         recorder.RecordTick(world);
 
-        var fight = recorder.GetReportForViewer(1, MatchPhase.Ended).BiggestFight;
+        Assert.Null(recorder.GetReportForViewer(1).BiggestFight);
+        EndMatchByDestroying(world, recorder, p2Yard);
+
+        var fight = recorder.GetReportForViewer(1).BiggestFight;
         Assert.NotNull(fight);
         Assert.Equal(3, fight!.TotalLosses);
         Assert.Equal(1, fight.LossesByPlayer[1]);
@@ -203,6 +210,33 @@ public sealed class MatchStatsRecorderTests
         // The place is the tile of the first loss recorded. All three fell on the same tick, side by side.
         Assert.InRange(fight.LocationTile.X, 35, 36);
         Assert.InRange(fight.LocationTile.Y, 35, 36);
+    }
+
+    [Fact]
+    public void ReportFollowsTheRecordedTick_NotAnEndingTheRecorderHasNotSeen()
+    {
+        var world = new SimWorld(TestRules.Load());
+        world.SpawnBuildingDirect(1, "conyard", new Int2(5, 5));
+        var p2Yard = world.SpawnBuildingDirect(2, "conyard", new Int2(50, 50));
+        var recorder = new MatchStatsRecorder(world);
+
+        p2Yard.Damage(p2Yard.MaxHp);
+        world.Step();
+        Assert.Equal(MatchPhase.Ended, world.Match.Phase);
+        Assert.False(recorder.GetReportForViewer(1).MatchEnded);
+        Assert.Null(recorder.GetReportForViewer(1).GetPlayer(2));
+
+        recorder.RecordTick(world);
+        Assert.True(recorder.GetReportForViewer(1).MatchEnded);
+        Assert.Equal(1, recorder.GetReportForViewer(1).GetPlayer(2)!.BuildingsLost);
+    }
+
+    private static void EndMatchByDestroying(SimWorld world, MatchStatsRecorder recorder, BuildingEntity lastBuilding)
+    {
+        lastBuilding.Damage(lastBuilding.MaxHp);
+        world.Step();
+        recorder.RecordTick(world);
+        Assert.Equal(MatchPhase.Ended, world.Match.Phase);
     }
 
     private static SimWorld CreateSkirmishWorld(RulesDatabase rules, ulong seed)
