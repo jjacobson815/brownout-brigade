@@ -279,9 +279,17 @@ public partial class BoxSelector : Control
                 _sim.SetCursorMode(CursorMode.Select);
                 return true;
 
+            case Key.Escape when _isPressed:
+                EndPress();
+                return true;
+
             case Key.Escape when _sim.CursorMode != CursorMode.Select || _sim.PlacingBuildingDefId is not null:
                 _sim.SetCursorMode(CursorMode.Select);
                 _sim.CancelPlacementMode();
+                return true;
+
+            case Key.Escape:
+                _sim.OpenPauseMenu();
                 return true;
 
             default:

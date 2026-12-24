@@ -84,6 +84,9 @@ public partial class StartScreen : Control
         options.AddChild(_difficulty);
         _start = new Button { Name = "StartMatch", Text = "START MATCH", CustomMinimumSize = new Vector2(0, 48) };
         options.AddChild(_start);
+        var quit = new Button { Name = "Quit", Text = "QUIT TO DESKTOP", CustomMinimumSize = new Vector2(0, 42) };
+        quit.Pressed += () => GetTree().Quit();
+        options.AddChild(quit);
         var details = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
         details.AddThemeConstantOverride("separation", 8);
         row.AddChild(details);
@@ -104,6 +107,8 @@ public partial class StartScreen : Control
         _difficulty.FocusNeighborTop = _list.GetPath();
         _difficulty.FocusNeighborBottom = _start.GetPath();
         _start.FocusNeighborTop = _difficulty.GetPath();
+        _start.FocusNeighborBottom = quit.GetPath();
+        quit.FocusNeighborTop = _start.GetPath();
         UpdateMap(selected);
         _list.GrabFocus();
     }
