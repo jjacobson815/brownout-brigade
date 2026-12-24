@@ -2,13 +2,14 @@ using Godot;
 using System.Globalization;
 using CryptoRandom = System.Security.Cryptography.RandomNumberGenerator;
 using Rts.Core.AI;
+using Rts.Core.Missions;
 using Rts.Core.Rules;
 using Rts.Core.World;
 
 namespace Rts.GodotApp;
 
 /// <summary>Only the immutable launch choices survive a scene change, never simulation or UI state.</summary>
-public sealed record SkirmishChoice(string MapId, string Difficulty, ulong? Seed = null);
+public sealed record SkirmishChoice(string MapId, string Difficulty, ulong? Seed = null, string? MissionId = null);
 
 public static class SkirmishLaunch
 {
@@ -55,13 +56,25 @@ public static class SkirmishLaunch
         return maps;
     }
 
+    public static MissionDefinition[] LoadMissions(string data, RulesDatabase rules, MapDefinition[] maps)
+    {
+        string missionsDir = Path.Combine(data, "missions");
+        if (!Directory.Exists(missionsDir))
+        {
+            return [];
+        }
+
+        var mapsById = maps.ToDictionary(m => m.Id, StringComparer.Ordinal);
+        return MissionCatalog.LoadFromDirectory(missionsDir, rules, mapsById);
+    }
+
     public static SkirmishChoice? ParseArguments(string[] args)
     {
-        string? map = null, difficulty = null;
+        string? map = null, difficulty = null, mission = null;
         ulong? seed = null;
         for (int i = 0; i < args.Length; i++)
         {
-            if (args[i] is "--map" or "--difficulty" or "--seed")
+            if (args[i] is "--map" or "--difficulty" or "--seed" or "--mission")
             {
                 string option = args[i];
                 if (++i == args.Length || args[i].StartsWith("--", StringComparison.Ordinal))
@@ -76,6 +89,11 @@ public static class SkirmishLaunch
                     if (difficulty is not null) throw new ArgumentException("Duplicate --difficulty.");
                     difficulty = args[i];
                 }
+                else if (option == "--mission")
+                {
+                    if (mission is not null) throw new ArgumentException("Duplicate --mission.");
+                    mission = args[i];
+                }
                 else
                 {
                     if (seed is not null) throw new ArgumentException("Duplicate --seed.");
@@ -85,6 +103,12 @@ public static class SkirmishLaunch
                 }
             }
         }
+        if (mission is not null)
+        {
+            if (map is not null || difficulty is not null)
+                throw new ArgumentException("Cannot combine --mission with --map or --difficulty.");
+            return new SkirmishChoice(string.Empty, "normal", seed, mission);
+        }
         if (map is null && difficulty is null && seed is null) return null;
         if (map is null || difficulty is null) throw new ArgumentException("Supply both --map and --difficulty.");
         return new SkirmishChoice(map, difficulty, seed);
@@ -92,6 +116,9 @@ public static class SkirmishLaunch
 
     public static MapDefinition ResolveMap(IEnumerable<MapDefinition> maps, string id) =>
         maps.SingleOrDefault(m => m.Id == id) ?? throw new ArgumentException($"Unknown map: {id}");
+
+    public static MissionDefinition ResolveMission(IEnumerable<MissionDefinition> missions, string id) =>
+        missions.SingleOrDefault(m => m.Id == id) ?? throw new ArgumentException($"Unknown mission: {id}");
 
     public static void ChangeScene(SceneTree tree, string path)
     {

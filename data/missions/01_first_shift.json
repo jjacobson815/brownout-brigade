@@ -1,0 +1,120 @@
+{
+  "id": "first_shift",
+  "order": 1,
+  "name": "Mission 1: First Shift",
+  "summary": "Build a Power Plant, Ore Refinery, and Barracks, then train 3 Rifle Infantry. Enemy forces will not attack until your Barracks is built.",
+  "mapId": "switchyard",
+  "difficulty": "easy",
+  "enemyAiEnabled": false,
+  "useStandardMatchEnd": false,
+  "clearStartsForPlayers": [],
+  "startingCredits": {
+    "1": 5000,
+    "2": 0
+  },
+  "tagExistingBuildings": [
+    {
+      "playerId": 1,
+      "defId": "conyard",
+      "tag": "player_hq",
+      "occurrenceIndex": 0
+    }
+  ],
+  "initialPlacements": [
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "power_plant",
+      "tile": [37, 40]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "barracks",
+      "tile": [40, 37]
+    }
+  ],
+  "goals": [
+    {
+      "id": "build_power",
+      "description": "Build a Power Plant",
+      "role": "win",
+      "condition": {
+        "type": "building_built",
+        "playerId": 1,
+        "defId": "power_plant",
+        "count": 1
+      },
+      "showProgress": true
+    },
+    {
+      "id": "build_refinery",
+      "description": "Build an Ore Refinery to start mining",
+      "role": "win",
+      "condition": {
+        "type": "building_built",
+        "playerId": 1,
+        "defId": "refinery",
+        "count": 1
+      },
+      "showProgress": true
+    },
+    {
+      "id": "build_barracks",
+      "description": "Build a Barracks",
+      "role": "win",
+      "condition": {
+        "type": "building_built",
+        "playerId": 1,
+        "defId": "barracks",
+        "count": 1
+      },
+      "showProgress": true
+    },
+    {
+      "id": "train_infantry",
+      "description": "Train 3 Rifle Infantry",
+      "role": "win",
+      "condition": {
+        "type": "units_left",
+        "playerId": 1,
+        "defId": "infantry",
+        "minCount": 3
+      },
+      "showProgress": true
+    },
+    {
+      "id": "protect_hq",
+      "description": "Keep your Construction Yard standing",
+      "role": "fail",
+      "condition": {
+        "type": "building_destroyed",
+        "buildingTag": "player_hq"
+      },
+      "showProgress": false
+    }
+  ],
+  "triggers": [
+    {
+      "id": "enemy_probe_on_barracks",
+      "condition": {
+        "type": "building_built",
+        "playerId": 1,
+        "defId": "barracks",
+        "count": 1
+      },
+      "actions": [
+        {
+          "type": "spawn_wave",
+          "playerId": 2,
+          "spawnTile": [36, 36],
+          "attackMoveTile": [8, 8],
+          "units": [
+            { "defId": "infantry", "count": 2 },
+            { "defId": "light_tank", "count": 1 }
+          ]
+        }
+      ]
+    }
+  ]
+}

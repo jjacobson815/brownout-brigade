@@ -1,4 +1,5 @@
 using Rts.Core.Math;
+using Rts.Core.Missions;
 using Rts.Core.Units;
 using Rts.Core.Vision;
 
@@ -151,7 +152,8 @@ public sealed record SimSnapshot(
     IReadOnlyList<DestructionEventSnapshot> RecentDestructions,
     MatchSnapshot Match,
     int? ViewerPlayerId = null,
-    VisibilitySnapshot? Visibility = null)
+    VisibilitySnapshot? Visibility = null,
+    MissionSnapshot? Mission = null)
 {
     public PlayerSnapshot? GetPlayer(int playerId)
     {

@@ -1,0 +1,162 @@
+{
+  "id": "blackout_watch",
+  "order": 2,
+  "name": "Mission 2: Blackout Watch",
+  "summary": "Hold your outpost for 3 minutes (3,600 ticks) against growing enemy waves while keeping your Construction Yard standing.",
+  "mapId": "spillway",
+  "difficulty": "normal",
+  "enemyAiEnabled": false,
+  "useStandardMatchEnd": false,
+  "clearStartsForPlayers": [],
+  "startingCredits": {
+    "1": 4500,
+    "2": 0
+  },
+  "tagExistingBuildings": [
+    {
+      "playerId": 1,
+      "defId": "conyard",
+      "tag": "player_hq",
+      "occurrenceIndex": 0
+    }
+  ],
+  "initialPlacements": [
+    {
+      "kind": "building",
+      "playerId": 1,
+      "defId": "power_plant",
+      "tile": [3, 6]
+    },
+    {
+      "kind": "building",
+      "playerId": 1,
+      "defId": "barracks",
+      "tile": [10, 6]
+    },
+    {
+      "kind": "building",
+      "playerId": 1,
+      "defId": "pillbox",
+      "tile": [12, 11]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "infantry",
+      "tile": [10, 10]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "infantry",
+      "tile": [11, 10]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "light_tank",
+      "tile": [9, 11]
+    }
+  ],
+  "goals": [
+    {
+      "id": "hold_out",
+      "description": "Hold out until reinforcements arrive",
+      "role": "win",
+      "condition": {
+        "type": "time_reached",
+        "atTick": 3600
+      },
+      "showProgress": true
+    },
+    {
+      "id": "protect_hq",
+      "description": "Keep your Construction Yard standing",
+      "role": "fail",
+      "condition": {
+        "type": "building_destroyed",
+        "buildingTag": "player_hq"
+      },
+      "showProgress": false
+    }
+  ],
+  "triggers": [
+    {
+      "id": "wave_1",
+      "condition": {
+        "type": "time_reached",
+        "atTick": 600
+      },
+      "actions": [
+        {
+          "type": "spawn_wave",
+          "playerId": 2,
+          "spawnTile": [52, 52],
+          "attackMoveTile": [8, 8],
+          "units": [
+            { "defId": "infantry", "count": 3 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wave_2",
+      "condition": {
+        "type": "time_reached",
+        "atTick": 1400
+      },
+      "actions": [
+        {
+          "type": "spawn_wave",
+          "playerId": 2,
+          "spawnTile": [52, 52],
+          "attackMoveTile": [8, 8],
+          "units": [
+            { "defId": "infantry", "count": 4 },
+            { "defId": "light_tank", "count": 2 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wave_3",
+      "condition": {
+        "type": "time_reached",
+        "atTick": 2200
+      },
+      "actions": [
+        {
+          "type": "spawn_wave",
+          "playerId": 2,
+          "spawnTile": [52, 52],
+          "attackMoveTile": [8, 8],
+          "units": [
+            { "defId": "infantry", "count": 4 },
+            { "defId": "rocket_infantry", "count": 2 },
+            { "defId": "light_tank", "count": 3 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wave_4",
+      "condition": {
+        "type": "time_reached",
+        "atTick": 3000
+      },
+      "actions": [
+        {
+          "type": "spawn_wave",
+          "playerId": 2,
+          "spawnTile": [52, 52],
+          "attackMoveTile": [8, 8],
+          "units": [
+            { "defId": "rocket_infantry", "count": 4 },
+            { "defId": "light_tank", "count": 3 },
+            { "defId": "heavy_tank", "count": 2 }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -92,6 +92,8 @@ public partial class SkirmishMenuSmoke : Node
         Check(Step(view with { Buildings = [local, enemy] }) is null, "D11 visible enemy yard finishes hints");
         Check(Step(view) is null, "D11 finished hints do not return after losing sight");
 
+        Check(new TutorialHints().Observe(view with { Buildings = [], Units = [soldier] }, [], 1, true)?.StartsWith("Left-click or drag") == true, "No build hints without a Construction Yard");
+
         var early = new TutorialHints();
         Check(early.Observe(view with { Buildings = [local, refinery, enemy], Units = [ordered] }, [], 1, false) is null, "D11 off hides hints");
         Check(early.Observe(view with { Buildings = [local], Units = [] }, [], 1, true)?.StartsWith("Build a Power Plant") == true, "D11 off tracks skipped steps but still requires power");

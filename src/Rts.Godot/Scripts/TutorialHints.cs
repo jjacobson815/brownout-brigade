@@ -15,7 +15,7 @@ public sealed class TutorialHints
         if (snapshot.ViewerPlayerId != localPlayerId || snapshot.GetPlayer(localPlayerId) is not { IsDefeated: false } ||
             snapshot.Match.Phase == MatchPhase.Ended) return null;
 
-        bool barracks = false;
+        bool barracks = false, canBuild = false;
         foreach (var building in snapshot.Buildings)
         {
             if (building.Hp <= 0 || building.IsRemembered) continue;
@@ -24,6 +24,7 @@ public sealed class TutorialHints
                 _power |= building.DefId == "power_plant";
                 _refinery |= building.DefId == "refinery";
                 barracks |= building.DefId == "barracks";
+                canBuild |= building.DefId == "conyard";
             }
             else if (building.DefId == "conyard")
                 _foundBase = true; // Only a currently visible construction yard in this player's snapshot.
@@ -41,9 +42,10 @@ public sealed class TutorialHints
 
         // Keep tracking real local milestones while hidden, so re-enabling never restarts the tutorial.
         if (!enabled) return null;
-        if (!_power) return "Build a Power Plant: Buildings → queue, then place when READY.";
-        if (!_refinery) return "Build an Ore Refinery near ore: queue, then place when READY.";
-        if (!_infantry) return barracks
+        // Some missions give a strike force and no Construction Yard, so skip the steps the player cannot do.
+        if (canBuild && !_power) return "Build a Power Plant: Buildings → queue, then place when READY.";
+        if (canBuild && !_refinery) return "Build an Ore Refinery near ore: queue, then place when READY.";
+        if (!_infantry && (barracks || canBuild)) return barracks
             ? "Train soldiers in the Infantry tab."
             : "Build a Barracks, then train soldiers in the Infantry tab.";
         if (!_attackMove) return selectedGroundCombat
