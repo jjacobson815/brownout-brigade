@@ -94,6 +94,22 @@ jobs:
           path: ${{ runner.temp }}/bb-d04-screenshots
           if-no-files-found: error
           retention-days: 14
+      - name: Capture actual map edges and terrain
+        run: |
+          set -euo pipefail
+          godot="$(ls ~/godot/*/Godot_v*_linux.x86_64)"
+          export BB_D09_SCREENSHOTS="$RUNNER_TEMP/bb-d09-terrain"
+          mkdir -p "$BB_D09_SCREENSHOTS"
+          timeout 180 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/TerrainComparisonSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/terrain-smoke.log"
+          grep -F "BB-D09 TERRAIN SCREENSHOTS OK" "$RUNNER_TEMP/terrain-smoke.log"
+          if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/terrain-smoke.log"; then exit 1; fi
+          test "$(find "$BB_D09_SCREENSHOTS" -name '*.png' | wc -l)" -eq 10
+      - uses: actions/upload-artifact@v7
+        with:
+          name: BB-D09-terrain-screenshots
+          path: ${{ runner.temp }}/bb-d09-terrain
+          if-no-files-found: error
+          retention-days: 14
       - name: Export for Windows and Linux
         run: |
           set -euo pipefail
