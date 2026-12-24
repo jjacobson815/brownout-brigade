@@ -3,37 +3,98 @@ using Rts.Core.Simulation;
 
 namespace Rts.GodotApp;
 
-/// <summary>Match result and navigation. Every new match constructs a completely new scene and world.</summary>
+/// <summary>
+/// Post-match results screen and navigation. Displays per-side match stats (opponent numbers only
+/// after the match ends) and the biggest fight, with Play Again, Change Map, and Quit.
+/// </summary>
 public partial class MatchOverlay : CanvasLayer
 {
     private SimDriver _sim = null!;
     private Label _title = null!;
+    private Label _durationLabel = null!;
+    private GridContainer _statsGrid = null!;
+    private Label _biggestFightLabel = null!;
     private Button _again = null!;
     private bool _leaving;
+    private bool _resultsPopulatedForEnd;
 
     public override void _Ready()
     {
         _sim = GetParent<SimDriver>();
         Layer = 10;
         Visible = false;
-        var dim = new ColorRect { Color = new Color(0f, 0f, 0f, 0.55f), MouseFilter = Control.MouseFilterEnum.Stop };
+
+        var dim = new ColorRect { Color = new Color(0f, 0f, 0f, 0.72f), MouseFilter = Control.MouseFilterEnum.Stop };
         dim.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         AddChild(dim);
+
         var center = new CenterContainer();
         center.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         dim.AddChild(center);
+
+        var panel = new PanelContainer();
+        panel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color("#1c2a30"),
+            BorderColor = new Color("#68848b"),
+            BorderWidthLeft = 1,
+            BorderWidthRight = 1,
+            BorderWidthTop = 1,
+            BorderWidthBottom = 1,
+            ContentMarginLeft = 32,
+            ContentMarginRight = 32,
+            ContentMarginTop = 26,
+            ContentMarginBottom = 26
+        });
+        center.AddChild(panel);
+
         var column = new VBoxContainer();
-        column.AddThemeConstantOverride("separation", 20);
-        center.AddChild(column);
+        column.AddThemeConstantOverride("separation", 14);
+        panel.AddChild(column);
+
         _title = new Label { HorizontalAlignment = HorizontalAlignment.Center };
-        _title.AddThemeFontSizeOverride("font_size", 64);
+        _title.AddThemeFontSizeOverride("font_size", 48);
         column.AddChild(_title);
-        _again = new Button { Name = "PlayAgain", Text = "Play again", CustomMinimumSize = new Vector2(300, 50) };
-        var change = new Button { Name = "ChangeMap", Text = "Change map / difficulty", CustomMinimumSize = new Vector2(300, 50) };
-        column.AddChild(_again);
-        column.AddChild(change);
+
+        _durationLabel = new Label { HorizontalAlignment = HorizontalAlignment.Center };
+        _durationLabel.AddThemeFontSizeOverride("font_size", 16);
+        _durationLabel.Modulate = new Color(0.78f, 0.88f, 0.92f);
+        column.AddChild(_durationLabel);
+
+        _statsGrid = new GridContainer { Columns = 3 };
+        _statsGrid.AddThemeConstantOverride("h_separation", 28);
+        _statsGrid.AddThemeConstantOverride("v_separation", 8);
+        column.AddChild(_statsGrid);
+
+        _biggestFightLabel = new Label
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            CustomMinimumSize = new Vector2(460, 0)
+        };
+        _biggestFightLabel.AddThemeFontSizeOverride("font_size", 15);
+        _biggestFightLabel.Modulate = new Color(0.95f, 0.85f, 0.45f);
+        column.AddChild(_biggestFightLabel);
+
+        var buttons = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+        buttons.AddThemeConstantOverride("separation", 12);
+        column.AddChild(buttons);
+
+        _again = new Button { Name = "PlayAgain", Text = "Play again", CustomMinimumSize = new Vector2(150, 46) };
+        var change = new Button { Name = "ChangeMap", Text = "Change map", CustomMinimumSize = new Vector2(150, 46) };
+        var quit = new Button { Name = "Quit", Text = "Quit", CustomMinimumSize = new Vector2(130, 46) };
+        buttons.AddChild(_again);
+        buttons.AddChild(change);
+        buttons.AddChild(quit);
+
         _again.Pressed += () => Leave(SkirmishLaunch.MatchScene);
         change.Pressed += () => Leave(SkirmishLaunch.MenuScene);
+        quit.Pressed += () =>
+        {
+            if (_leaving) return;
+            _leaving = true;
+            GetTree().Quit();
+        };
     }
 
     private void Leave(string scene)
@@ -60,6 +121,13 @@ public partial class MatchOverlay : CanvasLayer
             (true, null) when snap.Players.Count(p => p.IsDefeated) > 1 => ("DRAW", new Color(0.95f, 0.85f, 0.35f)),
             _ => ("DEFEAT", new Color(1f, 0.3f, 0.3f))
         };
+
+        if (becomingVisible || (ended && !_resultsPopulatedForEnd))
+        {
+            PopulateResults(snap);
+            _resultsPopulatedForEnd = ended;
+        }
+
         if (becomingVisible)
         {
             _sim.GetNode<OrthoCamera>("Camera3D").SetProcess(false);
@@ -70,5 +138,88 @@ public partial class MatchOverlay : CanvasLayer
             MouseCursors.Show(PlayfieldCursor.Arrow);
             _again.GrabFocus();
         }
+    }
+
+    private void PopulateResults(SimSnapshot snap)
+    {
+        int tickRate = System.Math.Max(1, _sim.Rules.Sim.TickRateHz);
+        int endTick = snap.Match.EndedAtTick ?? snap.CurrentTick;
+        _durationLabel.Text = $"Match time {FormatTicks(endTick, tickRate)}";
+
+        foreach (Node child in _statsGrid.GetChildren())
+        {
+            _statsGrid.RemoveChild(child);
+            child.QueueFree();
+        }
+
+        MatchStatsReport report = _sim.GetMatchResults();
+        PlayerMatchStats? you = report.GetPlayer(SimDriver.LocalPlayerId);
+        PlayerMatchStats? enemy = report.MatchEnded
+            ? report.Players.FirstOrDefault(p => p.PlayerId != SimDriver.LocalPlayerId)
+            : null;
+
+        _statsGrid.Columns = enemy is not null ? 3 : 2;
+        AddCell("", true, HorizontalAlignment.Left);
+        AddCell("You", true, HorizontalAlignment.Right);
+        if (enemy is not null)
+        {
+            AddCell("Opponent", true, HorizontalAlignment.Right);
+        }
+
+        AddRow("Units built", you?.UnitsBuilt ?? 0, enemy?.UnitsBuilt);
+        AddRow("Units lost", you?.UnitsLost ?? 0, enemy?.UnitsLost);
+        AddRow("Buildings built", you?.BuildingsBuilt ?? 0, enemy?.BuildingsBuilt);
+        AddRow("Buildings lost", you?.BuildingsLost ?? 0, enemy?.BuildingsLost);
+        AddRow("Credits from ore", you?.OreCreditsGathered ?? 0, enemy?.OreCreditsGathered);
+
+        if (report.MatchEnded && report.BiggestFight is { } fight)
+        {
+            _biggestFightLabel.Text =
+                $"Biggest fight: {fight.TotalLosses} lost, worth {Number(fight.TotalCreditValueLost)} credits, at {FormatTicks(fight.StartTick, tickRate)}";
+        }
+        else if (report.MatchEnded)
+        {
+            _biggestFightLabel.Text = "No units or buildings were destroyed.";
+        }
+        else
+        {
+            _biggestFightLabel.Text = "Your opponent's numbers appear when the match ends.";
+        }
+    }
+
+    private void AddRow(string metric, int yourValue, int? opponentValue)
+    {
+        AddCell(metric, false, HorizontalAlignment.Left);
+        AddCell(Number(yourValue), false, HorizontalAlignment.Right);
+        if (opponentValue.HasValue)
+        {
+            AddCell(Number(opponentValue.Value), false, HorizontalAlignment.Right);
+        }
+    }
+
+    private void AddCell(string text, bool header, HorizontalAlignment align)
+    {
+        var label = new Label
+        {
+            Text = text,
+            HorizontalAlignment = align,
+            CustomMinimumSize = new Vector2(align == HorizontalAlignment.Left ? 190 : 110, 0)
+        };
+        label.AddThemeFontSizeOverride("font_size", header ? 17 : 16);
+        if (header)
+        {
+            label.Modulate = new Color(0.65f, 0.86f, 0.92f);
+        }
+        _statsGrid.AddChild(label);
+    }
+
+    private static string Number(int value) => value.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
+
+    private static string FormatTicks(int ticks, int tickRateHz)
+    {
+        int totalSeconds = System.Math.Max(0, ticks) / tickRateHz;
+        int minutes = totalSeconds / 60;
+        int seconds = totalSeconds % 60;
+        return $"{minutes:D2}:{seconds:D2}";
     }
 }
