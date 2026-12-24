@@ -1,0 +1,132 @@
+{
+  "id": "twin_reservoirs",
+  "name": "Twin Reservoirs",
+  "description": "Two broad reservoirs create an S-curve central highway and four outer causeways for multi-front tank and air war.",
+  "width": 96,
+  "height": 96,
+  "starts": [
+    {
+      "playerId": 1,
+      "conyard": [
+        8,
+        8
+      ],
+      "conyardOrder": 0,
+      "placements": []
+    },
+    {
+      "playerId": 2,
+      "conyard": [
+        85,
+        85
+      ],
+      "conyardOrder": 0,
+      "placements": []
+    }
+  ],
+  "ore": [
+    {
+      "x": 17,
+      "y": 8,
+      "width": 5,
+      "height": 5,
+      "amount": 1000
+    },
+    {
+      "x": 8,
+      "y": 28,
+      "width": 4,
+      "height": 5,
+      "amount": 900
+    },
+    {
+      "x": 76,
+      "y": 10,
+      "width": 6,
+      "height": 5,
+      "amount": 1000
+    },
+    {
+      "x": 16,
+      "y": 64,
+      "width": 5,
+      "height": 5,
+      "amount": 1000
+    },
+    {
+      "x": 74,
+      "y": 83,
+      "width": 5,
+      "height": 5,
+      "amount": 1000
+    },
+    {
+      "x": 84,
+      "y": 63,
+      "width": 4,
+      "height": 5,
+      "amount": 900
+    },
+    {
+      "x": 14,
+      "y": 81,
+      "width": 6,
+      "height": 5,
+      "amount": 1000
+    },
+    {
+      "x": 75,
+      "y": 27,
+      "width": 5,
+      "height": 5,
+      "amount": 1000
+    },
+    {
+      "x": 46,
+      "y": 46,
+      "width": 4,
+      "height": 4,
+      "amount": 1000
+    }
+  ],
+  "blocked": [
+    {
+      "x": 22,
+      "y": 28,
+      "width": 16,
+      "height": 14
+    },
+    {
+      "x": 54,
+      "y": 24,
+      "width": 14,
+      "height": 12
+    },
+    {
+      "x": 58,
+      "y": 54,
+      "width": 16,
+      "height": 14
+    },
+    {
+      "x": 28,
+      "y": 60,
+      "width": 14,
+      "height": 12
+    }
+  ],
+  "opaque": [
+    {
+      "x": 42,
+      "y": 14,
+      "width": 6,
+      "height": 6
+    },
+    {
+      "x": 48,
+      "y": 76,
+      "width": 6,
+      "height": 6
+    }
+  ]
+}

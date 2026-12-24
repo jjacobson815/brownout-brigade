@@ -1,0 +1,93 @@
+{
+  "id": "ring_road",
+  "name": "Ring Road",
+  "description": "A sheer central mesa forces armies onto a wide outer ring road with contested highway ore.",
+  "width": 64,
+  "height": 64,
+  "starts": [
+    {
+      "playerId": 1,
+      "conyard": [
+        6,
+        6
+      ],
+      "conyardOrder": 0,
+      "placements": []
+    },
+    {
+      "playerId": 2,
+      "conyard": [
+        55,
+        55
+      ],
+      "conyardOrder": 0,
+      "placements": []
+    }
+  ],
+  "ore": [
+    {
+      "x": 15,
+      "y": 6,
+      "width": 4,
+      "height": 4,
+      "amount": 1000
+    },
+    {
+      "x": 50,
+      "y": 8,
+      "width": 5,
+      "height": 4,
+      "amount": 1000
+    },
+    {
+      "x": 28,
+      "y": 8,
+      "width": 4,
+      "height": 4,
+      "amount": 900
+    },
+    {
+      "x": 45,
+      "y": 54,
+      "width": 4,
+      "height": 4,
+      "amount": 1000
+    },
+    {
+      "x": 9,
+      "y": 52,
+      "width": 5,
+      "height": 4,
+      "amount": 1000
+    },
+    {
+      "x": 32,
+      "y": 52,
+      "width": 4,
+      "height": 4,
+      "amount": 900
+    }
+  ],
+  "blocked": [
+    {
+      "x": 14,
+      "y": 28,
+      "width": 4,
+      "height": 8
+    },
+    {
+      "x": 46,
+      "y": 28,
+      "width": 4,
+      "height": 8
+    }
+  ],
+  "opaque": [
+    {
+      "x": 22,
+      "y": 22,
+      "width": 20,
+      "height": 20
+    }
+  ]
+}

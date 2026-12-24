@@ -6,7 +6,7 @@ using Xunit;
 namespace Rts.Core.Tests;
 
 /// <summary>
-/// Validates the three NEON-6 Part A skirmish maps (switchyard, spillway, gridiron_basin):
+/// Validates the skirmish maps:
 /// schema compliance, rotational symmetry, tick-0 ore visibility, path-length fairness within 5%,
 /// and minimum 4-tile lane widths.
 /// </summary>
@@ -16,7 +16,12 @@ public sealed class SkirmishMapsTests
     {
         { "switchyard", 48, 48, 73_600L },
         { "spillway", 64, 64, 100_000L },
-        { "gridiron_basin", 96, 96, 195_000L }
+        { "gridiron_basin", 96, 96, 195_000L },
+        { "rail_causeway", 48, 48, 60_800L },
+        { "ring_road", 64, 64, 100_800L },
+        { "three_locks", 64, 64, 92_800L },
+        { "relay_corridor", 96, 96, 222_000L },
+        { "twin_reservoirs", 96, 96, 212_000L }
     };
 
     [Theory]
@@ -107,6 +112,12 @@ public sealed class SkirmishMapsTests
             new(width / 2 - 1, height / 2),
             new(width / 2, height / 2)
         ];
+        // Ring Road's middle is a mesa nobody can enter: its contested ground is the two ore fields on the ring.
+        if (centerTiles.All(tile => !world.Map.IsPassable(tile)))
+        {
+            Assert.Equal("ring_road", mapId);
+            centerTiles = [new(31, 11), new(32, 52)];
+        }
         int p1MidCost = MinPathCostToAnyTile(world, p1Cy, centerTiles);
         int p2MidCost = MinPathCostToAnyTile(world, p2Cy, centerTiles);
         Assert.True(p1MidCost > 0 && p2MidCost > 0);

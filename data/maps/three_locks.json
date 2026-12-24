@@ -1,0 +1,111 @@
+{
+  "id": "three_locks",
+  "name": "Three Locks",
+  "description": "An impassable canal divides the map with three 6-tile lock crossings and flanking lockhouses.",
+  "width": 64,
+  "height": 64,
+  "starts": [
+    {
+      "playerId": 1,
+      "conyard": [
+        6,
+        6
+      ],
+      "conyardOrder": 0,
+      "placements": []
+    },
+    {
+      "playerId": 2,
+      "conyard": [
+        55,
+        55
+      ],
+      "conyardOrder": 0,
+      "placements": []
+    }
+  ],
+  "ore": [
+    {
+      "x": 15,
+      "y": 6,
+      "width": 4,
+      "height": 4,
+      "amount": 1000
+    },
+    {
+      "x": 6,
+      "y": 20,
+      "width": 4,
+      "height": 4,
+      "amount": 900
+    },
+    {
+      "x": 44,
+      "y": 10,
+      "width": 4,
+      "height": 4,
+      "amount": 1000
+    },
+    {
+      "x": 45,
+      "y": 54,
+      "width": 4,
+      "height": 4,
+      "amount": 1000
+    },
+    {
+      "x": 54,
+      "y": 40,
+      "width": 4,
+      "height": 4,
+      "amount": 900
+    },
+    {
+      "x": 16,
+      "y": 50,
+      "width": 4,
+      "height": 4,
+      "amount": 1000
+    }
+  ],
+  "blocked": [
+    {
+      "x": 0,
+      "y": 30,
+      "width": 8,
+      "height": 4
+    },
+    {
+      "x": 14,
+      "y": 30,
+      "width": 15,
+      "height": 4
+    },
+    {
+      "x": 56,
+      "y": 30,
+      "width": 8,
+      "height": 4
+    },
+    {
+      "x": 35,
+      "y": 30,
+      "width": 15,
+      "height": 4
+    }
+  ],
+  "opaque": [
+    {
+      "x": 24,
+      "y": 18,
+      "width": 6,
+      "height": 4
+    },
+    {
+      "x": 34,
+      "y": 42,
+      "width": 6,
+      "height": 4
+    }
+  ]
+}
