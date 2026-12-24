@@ -1,5 +1,7 @@
 using Godot;
 using Rts.Core.Math;
+using Rts.Core.AI;
+using Rts.Core.World;
 using Rts.Core.Rules;
 using Rts.Core.Simulation;
 using Rts.Core.Units;
@@ -78,6 +80,8 @@ public partial class SimDriver : Node3D
 
     private RulesDatabase _rules = null!;
     private SimWorld _world = null!;
+    private SkirmishAiController _opponent = null!;
+    public SkirmishChoice MatchChoice { get; private set; } = null!;
     private SimSnapshot _snapshot = null!;
     private double _accumulator;
     private double _tickIntervalSeconds;
@@ -131,12 +135,18 @@ public partial class SimDriver : Node3D
     public override void _Ready()
     {
         _camera = GetNode<Camera3D>("Camera3D");
-        string rulesPath = ResolveRulesPath();
-        _rules = RulesDatabase.LoadFromFile(rulesPath);
+        string data = SkirmishLaunch.DataDirectory();
+        _rules = RulesDatabase.LoadFromFile(Path.Combine(data, "rules.json"));
         _tickIntervalSeconds = 1.0 / _rules.Sim.TickRateHz;
 
-        _world = new SimWorld(_rules, seed: 2026, mapWidth: 64, mapHeight: 64, 1, 2);
-        SkirmishMap.Populate(_world);
+        MatchChoice = SkirmishLaunch.Choice ?? new SkirmishChoice("proving_ground", "normal");
+        var map = SkirmishLaunch.ResolveMap(SkirmishLaunch.LoadMaps(data, _rules), MatchChoice.MapId);
+        var profile = AiDatabase.LoadFromFile(Path.Combine(data, "ai.json")).GetProfile(MatchChoice.Difficulty);
+        _world = new SimWorld(_rules, seed: 2026, mapWidth: map.Width, mapHeight: map.Height, 1, 2);
+        map.ApplyTo(_world);
+        _opponent = new SkirmishAiController(2, _rules, profile, seed: 2027);
+        BuildTerrain(map);
+        GD.Print($"SKIRMISH READY map={map.Id} difficulty={profile.Id} size={map.Width}x{map.Height}");
         _snapshot = _world.CreateSnapshotForPlayer(LocalPlayerId);
 
         _unitVisualScene = GD.Load<PackedScene>("res://Scenes/UnitVisual.tscn");
@@ -162,41 +172,39 @@ public partial class SimDriver : Node3D
 
         if (GetNodeOrNull<OrthoCamera>("Camera3D") is { } cam)
         {
-            cam.FocusOnWorldPosition(new Vector3(11.5f, 0f, 12.5f));
+            var conyard = _snapshot.Buildings.Single(b => b.OwnerId == LocalPlayerId && b.DefId == "conyard");
+            cam.FocusOnWorldPosition(new Vector3(conyard.OriginTile.X + conyard.Footprint.X / 2f,
+                0, conyard.OriginTile.Y + conyard.Footprint.Y / 2f));
         }
     }
 
-    private static string ResolveRulesPath()
+    private void BuildTerrain(MapDefinition map)
     {
-        // A packaged game has no project folder. Its data folder ships next to the executable.
-        if (!OS.HasFeature("editor"))
+        var ground = GetNode<MeshInstance3D>("Ground");
+        var plane = (PlaneMesh)ground.Mesh.Duplicate();
+        plane.Size = new Vector2(map.Width, map.Height);
+        ground.Mesh = plane;
+        ground.Position = new Vector3(map.Width / 2f, 0, map.Height / 2f);
+        var layer = new Node3D { Name = "TerrainLayer" };
+        AddChild(layer);
+        var blocked = map.Blocked.SelectMany(r => r.Tiles()).ToHashSet();
+        var opaque = map.Opaque.SelectMany(r => r.Tiles()).ToHashSet();
+        blocked.UnionWith(opaque);
+        foreach (var group in blocked.OrderBy(t => t.Y).ThenBy(t => t.X).GroupBy(opaque.Contains))
         {
-            string packaged = Path.Combine(Path.GetDirectoryName(OS.GetExecutablePath()) ?? ".", "data", "rules.json");
-            return File.Exists(packaged)
-                ? packaged
-                : throw new FileNotFoundException("Could not locate data/rules.json next to the game.", packaged);
-        }
-
-        string direct = ProjectSettings.GlobalizePath("res://../../data/rules.json");
-        if (File.Exists(direct))
-        {
-            return direct;
-        }
-
-        string current = ProjectSettings.GlobalizePath("res://");
-        for (int i = 0; i < 6; i++)
-        {
-            string candidate = Path.Combine(current, "data", "rules.json");
-            if (File.Exists(candidate))
+            float height = group.Key ? 1.25f : 0.55f;
+            var tiles = group.ToArray();
+            var material = new StandardMaterial3D { AlbedoColor = group.Key ? new Color("#736d65") : new Color("#505b60"), Roughness = 0.92f };
+            var instances = new MultiMesh
             {
-                return candidate;
-            }
-            string? parent = Directory.GetParent(current)?.FullName;
-            if (parent is null) break;
-            current = parent;
+                TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+                Mesh = new BoxMesh { Size = new Vector3(1f, height, 1f), Material = material },
+                InstanceCount = tiles.Length
+            };
+            for (int i = 0; i < tiles.Length; i++)
+                instances.SetInstanceTransform(i, new Transform3D(Basis.Identity, new Vector3(tiles[i].X + .5f, height / 2f, tiles[i].Y + .5f)));
+            layer.AddChild(new MultiMeshInstance3D { Multimesh = instances });
         }
-
-        throw new FileNotFoundException("Could not locate data/rules.json from Godot project path.");
     }
 
     public override void _Process(double delta)
@@ -206,6 +214,7 @@ public partial class SimDriver : Node3D
         while (_accumulator >= _tickIntervalSeconds)
         {
             _accumulator -= _tickIntervalSeconds;
+            if (_snapshot.Match.Phase != MatchPhase.Ended) _opponent.Think(_world);
             _world.Step();
             _snapshot = _world.CreateSnapshotForPlayer(LocalPlayerId);
             PlayTickEvents();

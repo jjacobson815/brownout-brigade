@@ -76,6 +76,24 @@ jobs:
           mkdir -p "$target"
           unzip -q "$templates"
           mv templates/version.txt templates/windows_*_x86_64* templates/linux_*.x86_64 "$target"/
+      - name: Run skirmish menu and input smoke with real rendering
+        run: |
+          set -euo pipefail
+          godot="$(ls ~/godot/*/Godot_v*_linux.x86_64)"
+          dotnet build src/Rts.Godot/Rts.Godot.csproj
+          "$godot" --headless --path src/Rts.Godot --import
+          mkdir -p "$RUNNER_TEMP/bb-d04-screenshots"
+          export BB_D04_SCREENSHOTS="$RUNNER_TEMP/bb-d04-screenshots"
+          timeout 180 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/SkirmishMenuSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/menu-smoke.log"
+          grep -F "BB-D04 SMOKE OK" "$RUNNER_TEMP/menu-smoke.log"
+          if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/menu-smoke.log"; then exit 1; fi
+          test "$(find "$BB_D04_SCREENSHOTS" -name '*.png' | wc -l)" -eq 4
+      - uses: actions/upload-artifact@v7
+        with:
+          name: BB-D04-menu-screenshots
+          path: ${{ runner.temp }}/bb-d04-screenshots
+          if-no-files-found: error
+          retention-days: 14
       - name: Export for Windows and Linux
         run: |
           set -euo pipefail
@@ -89,15 +107,20 @@ jobs:
           test -s dist/windows/BrownoutBrigade.exe
           test -s dist/windows/BrownoutBrigade.pck
           test -n "$(find dist/windows -name Rts.Core.dll)"
-      - name: Start the packaged game and play 10 seconds without a screen
+      - name: Start every packaged map and play 10 seconds without a screen
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          timeout 120 "$GITHUB_WORKSPACE/dist/linux/BrownoutBrigade.x86_64" --headless --fixed-fps 60 --quit-after 600 2>&1 | tee smoke.log
-          if grep -E '^(SCRIPT |USER )?ERROR|Exception' smoke.log; then
-            echo "::error::The packaged game reported an error."
-            exit 1
-          fi
+          for file in "$GITHUB_WORKSPACE"/data/maps/*.json; do
+            map="$(basename "$file" .json)"
+            log="smoke-$map.log"
+            timeout 120 "$GITHUB_WORKSPACE/dist/linux/BrownoutBrigade.x86_64" --headless --fixed-fps 60 --quit-after 600 -- --map "$map" --difficulty normal 2>&1 | tee "$log"
+            grep -F "SKIRMISH READY map=$map difficulty=normal " "$log"
+            if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$log"; then
+              echo "::error::The packaged game reported an error on $map."
+              exit 1
+            fi
+          done
       - name: Zip the builds
         run: |
           set -euo pipefail
