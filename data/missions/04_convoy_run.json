@@ -1,0 +1,371 @@
+{
+  "id": "convoy_run",
+  "order": 4,
+  "name": "Mission 4: Convoy Run",
+  "summary": "Escort at least 2 of your 3 Ore Miners across Spillway to the northern Ore Refinery while fending off ambushes.",
+  "briefing": "Three loaded Ore Miners are stranded on the southern rim of Spillway with no local drop-off point. Enemy raiders have set up roadblocks along the central gap to cut off your fuel supply. Escort at least two Ore Miners safely to the northern Ore Refinery and keep the depot standing.",
+  "hint": "Scout ahead with Lancer and Mauler Tanks to clear Pillboxes and Gun Turrets before moving your Ore Miners through the central gap.",
+  "mapId": "spillway",
+  "difficulty": "normal",
+  "enemyAiEnabled": false,
+  "useStandardMatchEnd": false,
+  "clearStartsForPlayers": [
+    1,
+    2
+  ],
+  "startingCredits": {
+    "1": 0,
+    "2": 0
+  },
+  "tagExistingBuildings": [],
+  "initialPlacements": [
+    {
+      "kind": "building",
+      "playerId": 1,
+      "defId": "refinery",
+      "tile": [
+        6,
+        6
+      ],
+      "tag": "depot_refinery",
+      "spawnAttachedUnit": false
+    },
+    {
+      "kind": "building",
+      "playerId": 1,
+      "defId": "power_plant",
+      "tile": [
+        3,
+        6
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 1,
+      "defId": "pillbox",
+      "tile": [
+        10,
+        9
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "harvester",
+      "tile": [
+        52,
+        52
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "harvester",
+      "tile": [
+        54,
+        52
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "harvester",
+      "tile": [
+        53,
+        54
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "heavy_tank",
+      "tile": [
+        50,
+        50
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "heavy_tank",
+      "tile": [
+        52,
+        50
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "light_tank",
+      "tile": [
+        49,
+        51
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "light_tank",
+      "tile": [
+        51,
+        49
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "light_tank",
+      "tile": [
+        54,
+        50
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "infantry",
+      "tile": [
+        48,
+        52
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "infantry",
+      "tile": [
+        49,
+        53
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "infantry",
+      "tile": [
+        50,
+        53
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "infantry",
+      "tile": [
+        51,
+        54
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "rocket_infantry",
+      "tile": [
+        50,
+        51
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "rocket_infantry",
+      "tile": [
+        51,
+        51
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "power_plant",
+      "tile": [
+        31,
+        20
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "pillbox",
+      "tile": [
+        29,
+        27
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "pillbox",
+      "tile": [
+        34,
+        27
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "gun_turret",
+      "tile": [
+        31,
+        24
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 2,
+      "defId": "light_tank",
+      "tile": [
+        30,
+        26
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 2,
+      "defId": "light_tank",
+      "tile": [
+        33,
+        26
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 2,
+      "defId": "infantry",
+      "tile": [
+        31,
+        27
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 2,
+      "defId": "infantry",
+      "tile": [
+        32,
+        27
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 2,
+      "defId": "rocket_infantry",
+      "tile": [
+        32,
+        25
+      ]
+    }
+  ],
+  "goals": [
+    {
+      "id": "escort_harvesters",
+      "description": "Escort at least 2 Ore Miners to the northern Refinery",
+      "role": "win",
+      "condition": {
+        "type": "units_in_area",
+        "playerId": 1,
+        "defId": "harvester",
+        "count": 2,
+        "areaMin": [
+          4,
+          4
+        ],
+        "areaMax": [
+          14,
+          14
+        ]
+      },
+      "showProgress": true
+    },
+    {
+      "id": "keep_convoy_alive",
+      "description": "Keep at least 2 Ore Miners alive",
+      "role": "fail",
+      "condition": {
+        "type": "units_left",
+        "playerId": 1,
+        "defId": "harvester",
+        "maxCount": 1
+      },
+      "showProgress": true
+    },
+    {
+      "id": "protect_depot",
+      "description": "Keep the northern Ore Refinery standing",
+      "role": "fail",
+      "condition": {
+        "type": "building_destroyed",
+        "buildingTag": "depot_refinery"
+      },
+      "showProgress": false
+    }
+  ],
+  "triggers": [
+    {
+      "id": "choke_ambush",
+      "condition": {
+        "type": "time_reached",
+        "atTick": 900
+      },
+      "actions": [
+        {
+          "type": "spawn_wave",
+          "playerId": 2,
+          "spawnTile": [
+            54,
+            14
+          ],
+          "attackMoveTile": [
+            31,
+            31
+          ],
+          "units": [
+            {
+              "defId": "light_tank",
+              "count": 2
+            },
+            {
+              "defId": "infantry",
+              "count": 3
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "northern_raiders",
+      "condition": {
+        "type": "time_reached",
+        "atTick": 1800
+      },
+      "actions": [
+        {
+          "type": "spawn_wave",
+          "playerId": 2,
+          "spawnTile": [
+            22,
+            12
+          ],
+          "attackMoveTile": [
+            10,
+            10
+          ],
+          "units": [
+            {
+              "defId": "infantry",
+              "count": 3
+            },
+            {
+              "defId": "rocket_infantry",
+              "count": 2
+            },
+            {
+              "defId": "light_tank",
+              "count": 1
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,340 @@
+{
+  "id": "grid_defense",
+  "order": 5,
+  "name": "Mission 5: Grid Defense",
+  "summary": "Keep your base out of Low Power for 3 minutes (3,600 ticks) while enemy saboteurs strike your Power Plants.",
+  "briefing": "Enemy saboteur cells are targeting the main Switchyard power grid to trigger a cascading blackout. Your base starts online with spare capacity, but losing too many Power Plants will drop the grid into Low Power immediately. Defend your generators, build backup Power Plants if needed, and keep the lights on for three minutes.",
+  "hint": "Build an extra Power Plant early for safety margin, and station Rocket Infantry near your western generators to intercept flanking saboteurs.",
+  "mapId": "switchyard",
+  "difficulty": "normal",
+  "enemyAiEnabled": false,
+  "useStandardMatchEnd": false,
+  "clearStartsForPlayers": [
+    2
+  ],
+  "startingCredits": {
+    "1": 3500,
+    "2": 0
+  },
+  "tagExistingBuildings": [
+    {
+      "playerId": 1,
+      "defId": "conyard",
+      "tag": "player_hq",
+      "occurrenceIndex": 0
+    }
+  ],
+  "initialPlacements": [
+    {
+      "kind": "building",
+      "playerId": 1,
+      "defId": "power_plant",
+      "tile": [
+        2,
+        5
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 1,
+      "defId": "power_plant",
+      "tile": [
+        2,
+        8
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 1,
+      "defId": "power_plant",
+      "tile": [
+        5,
+        9
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 1,
+      "defId": "refinery",
+      "tile": [
+        9,
+        5
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 1,
+      "defId": "barracks",
+      "tile": [
+        9,
+        9
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 1,
+      "defId": "war_factory",
+      "tile": [
+        12,
+        9
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 1,
+      "defId": "gun_turret",
+      "tile": [
+        13,
+        7
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 1,
+      "defId": "gun_turret",
+      "tile": [
+        12,
+        13
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "light_tank",
+      "tile": [
+        8,
+        12
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "light_tank",
+      "tile": [
+        14,
+        13
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "infantry",
+      "tile": [
+        6,
+        12
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "infantry",
+      "tile": [
+        7,
+        12
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "infantry",
+      "tile": [
+        15,
+        11
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "infantry",
+      "tile": [
+        15,
+        12
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "rocket_infantry",
+      "tile": [
+        5,
+        12
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "rocket_infantry",
+      "tile": [
+        10,
+        13
+      ]
+    }
+  ],
+  "goals": [
+    {
+      "id": "hold_grid",
+      "description": "Keep the grid online until stabilization",
+      "role": "win",
+      "condition": {
+        "type": "time_reached",
+        "atTick": 3600
+      },
+      "showProgress": true
+    },
+    {
+      "id": "no_brownout",
+      "description": "Never drop into Low Power",
+      "role": "fail",
+      "condition": {
+        "type": "low_power",
+        "playerId": 1,
+        "minDurationTicks": 1
+      },
+      "showProgress": false
+    },
+    {
+      "id": "protect_hq",
+      "description": "Keep your Construction Yard standing",
+      "role": "fail",
+      "condition": {
+        "type": "building_destroyed",
+        "buildingTag": "player_hq"
+      },
+      "showProgress": false
+    }
+  ],
+  "triggers": [
+    {
+      "id": "saboteur_wave_1",
+      "condition": {
+        "type": "time_reached",
+        "atTick": 500
+      },
+      "actions": [
+        {
+          "type": "spawn_wave",
+          "playerId": 2,
+          "spawnTile": [
+            40,
+            8
+          ],
+          "attackMoveTile": [
+            3,
+            7
+          ],
+          "units": [
+            {
+              "defId": "infantry",
+              "count": 4
+            },
+            {
+              "defId": "rocket_infantry",
+              "count": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "saboteur_wave_2",
+      "condition": {
+        "type": "time_reached",
+        "atTick": 1300
+      },
+      "actions": [
+        {
+          "type": "spawn_wave",
+          "playerId": 2,
+          "spawnTile": [
+            8,
+            40
+          ],
+          "attackMoveTile": [
+            4,
+            9
+          ],
+          "units": [
+            {
+              "defId": "infantry",
+              "count": 3
+            },
+            {
+              "defId": "light_tank",
+              "count": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "saboteur_wave_3",
+      "condition": {
+        "type": "time_reached",
+        "atTick": 2100
+      },
+      "actions": [
+        {
+          "type": "spawn_wave",
+          "playerId": 2,
+          "spawnTile": [
+            40,
+            38
+          ],
+          "attackMoveTile": [
+            3,
+            7
+          ],
+          "units": [
+            {
+              "defId": "rocket_infantry",
+              "count": 4
+            },
+            {
+              "defId": "light_tank",
+              "count": 2
+            },
+            {
+              "defId": "heavy_tank",
+              "count": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "saboteur_wave_4",
+      "condition": {
+        "type": "time_reached",
+        "atTick": 2900
+      },
+      "actions": [
+        {
+          "type": "spawn_wave",
+          "playerId": 2,
+          "spawnTile": [
+            38,
+            38
+          ],
+          "attackMoveTile": [
+            5,
+            9
+          ],
+          "units": [
+            {
+              "defId": "light_tank",
+              "count": 3
+            },
+            {
+              "defId": "heavy_tank",
+              "count": 2
+            },
+            {
+              "defId": "infantry",
+              "count": 4
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

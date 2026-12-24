@@ -5,7 +5,8 @@ namespace Rts.GodotApp;
 
 /// <summary>
 /// Post-match results screen and navigation. Displays per-side match stats (opponent numbers only
-/// after the match ends) and the biggest fight, with Play Again, Change Map, and Quit.
+/// after the match ends) and the biggest fight, with Next Mission (after a campaign win), Play Again,
+/// Change Map, and Quit.
 /// </summary>
 public partial class MatchOverlay : CanvasLayer
 {
@@ -14,9 +15,11 @@ public partial class MatchOverlay : CanvasLayer
     private Label _durationLabel = null!;
     private GridContainer _statsGrid = null!;
     private Label _biggestFightLabel = null!;
+    private Button _nextMission = null!;
     private Button _again = null!;
     private bool _leaving;
     private bool _resultsPopulatedForEnd;
+    private bool _progressRecorded;
 
     public override void _Ready()
     {
@@ -80,13 +83,16 @@ public partial class MatchOverlay : CanvasLayer
         buttons.AddThemeConstantOverride("separation", 12);
         column.AddChild(buttons);
 
+        _nextMission = new Button { Name = "NextMission", Text = "Next mission", CustomMinimumSize = new Vector2(150, 46), Visible = false };
         _again = new Button { Name = "PlayAgain", Text = "Play again", CustomMinimumSize = new Vector2(150, 46) };
         var change = new Button { Name = "ChangeMap", Text = "Change map", CustomMinimumSize = new Vector2(150, 46) };
         var quit = new Button { Name = "Quit", Text = "Quit", CustomMinimumSize = new Vector2(130, 46) };
+        buttons.AddChild(_nextMission);
         buttons.AddChild(_again);
         buttons.AddChild(change);
         buttons.AddChild(quit);
 
+        _nextMission.Pressed += OpenNextMission;
         _again.Pressed += () => Leave(SkirmishLaunch.MatchScene);
         change.Pressed += () => Leave(SkirmishLaunch.MenuScene);
         quit.Pressed += () =>
@@ -95,6 +101,14 @@ public partial class MatchOverlay : CanvasLayer
             _leaving = true;
             GetTree().Quit();
         };
+    }
+
+    private void OpenNextMission()
+    {
+        if (_leaving || _sim.NextMission is not { } next) return;
+        _leaving = true;
+        SkirmishLaunch.Select(new SkirmishChoice(next.MapId, next.Difficulty, Seed: null, MissionId: next.Id, OpenBriefing: true));
+        SkirmishLaunch.ChangeScene(GetTree(), SkirmishLaunch.MenuScene);
     }
 
     private void Leave(string scene)
@@ -115,12 +129,21 @@ public partial class MatchOverlay : CanvasLayer
         Visible = show;
         if (!Visible) return;
 
+        bool won = ended && snap.Match.WinnerPlayerId == SimDriver.LocalPlayerId;
         (_title.Text, _title.Modulate) = (ended, snap.Match.WinnerPlayerId) switch
         {
             (true, SimDriver.LocalPlayerId) => ("VICTORY", new Color(0.35f, 1f, 0.45f)),
             (true, null) when snap.Players.Count(p => p.IsDefeated) > 1 => ("DRAW", new Color(0.95f, 0.85f, 0.35f)),
             _ => ("DEFEAT", new Color(1f, 0.3f, 0.3f))
         };
+
+        if (won && !_progressRecorded && snap.Mission is { } finishedMission)
+        {
+            _progressRecorded = true;
+            MissionProgress.MarkCompleted(finishedMission.MissionId);
+        }
+
+        _nextMission.Visible = won && _sim.NextMission is not null;
 
         if (becomingVisible || (ended && !_resultsPopulatedForEnd))
         {
@@ -136,7 +159,14 @@ public partial class MatchOverlay : CanvasLayer
             _sim.GetNode<BoxSelector>("BoxSelector").SetProcessUnhandledInput(false);
             Input.MouseMode = Input.MouseModeEnum.Visible;
             MouseCursors.Show(PlayfieldCursor.Arrow);
-            _again.GrabFocus();
+            if (_nextMission.Visible)
+            {
+                _nextMission.GrabFocus();
+            }
+            else
+            {
+                _again.GrabFocus();
+            }
         }
     }
 

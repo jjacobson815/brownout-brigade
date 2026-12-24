@@ -3,6 +3,8 @@
   "order": 2,
   "name": "Mission 2: Blackout Watch",
   "summary": "Hold your outpost for 3 minutes (3,600 ticks) against growing enemy waves while keeping your Construction Yard standing.",
+  "briefing": "Rival strike teams are converging on the Spillway substation to knock out our relay before backup arrives. You have a small garrison and enough credits to fortify the perimeter and train reinforcements. Hold your Construction Yard for three full minutes until the relief column breaks through.",
+  "hint": "Add an Ore Refinery early to fund extra Pillboxes and tanks, and use the Repair tool on damaged defenses between waves.",
   "mapId": "spillway",
   "difficulty": "normal",
   "enemyAiEnabled": false,
@@ -25,37 +27,55 @@
       "kind": "building",
       "playerId": 1,
       "defId": "power_plant",
-      "tile": [3, 6]
+      "tile": [
+        3,
+        6
+      ]
     },
     {
       "kind": "building",
       "playerId": 1,
       "defId": "barracks",
-      "tile": [10, 6]
+      "tile": [
+        10,
+        6
+      ]
     },
     {
       "kind": "building",
       "playerId": 1,
       "defId": "pillbox",
-      "tile": [12, 11]
+      "tile": [
+        12,
+        11
+      ]
     },
     {
       "kind": "unit",
       "playerId": 1,
       "defId": "infantry",
-      "tile": [10, 10]
+      "tile": [
+        10,
+        10
+      ]
     },
     {
       "kind": "unit",
       "playerId": 1,
       "defId": "infantry",
-      "tile": [11, 10]
+      "tile": [
+        11,
+        10
+      ]
     },
     {
       "kind": "unit",
       "playerId": 1,
       "defId": "light_tank",
-      "tile": [9, 11]
+      "tile": [
+        9,
+        11
+      ]
     }
   ],
   "goals": [
@@ -91,10 +111,19 @@
         {
           "type": "spawn_wave",
           "playerId": 2,
-          "spawnTile": [52, 52],
-          "attackMoveTile": [8, 8],
+          "spawnTile": [
+            52,
+            52
+          ],
+          "attackMoveTile": [
+            8,
+            8
+          ],
           "units": [
-            { "defId": "infantry", "count": 3 }
+            {
+              "defId": "infantry",
+              "count": 3
+            }
           ]
         }
       ]
@@ -109,11 +138,23 @@
         {
           "type": "spawn_wave",
           "playerId": 2,
-          "spawnTile": [52, 52],
-          "attackMoveTile": [8, 8],
+          "spawnTile": [
+            52,
+            52
+          ],
+          "attackMoveTile": [
+            8,
+            8
+          ],
           "units": [
-            { "defId": "infantry", "count": 4 },
-            { "defId": "light_tank", "count": 2 }
+            {
+              "defId": "infantry",
+              "count": 4
+            },
+            {
+              "defId": "light_tank",
+              "count": 2
+            }
           ]
         }
       ]
@@ -128,12 +169,27 @@
         {
           "type": "spawn_wave",
           "playerId": 2,
-          "spawnTile": [52, 52],
-          "attackMoveTile": [8, 8],
+          "spawnTile": [
+            52,
+            52
+          ],
+          "attackMoveTile": [
+            8,
+            8
+          ],
           "units": [
-            { "defId": "infantry", "count": 4 },
-            { "defId": "rocket_infantry", "count": 2 },
-            { "defId": "light_tank", "count": 3 }
+            {
+              "defId": "infantry",
+              "count": 4
+            },
+            {
+              "defId": "rocket_infantry",
+              "count": 2
+            },
+            {
+              "defId": "light_tank",
+              "count": 3
+            }
           ]
         }
       ]
@@ -148,12 +204,27 @@
         {
           "type": "spawn_wave",
           "playerId": 2,
-          "spawnTile": [52, 52],
-          "attackMoveTile": [8, 8],
+          "spawnTile": [
+            52,
+            52
+          ],
+          "attackMoveTile": [
+            8,
+            8
+          ],
           "units": [
-            { "defId": "rocket_infantry", "count": 4 },
-            { "defId": "light_tank", "count": 3 },
-            { "defId": "heavy_tank", "count": 2 }
+            {
+              "defId": "rocket_infantry",
+              "count": 4
+            },
+            {
+              "defId": "light_tank",
+              "count": 3
+            },
+            {
+              "defId": "heavy_tank",
+              "count": 2
+            }
           ]
         }
       ]

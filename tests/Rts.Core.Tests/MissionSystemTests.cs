@@ -93,10 +93,13 @@ public sealed class MissionSystemTests
         var maps = LoadMaps(rules);
         var missions = MissionCatalog.LoadFromDirectory(Path.Combine(ResolveDataDirectory(), "missions"), rules, maps);
 
-        Assert.Equal(3, missions.Length);
+        Assert.Equal(6, missions.Length);
         Assert.Equal("first_shift", missions[0].Id);
         Assert.Equal("blackout_watch", missions[1].Id);
         Assert.Equal("substation_strike", missions[2].Id);
+        Assert.Equal("convoy_run", missions[3].Id);
+        Assert.Equal("grid_defense", missions[4].Id);
+        Assert.Equal("final_surge", missions[5].Id);
 
         foreach (var mission in missions)
         {

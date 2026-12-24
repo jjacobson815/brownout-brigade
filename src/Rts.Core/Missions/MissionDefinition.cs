@@ -10,7 +10,10 @@ public enum MissionConditionKind
     TimeReached = 0,
     BuildingBuilt = 1,
     UnitsLeft = 2,
-    BuildingDestroyed = 3
+    BuildingDestroyed = 3,
+    UnitsInArea = 4,
+    LowPower = 5,
+    BuildingsLeft = 6
 }
 
 public enum MissionActionKind
@@ -32,7 +35,10 @@ public sealed record MissionCondition(
     int? MaxCount = null,
     bool RequireAlive = false,
     bool ExcludeHarvesters = false,
-    string? BuildingTag = null);
+    string? BuildingTag = null,
+    Int2? AreaMin = null,
+    Int2? AreaMax = null,
+    int MinDurationTicks = 1);
 
 public sealed record MissionGoalDefinition(
     string Id,
@@ -91,6 +97,8 @@ public sealed class MissionDefinition
     public int Order { get; }
     public string Name { get; }
     public string Summary { get; }
+    public string Briefing { get; }
+    public string Hint { get; }
     public string MapId { get; }
     public string Difficulty { get; }
     public bool EnemyAiEnabled { get; }
@@ -108,6 +116,8 @@ public sealed class MissionDefinition
         Order = root.Order;
         Name = RequireText(root.Name, Id, "name");
         Summary = RequireText(root.Summary, Id, "summary");
+        Briefing = string.IsNullOrWhiteSpace(root.Briefing) ? Summary : root.Briefing.Trim();
+        Hint = string.IsNullOrWhiteSpace(root.Hint) ? string.Empty : root.Hint.Trim();
         MapId = RequireText(root.MapId, Id, "mapId");
         Difficulty = string.IsNullOrWhiteSpace(root.Difficulty) ? "normal" : root.Difficulty.Trim();
         EnemyAiEnabled = root.EnemyAiEnabled;
@@ -218,7 +228,7 @@ public sealed class MissionDefinition
                 _ => throw Error(f + ".role", "must be 'win' or 'fail'")
             };
             if (role == MissionGoalRole.Win) hasWinGoal = true;
-            var cond = ReadCondition(dto.Condition ?? throw Error(f + ".condition", "is required"), f + ".condition", rules, knownTags);
+            var cond = ReadCondition(dto.Condition ?? throw Error(f + ".condition", "is required"), f + ".condition", rules, knownTags, map);
             goals.Add(new MissionGoalDefinition(gid, desc, role, cond, dto.ShowProgress ?? true));
         }
         if (!hasWinGoal) throw Error("goals", "at least one 'win' goal is required");
@@ -234,7 +244,7 @@ public sealed class MissionDefinition
                 var dto = root.Triggers[i] ?? throw Error(f, "cannot be null");
                 string tid = RequireText(dto.Id, Id, f + ".id");
                 if (!triggerIds.Add(tid)) throw Error(f + ".id", $"duplicate trigger id '{tid}'");
-                var cond = ReadCondition(dto.Condition ?? throw Error(f + ".condition", "is required"), f + ".condition", rules, knownTags);
+                var cond = ReadCondition(dto.Condition ?? throw Error(f + ".condition", "is required"), f + ".condition", rules, knownTags, map);
                 if (dto.Actions is null || dto.Actions.Length == 0)
                     throw Error(f + ".actions", "at least one action is required");
 
@@ -281,7 +291,7 @@ public sealed class MissionDefinition
         return new MissionDefinition(root, source, rules, map);
     }
 
-    private MissionCondition ReadCondition(ConditionDto dto, string field, RulesDatabase rules, HashSet<string> knownTags)
+    private MissionCondition ReadCondition(ConditionDto dto, string field, RulesDatabase rules, HashSet<string> knownTags, MapDefinition? map)
     {
         MissionConditionKind kind = dto.Type switch
         {
@@ -289,7 +299,10 @@ public sealed class MissionDefinition
             "building_built" => MissionConditionKind.BuildingBuilt,
             "units_left" => MissionConditionKind.UnitsLeft,
             "building_destroyed" => MissionConditionKind.BuildingDestroyed,
-            _ => throw Error(field + ".type", "must be 'time_reached', 'building_built', 'units_left', or 'building_destroyed'")
+            "units_in_area" => MissionConditionKind.UnitsInArea,
+            "low_power" => MissionConditionKind.LowPower,
+            "buildings_left" => MissionConditionKind.BuildingsLeft,
+            _ => throw Error(field + ".type", "must be 'time_reached', 'building_built', 'units_left', 'building_destroyed', 'units_in_area', 'low_power', or 'buildings_left'")
         };
 
         switch (kind)
@@ -334,6 +347,53 @@ public sealed class MissionDefinition
                 if (!knownTags.Contains(tag))
                     throw Error(field + ".buildingTag", $"unknown building tag '{tag}'");
                 return new MissionCondition(kind, BuildingTag: tag);
+
+            case MissionConditionKind.UnitsInArea:
+                if (dto.PlayerId is null || dto.PlayerId <= 0)
+                    throw Error(field + ".playerId", "must be positive");
+                string? areaDef = string.IsNullOrWhiteSpace(dto.DefId) ? null : dto.DefId.Trim();
+                if (areaDef is not null && !rules.TryGetUnit(areaDef, out _))
+                    throw Error(field + ".defId", $"unknown unit '{areaDef}'");
+                int areaCount = dto.Count ?? 1;
+                if (areaCount <= 0) throw Error(field + ".count", "must be positive");
+                Int2 areaMin = ReadTile(dto.AreaMin, field + ".areaMin", map);
+                Int2 areaMax = ReadTile(dto.AreaMax, field + ".areaMax", map);
+                if (areaMin.X > areaMax.X || areaMin.Y > areaMax.Y)
+                    throw Error(field, $"areaMin {areaMin} cannot exceed areaMax {areaMax}");
+                return new MissionCondition(
+                    kind,
+                    PlayerId: dto.PlayerId.Value,
+                    DefId: areaDef,
+                    Count: areaCount,
+                    ExcludeHarvesters: dto.ExcludeHarvesters ?? false,
+                    AreaMin: areaMin,
+                    AreaMax: areaMax);
+
+            case MissionConditionKind.LowPower:
+                if (dto.PlayerId is null || dto.PlayerId <= 0)
+                    throw Error(field + ".playerId", "must be positive");
+                int minDur = dto.MinDurationTicks ?? 1;
+                if (minDur <= 0) throw Error(field + ".minDurationTicks", "must be positive");
+                return new MissionCondition(kind, PlayerId: dto.PlayerId.Value, MinDurationTicks: minDur);
+
+            case MissionConditionKind.BuildingsLeft:
+                if (dto.PlayerId is null || dto.PlayerId <= 0)
+                    throw Error(field + ".playerId", "must be positive");
+                string? blDef = string.IsNullOrWhiteSpace(dto.DefId) ? null : dto.DefId.Trim();
+                if (blDef is not null && !rules.TryGetBuilding(blDef, out _))
+                    throw Error(field + ".defId", $"unknown building '{blDef}'");
+                if (dto.MinCount is null && dto.MaxCount is null)
+                    throw Error(field, "buildings_left requires 'minCount' and/or 'maxCount'");
+                if (dto.MinCount is < 0) throw Error(field + ".minCount", "cannot be negative");
+                if (dto.MaxCount is < 0) throw Error(field + ".maxCount", "cannot be negative");
+                if (dto.MinCount is not null && dto.MaxCount is not null && dto.MinCount > dto.MaxCount)
+                    throw Error(field, "minCount cannot exceed maxCount");
+                return new MissionCondition(
+                    kind,
+                    PlayerId: dto.PlayerId.Value,
+                    DefId: blDef,
+                    MinCount: dto.MinCount,
+                    MaxCount: dto.MaxCount);
 
             default:
                 throw Error(field + ".type", "unsupported condition type");
@@ -401,6 +461,8 @@ public sealed class MissionDefinition
         public int Order { get; set; }
         public string? Name { get; set; }
         public string? Summary { get; set; }
+        public string? Briefing { get; set; }
+        public string? Hint { get; set; }
         public string? MapId { get; set; }
         public string? Difficulty { get; set; }
         public bool EnemyAiEnabled { get; set; }
@@ -459,6 +521,9 @@ public sealed class MissionDefinition
         public bool? RequireAlive { get; set; }
         public bool? ExcludeHarvesters { get; set; }
         public string? BuildingTag { get; set; }
+        public int[]? AreaMin { get; set; }
+        public int[]? AreaMax { get; set; }
+        public int? MinDurationTicks { get; set; }
     }
 
     private sealed class ActionDto
