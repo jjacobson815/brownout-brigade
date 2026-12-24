@@ -112,6 +112,7 @@ public sealed class MatchStatsRecorder
     private readonly HashSet<int> _seenBuildingIds = new();
     private readonly Dictionary<int, int> _prevHarvesterCargo = new();
     private readonly List<MutableFightCluster> _fights = new();
+    private readonly SimWorld _world;
     private int _lastRecordedTick;
     private bool _matchEnded;
 
@@ -123,6 +124,7 @@ public sealed class MatchStatsRecorder
     public MatchStatsRecorder(SimWorld world)
     {
         ArgumentNullException.ThrowIfNull(world);
+        _world = world;
         _lastRecordedTick = world.CurrentTick;
         _matchEnded = world.Match.Phase == MatchPhase.Ended;
 
@@ -153,9 +155,14 @@ public sealed class MatchStatsRecorder
     /// Observes the state of <paramref name="world"/> immediately after a <see cref="SimWorld.Step"/> call.
     /// Safe to call redundantly on the same tick (no-op if already recorded).
     /// </summary>
+    /// <exception cref="ArgumentException">The world is not the one this recorder was made for. Nothing is recorded.</exception>
     public void RecordTick(SimWorld world)
     {
         ArgumentNullException.ThrowIfNull(world);
+        if (!ReferenceEquals(world, _world))
+        {
+            throw new ArgumentException("The recorder follows one match and was given another world.", nameof(world));
+        }
         if (world.CurrentTick <= _lastRecordedTick)
         {
             return;
