@@ -15,6 +15,7 @@ public partial class StartScreen : Control
     private MapPreview _preview = null!;
     private Button _start = null!;
     private bool _starting;
+    private ControlsPage _controls = null!;
 
     public override void _Ready()
     {
@@ -87,6 +88,14 @@ public partial class StartScreen : Control
         var quit = new Button { Name = "Quit", Text = "QUIT TO DESKTOP", CustomMinimumSize = new Vector2(0, 42) };
         quit.Pressed += () => GetTree().Quit();
         options.AddChild(quit);
+        var help = new HBoxContainer();
+        var controls = new Button { Name = "Controls", Text = "Controls", SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        controls.Pressed += () => _controls.Open(controls, panel);
+        var hints = new CheckButton { Name = "Hints", Text = "Hints", ButtonPressed = HintPreferences.Load() };
+        hints.Toggled += HintPreferences.Save;
+        help.AddChild(controls);
+        help.AddChild(hints);
+        options.AddChild(help);
         var details = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
         details.AddThemeConstantOverride("separation", 8);
         row.AddChild(details);
@@ -110,7 +119,18 @@ public partial class StartScreen : Control
         _start.FocusNeighborBottom = quit.GetPath();
         quit.FocusNeighborTop = _start.GetPath();
         UpdateMap(selected);
+        _controls = new ControlsPage();
+        AddChild(_controls);
         _list.GrabFocus();
+    }
+
+    public override void _Input(InputEvent @event)
+    {
+        if (_controls is { Visible: true } && @event is InputEventKey { Keycode: Key.Escape, Pressed: true, Echo: false })
+        {
+            GetViewport().SetInputAsHandled();
+            _controls.Close();
+        }
     }
 
     private void UpdateMap(long index)

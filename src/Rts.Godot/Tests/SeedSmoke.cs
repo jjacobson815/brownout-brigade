@@ -23,6 +23,16 @@ public partial class SeedSmoke : Node
             var sim = GetTree().CurrentScene as SimDriver ?? throw new InvalidOperationException("CLI did not enter match");
             if (sim.MatchChoice != choice || sim.MatchSeed != choice.Seed)
                 throw new InvalidOperationException("CLI seed or choice not applied");
+            if (OS.GetCmdlineUserArgs().Contains("--bb-d11-hints-off"))
+            {
+                sim.SetHintsEnabled(false);
+                if (sim.HintsEnabled || sim.CurrentHint is not null || HintPreferences.Load()) throw new InvalidOperationException("Hints off did not persist");
+            }
+            else if (OS.GetCmdlineUserArgs().Contains("--bb-d11-hints-on"))
+            {
+                sim.SetHintsEnabled(true);
+                if (!sim.HintsEnabled || !HintPreferences.Load()) throw new InvalidOperationException("Hints on did not persist");
+            }
             sim.SetProcess(false);
             var world = (SimWorld)typeof(SimDriver).GetField("_world", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(sim)!;
             for (int i = 0; i < 1100 && world.CurrentTick < 1000; i++)

@@ -84,10 +84,13 @@ jobs:
           "$godot" --headless --path src/Rts.Godot --import
           mkdir -p "$RUNNER_TEMP/bb-d04-screenshots"
           export BB_D04_SCREENSHOTS="$RUNNER_TEMP/bb-d04-screenshots"
-          timeout 180 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/SkirmishMenuSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/menu-smoke.log"
+          export BB_D11_SCREENSHOTS="$RUNNER_TEMP/bb-d11-screenshots"
+          mkdir -p "$BB_D11_SCREENSHOTS" "$RUNNER_TEMP/bb-d11-menu-settings"
+          XDG_DATA_HOME="$RUNNER_TEMP/bb-d11-menu-settings" timeout 180 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/SkirmishMenuSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/menu-smoke.log"
           grep -F "BB-D04 SMOKE OK" "$RUNNER_TEMP/menu-smoke.log"
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/menu-smoke.log"; then exit 1; fi
           test "$(find "$BB_D04_SCREENSHOTS" -name '*.png' | wc -l)" -eq 6
+          test "$(find "$BB_D11_SCREENSHOTS" -name '*.png' | wc -l)" -eq 6
           grep -F "BB-D09 PAUSE QUIT OK" "$RUNNER_TEMP/menu-smoke.log"
           timeout 60 "$godot" --headless --path src/Rts.Godot --fixed-fps 60 res://Tests/SkirmishMenuSmoke.tscn -- --bb-d09-quit-start 2>&1 | tee "$RUNNER_TEMP/start-quit.log"
           grep -F "BB-D09 START QUIT OK" "$RUNNER_TEMP/start-quit.log"
@@ -107,10 +110,23 @@ jobs:
             if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/seed-$i.log"; then exit 1; fi
           done
           cmp "$RUNNER_TEMP/seed-1.hash" "$RUNNER_TEMP/seed-2.hash"
+          for state in on off; do
+            mkdir -p "$RUNNER_TEMP/bb-d11-seed-$state"
+            XDG_DATA_HOME="$RUNNER_TEMP/bb-d11-seed-$state" timeout 120 "$godot" --headless --path src/Rts.Godot --audio-driver Dummy --fixed-fps 60 res://Tests/SeedSmoke.tscn -- --map switchyard --difficulty normal --seed 2026 --bb-d11-hints-$state 2>&1 | tee "$RUNNER_TEMP/seed-hints-$state.log"
+            grep -F "BB-D09 SEED OK seed=2026 tick=1000 hash=" "$RUNNER_TEMP/seed-hints-$state.log" > "$RUNNER_TEMP/seed-hints-$state.hash"
+            if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/seed-hints-$state.log"; then exit 1; fi
+            cmp "$RUNNER_TEMP/seed-1.hash" "$RUNNER_TEMP/seed-hints-$state.hash"
+          done
       - uses: actions/upload-artifact@v7
         with:
           name: BB-D04-menu-screenshots
           path: ${{ runner.temp }}/bb-d04-screenshots
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        with:
+          name: BB-D11-hints-controls-screenshots
+          path: ${{ runner.temp }}/bb-d11-screenshots
           if-no-files-found: error
           retention-days: 14
       - name: Capture actual map edges and terrain
