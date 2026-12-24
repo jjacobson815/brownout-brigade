@@ -1,0 +1,125 @@
+{
+  "id": "gridiron_basin",
+  "name": "Gridiron Basin",
+  "description": "Large 96x96 substation basin with four wide attack routes, sight-blocking mesas, and rich outer expansion fields.",
+  "width": 96,
+  "height": 96,
+  "starts": [
+    {
+      "playerId": 1,
+      "conyard": [
+        8,
+        8
+      ],
+      "conyardOrder": 0,
+      "placements": []
+    },
+    {
+      "playerId": 2,
+      "conyard": [
+        85,
+        85
+      ],
+      "conyardOrder": 0,
+      "placements": []
+    }
+  ],
+  "ore": [
+    {
+      "x": 17,
+      "y": 8,
+      "width": 5,
+      "height": 5,
+      "amount": 1000
+    },
+    {
+      "x": 8,
+      "y": 28,
+      "width": 5,
+      "height": 5,
+      "amount": 900
+    },
+    {
+      "x": 76,
+      "y": 10,
+      "width": 6,
+      "height": 5,
+      "amount": 1000
+    },
+    {
+      "x": 44,
+      "y": 32,
+      "width": 5,
+      "height": 4,
+      "amount": 1000
+    },
+    {
+      "x": 74,
+      "y": 83,
+      "width": 5,
+      "height": 5,
+      "amount": 1000
+    },
+    {
+      "x": 83,
+      "y": 63,
+      "width": 5,
+      "height": 5,
+      "amount": 900
+    },
+    {
+      "x": 14,
+      "y": 81,
+      "width": 6,
+      "height": 5,
+      "amount": 1000
+    },
+    {
+      "x": 47,
+      "y": 60,
+      "width": 5,
+      "height": 4,
+      "amount": 1000
+    }
+  ],
+  "blocked": [
+    {
+      "x": 20,
+      "y": 44,
+      "width": 6,
+      "height": 8
+    },
+    {
+      "x": 70,
+      "y": 44,
+      "width": 6,
+      "height": 8
+    }
+  ],
+  "opaque": [
+    {
+      "x": 34,
+      "y": 44,
+      "width": 10,
+      "height": 8
+    },
+    {
+      "x": 56,
+      "y": 18,
+      "width": 10,
+      "height": 6
+    },
+    {
+      "x": 52,
+      "y": 44,
+      "width": 10,
+      "height": 8
+    },
+    {
+      "x": 30,
+      "y": 72,
+      "width": 10,
+      "height": 6
+    }
+  ]
+}
