@@ -1,0 +1,92 @@
+{
+  "id": "switchyard",
+  "name": "Switchyard",
+  "description": "Compact 48x48 rail depot built for fast rushes, flanking alleys, and a contested central ore siding.",
+  "width": 48,
+  "height": 48,
+  "starts": [
+    {
+      "playerId": 1,
+      "conyard": [
+        5,
+        5
+      ],
+      "conyardOrder": 0,
+      "placements": []
+    },
+    {
+      "playerId": 2,
+      "conyard": [
+        40,
+        40
+      ],
+      "conyardOrder": 0,
+      "placements": []
+    }
+  ],
+  "ore": [
+    {
+      "x": 14,
+      "y": 5,
+      "width": 4,
+      "height": 4,
+      "amount": 1000
+    },
+    {
+      "x": 5,
+      "y": 34,
+      "width": 4,
+      "height": 4,
+      "amount": 800
+    },
+    {
+      "x": 30,
+      "y": 39,
+      "width": 4,
+      "height": 4,
+      "amount": 1000
+    },
+    {
+      "x": 39,
+      "y": 10,
+      "width": 4,
+      "height": 4,
+      "amount": 800
+    },
+    {
+      "x": 22,
+      "y": 22,
+      "width": 4,
+      "height": 4,
+      "amount": 1000
+    }
+  ],
+  "blocked": [
+    {
+      "x": 12,
+      "y": 22,
+      "width": 3,
+      "height": 4
+    },
+    {
+      "x": 33,
+      "y": 22,
+      "width": 3,
+      "height": 4
+    }
+  ],
+  "opaque": [
+    {
+      "x": 20,
+      "y": 12,
+      "width": 8,
+      "height": 3
+    },
+    {
+      "x": 20,
+      "y": 33,
+      "width": 8,
+      "height": 3
+    }
+  ]
+}
