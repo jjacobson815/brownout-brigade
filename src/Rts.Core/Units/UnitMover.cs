@@ -456,8 +456,24 @@ public static class UnitMover
     private static bool CanCollide(UnitEntity unit) =>
         !unit.IsDestroyed && unit.Def.RadiusMilli > 0 && unit.Aircraft is null;
 
+    /// <summary>
+    /// A harvester on its way to ore or a refinery passes through its owner's other units. It follows a fixed path,
+    /// so meeting one head-on would push both back every tick and stop the owner's income for good.
+    /// Enemy units still block it.
+    /// </summary>
+    private static bool HasHarvesterRightOfWay(UnitEntity a, UnitEntity b) =>
+        a.OwnerId == b.OwnerId && (IsHarvesterOnRoute(a) || IsHarvesterOnRoute(b));
+
+    private static bool IsHarvesterOnRoute(UnitEntity unit) =>
+        unit.Harvester?.State is HarvesterFsmState.MovingToOre or HarvesterFsmState.ReturningToRefinery;
+
     private static void ResolvePair(UnitEntity a, UnitEntity b, GridMap map, int milliPerTile)
     {
+        if (HasHarvesterRightOfWay(a, b))
+        {
+            return;
+        }
+
         long dx = b.Pos.X - a.Pos.X;
         long dy = b.Pos.Y - a.Pos.Y;
         long minDist = a.Def.RadiusMilli + b.Def.RadiusMilli;
@@ -566,6 +582,13 @@ public static class UnitMover
         {
             var other = candidates[i];
             if (other.IsDestroyed || other.Id == unit.Id || other.Aircraft is not null)
+            {
+                continue;
+            }
+
+            // A harvester only waits its turn behind another working harvester, not behind a friendly unit parked there.
+            if (IsHarvesterOnRoute(unit) && other.OwnerId == unit.OwnerId &&
+                (other.Harvester is null || other.Harvester.State == HarvesterFsmState.Idle))
             {
                 continue;
             }
