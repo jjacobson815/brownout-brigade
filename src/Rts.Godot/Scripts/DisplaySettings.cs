@@ -54,7 +54,7 @@ public partial class DisplaySettings : Node
     private void Apply(bool fullScreen)
     {
         Window window = GetWindow();
-        if (fullScreen && !IsFullScreen)
+        if (fullScreen && !IsFullScreen && window.Mode is not (Window.ModeEnum.Fullscreen or Window.ModeEnum.ExclusiveFullscreen))
         {
             _windowedMode = window.Mode; // So leaving full screen returns to a maximized window if it was one.
         }
