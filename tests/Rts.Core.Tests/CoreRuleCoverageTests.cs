@@ -9,10 +9,9 @@ using Xunit;
 namespace Rts.Core.Tests;
 
 /// <summary>
-/// C3: Sixty xUnit tests covering Rts.Core rules not duplicated by existing suites:
-/// production and cancelling (8), power shortage (8), ore and refineries (8),
-/// line of sight (7), pathfinding around new buildings (7), damage and armour (8),
-/// selling (7), and winning/match lifecycle (7). All fixed seeds, expected values derived from rules.json.
+/// Rules of Rts.Core that had no test of their own: production and cancelling, power shortage,
+/// ore and refineries, line of sight, paths around new buildings, damage and armour, selling,
+/// and how a match ends. Fixed seeds; expected values come from rules.json.
 /// </summary>
 public sealed class CoreRuleCoverageTests
 {
