@@ -1,0 +1,85 @@
+{
+  "id": "substation_strike",
+  "order": 3,
+  "name": "Mission 3: Substation Strike",
+  "summary": "No base and no reinforcements. Push through enemy defenses with your strike force and destroy the enemy Command Relay.",
+  "mapId": "switchyard",
+  "difficulty": "normal",
+  "enemyAiEnabled": false,
+  "useStandardMatchEnd": false,
+  "clearStartsForPlayers": [1],
+  "startingCredits": {
+    "1": 0,
+    "2": 0
+  },
+  "tagExistingBuildings": [],
+  "initialPlacements": [
+    { "kind": "unit", "playerId": 1, "defId": "heavy_tank", "tile": [5, 5] },
+    { "kind": "unit", "playerId": 1, "defId": "heavy_tank", "tile": [7, 5] },
+    { "kind": "unit", "playerId": 1, "defId": "heavy_tank", "tile": [6, 7] },
+    { "kind": "unit", "playerId": 1, "defId": "light_tank", "tile": [9, 5] },
+    { "kind": "unit", "playerId": 1, "defId": "light_tank", "tile": [9, 7] },
+    { "kind": "unit", "playerId": 1, "defId": "light_tank", "tile": [8, 9] },
+    { "kind": "unit", "playerId": 1, "defId": "rocket_infantry", "tile": [5, 8] },
+    { "kind": "unit", "playerId": 1, "defId": "rocket_infantry", "tile": [6, 9] },
+    { "kind": "unit", "playerId": 1, "defId": "rocket_infantry", "tile": [7, 9] },
+    { "kind": "unit", "playerId": 1, "defId": "rocket_infantry", "tile": [5, 10] },
+    { "kind": "unit", "playerId": 1, "defId": "infantry", "tile": [10, 8] },
+    { "kind": "unit", "playerId": 1, "defId": "infantry", "tile": [10, 9] },
+    { "kind": "unit", "playerId": 1, "defId": "infantry", "tile": [9, 10] },
+    { "kind": "unit", "playerId": 1, "defId": "infantry", "tile": [8, 10] },
+
+    { "kind": "building", "playerId": 2, "defId": "war_factory", "tile": [36, 40], "tag": "relay_core" },
+    { "kind": "building", "playerId": 2, "defId": "power_plant", "tile": [40, 37] },
+    { "kind": "building", "playerId": 2, "defId": "pillbox", "tile": [35, 38] },
+    { "kind": "building", "playerId": 2, "defId": "gun_turret", "tile": [38, 37] },
+    { "kind": "unit", "playerId": 2, "defId": "light_tank", "tile": [35, 36] },
+    { "kind": "unit", "playerId": 2, "defId": "light_tank", "tile": [37, 35] },
+    { "kind": "unit", "playerId": 2, "defId": "infantry", "tile": [34, 37] },
+    { "kind": "unit", "playerId": 2, "defId": "infantry", "tile": [36, 35] },
+    { "kind": "unit", "playerId": 2, "defId": "infantry", "tile": [39, 36] }
+  ],
+  "goals": [
+    {
+      "id": "destroy_relay",
+      "description": "Destroy the enemy Command Relay",
+      "role": "win",
+      "condition": {
+        "type": "building_destroyed",
+        "buildingTag": "relay_core"
+      },
+      "showProgress": false
+    },
+    {
+      "id": "keep_force_alive",
+      "description": "Keep at least one unit alive",
+      "role": "fail",
+      "condition": {
+        "type": "units_left",
+        "playerId": 1,
+        "maxCount": 0
+      },
+      "showProgress": true
+    }
+  ],
+  "triggers": [
+    {
+      "id": "midfield_patrol",
+      "condition": {
+        "type": "time_reached",
+        "atTick": 800
+      },
+      "actions": [
+        {
+          "type": "spawn_wave",
+          "playerId": 2,
+          "spawnTile": [36, 34],
+          "attackMoveTile": [24, 24],
+          "units": [
+            { "defId": "infantry", "count": 2 }
+          ]
+        }
+      ]
+    }
+  ]
+}

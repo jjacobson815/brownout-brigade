@@ -1,4 +1,5 @@
 using Rts.Core.Math;
+using Rts.Core.Missions;
 using Rts.Core.Progression;
 using Rts.Core.Rules;
 using Rts.Core.Units;
@@ -33,6 +34,7 @@ public sealed class SimWorld
     private bool _hasStepped;
     private int _lastVisionTopologyVersion = -1;
     private int _lastVisionOreVersion = -1;
+    private MissionRuntime? _mission;
 
     public RulesDatabase Rules { get; }
     public SimRng Rng { get; }
@@ -42,6 +44,7 @@ public sealed class SimWorld
     public CommandQueue CommandQueue { get; } = new();
     public int CurrentTick { get; private set; }
     public MatchState Match { get; } = new();
+    public MissionRuntime? ActiveMission => _mission;
     public IReadOnlyList<PlayerState> Players => _orderedPlayers;
     public IReadOnlyList<BuildingEntity> Buildings => _buildings;
     public IReadOnlyList<UnitEntity> Units => _units;
@@ -277,6 +280,75 @@ public sealed class SimWorld
         return false;
     }
 
+
+    /// <summary>
+    /// Attaches a validated mission definition at tick 0 (after map setup) and applies its initial placements,
+    /// credit overrides, building tags, and cleared player starts.
+    /// </summary>
+    public void AttachMission(MissionDefinition mission)
+    {
+        ArgumentNullException.ThrowIfNull(mission);
+        if (CurrentTick != 0)
+        {
+            throw new InvalidOperationException("Missions can only be attached before the first simulation tick.");
+        }
+        if (_mission is not null)
+        {
+            throw new InvalidOperationException("A mission is already attached to this world.");
+        }
+
+        var runtime = new MissionRuntime(mission);
+        runtime.RegisterInitialState(this);
+        _mission = runtime;
+        _visionDirty = true;
+    }
+
+    internal void RemoveAllEntitiesForPlayer(int playerId)
+    {
+        var player = GetPlayer(playerId);
+        for (int i = _units.Count - 1; i >= 0; i--)
+        {
+            if (_units[i].OwnerId == playerId)
+            {
+                _units.RemoveAt(i);
+            }
+        }
+
+        bool removedBuilding = false;
+        for (int i = _buildings.Count - 1; i >= 0; i--)
+        {
+            var b = _buildings[i];
+            if (b.OwnerId == playerId)
+            {
+                Map.ClearBuildingOccupancy(b.Id, b.OriginTile, b.Def.Footprint);
+                _buildings.RemoveAt(i);
+                removedBuilding = true;
+            }
+        }
+
+        player.HasOwnedBuilding = false;
+        player.HasOwnedUnit = false;
+        if (removedBuilding)
+        {
+            PowerGrid.Recalculate(player, _buildings);
+        }
+        _visionDirty = true;
+    }
+
+    internal void SetPlayerCredits(int playerId, int credits)
+    {
+        var player = GetPlayer(playerId);
+        player.Credits = credits < 0 ? 0 : credits;
+    }
+
+    internal void SetMatchEnded(int? winnerPlayerId, int endedAtTick)
+    {
+        if (Match.Phase == MatchPhase.Ended) return;
+        Match.Phase = MatchPhase.Ended;
+        Match.WinnerPlayerId = winnerPlayerId;
+        Match.EndedAtTick = endedAtTick;
+    }
+
     public void EnqueueCommand(ISimCommand command)
     {
         CommandQueue.Enqueue(command);
@@ -369,7 +441,16 @@ public sealed class SimWorld
 
         SweepDestroyedEntities();
 
-        if (MatchSystem.Evaluate(Match, _orderedPlayers, _buildings, _units, Rules.Match.DefeatCondition, CurrentTick))
+        if (_mission is not null)
+        {
+            _mission.Step(this, CurrentTick + 1);
+            if (_mission.Definition.UseStandardMatchEnd &&
+                MatchSystem.Evaluate(Match, _orderedPlayers, _buildings, _units, Rules.Match.DefeatCondition, CurrentTick))
+            {
+                SweepDestroyedEntities();
+            }
+        }
+        else if (MatchSystem.Evaluate(Match, _orderedPlayers, _buildings, _units, Rules.Match.DefeatCondition, CurrentTick))
         {
             // Defeat destroys the loser's leftover units.
             SweepDestroyedEntities();
@@ -656,7 +737,8 @@ public sealed class SimWorld
             _bombs.ConvertAll(CreateBombSnapshot),
             _lastTickExplosions.ToArray(),
             _lastTickDestructions.ToArray(),
-            new MatchSnapshot(Match.Phase, Match.WinnerPlayerId, Match.EndedAtTick));
+            new MatchSnapshot(Match.Phase, Match.WinnerPlayerId, Match.EndedAtTick),
+            Mission: _mission?.CreateSnapshot(this, MissionRuntime.HumanPlayerId));
     }
 
     /// <summary>
@@ -852,7 +934,8 @@ public sealed class SimWorld
             visibleDestructions,
             new MatchSnapshot(Match.Phase, Match.WinnerPlayerId, Match.EndedAtTick),
             viewerPlayerId,
-            visibility);
+            visibility,
+            _mission?.CreateSnapshot(this, viewerPlayerId));
     }
 
     private PlayerSnapshot CreateFullPlayerSnapshot(PlayerState p)
@@ -1254,6 +1337,11 @@ public sealed class SimWorld
                     hash = MixInt(hash, i);
                 }
             }
+        }
+
+        if (_mission is not null)
+        {
+            hash = _mission.MixIntoHash(hash, prime);
         }
 
         return hash;

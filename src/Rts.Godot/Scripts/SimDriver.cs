@@ -1,6 +1,7 @@
 using Godot;
 using Rts.Core.Math;
 using Rts.Core.AI;
+using Rts.Core.Missions;
 using Rts.Core.World;
 using Rts.Core.Rules;
 using Rts.Core.Simulation;
@@ -81,7 +82,7 @@ public partial class SimDriver : Node3D
     private RulesDatabase _rules = null!;
     private SimWorld _world = null!;
     private MatchStatsRecorder _matchRecorder = null!;
-    private SkirmishAiController _opponent = null!;
+    private SkirmishAiController? _opponent;
     public SkirmishChoice MatchChoice { get; private set; } = null!;
     public ulong MatchSeed { get; private set; }
     private SimSnapshot _snapshot = null!;
@@ -155,15 +156,32 @@ public partial class SimDriver : Node3D
         _tickIntervalSeconds = 1.0 / _rules.Sim.TickRateHz;
 
         MatchChoice = SkirmishLaunch.Choice ?? new SkirmishChoice("proving_ground", "normal");
-        var map = SkirmishLaunch.ResolveMap(SkirmishLaunch.LoadMaps(data, _rules), MatchChoice.MapId);
-        var profile = AiDatabase.LoadFromFile(Path.Combine(data, "ai.json")).GetProfile(MatchChoice.Difficulty);
+        var maps = SkirmishLaunch.LoadMaps(data, _rules);
+        MissionDefinition? mission = MatchChoice.MissionId is { } missionId
+            ? SkirmishLaunch.ResolveMission(SkirmishLaunch.LoadMissions(data, _rules, maps), missionId)
+            : null;
+        var map = SkirmishLaunch.ResolveMap(maps, mission?.MapId ?? MatchChoice.MapId);
+        var profile = AiDatabase.LoadFromFile(Path.Combine(data, "ai.json")).GetProfile(mission?.Difficulty ?? MatchChoice.Difficulty);
         MatchSeed = MatchChoice.Seed ?? SkirmishLaunch.NewSeed();
         _world = new SimWorld(_rules, seed: MatchSeed, mapWidth: map.Width, mapHeight: map.Height, 1, 2);
         map.ApplyTo(_world);
+        if (mission is not null)
+        {
+            _world.AttachMission(mission);
+        }
         _matchRecorder = new MatchStatsRecorder(_world);
-        _opponent = new SkirmishAiController(2, _rules, profile, seed: unchecked(MatchSeed + 1));
+        _opponent = mission is null || mission.EnemyAiEnabled
+            ? new SkirmishAiController(2, _rules, profile, seed: unchecked(MatchSeed + 1))
+            : null;
         BuildTerrain(map);
-        GD.Print($"SKIRMISH READY map={map.Id} difficulty={profile.Id} size={map.Width}x{map.Height} seed={MatchSeed}");
+        if (mission is not null)
+        {
+            GD.Print($"MISSION READY mission={mission.Id} map={map.Id} size={map.Width}x{map.Height} seed={MatchSeed}");
+        }
+        else
+        {
+            GD.Print($"SKIRMISH READY map={map.Id} difficulty={profile.Id} size={map.Width}x{map.Height} seed={MatchSeed}");
+        }
         _snapshot = _world.CreateSnapshotForPlayer(LocalPlayerId);
         HintsEnabled = HintPreferences.Load();
         RefreshTutorialHint();
@@ -188,15 +206,29 @@ public partial class SimDriver : Node3D
 
         CreatePlacementGhost();
         CreateRallyMarker();
+        AddChild(new MissionGoalOverlay { Name = "MissionGoalOverlay" });
         AddChild(new MatchOverlay { Name = "MatchOverlay" });
         AddChild(new PauseOverlay { Name = "PauseOverlay" });
         SyncVisuals(1f, 1f);
 
         if (GetNodeOrNull<OrthoCamera>("Camera3D") is { } cam)
         {
-            var conyard = _snapshot.Buildings.Single(b => b.OwnerId == LocalPlayerId && b.DefId == "conyard");
-            cam.FocusOnWorldPosition(new Vector3(conyard.OriginTile.X + conyard.Footprint.X / 2f,
-                0, conyard.OriginTile.Y + conyard.Footprint.Y / 2f));
+            var conyard = _snapshot.Buildings.FirstOrDefault(b => b.OwnerId == LocalPlayerId && b.DefId == "conyard");
+            if (conyard is not null)
+            {
+                cam.FocusOnWorldPosition(new Vector3(conyard.OriginTile.X + conyard.Footprint.X / 2f,
+                    0, conyard.OriginTile.Y + conyard.Footprint.Y / 2f));
+            }
+            else
+            {
+                var ownUnits = _snapshot.Units.Where(u => u.OwnerId == LocalPlayerId).ToArray();
+                if (ownUnits.Length > 0)
+                {
+                    float avgX = ownUnits.Average(u => u.Pos.X / (float)_snapshot.MilliPerTile);
+                    float avgZ = ownUnits.Average(u => u.Pos.Y / (float)_snapshot.MilliPerTile);
+                    cam.FocusOnWorldPosition(new Vector3(avgX, 0, avgZ));
+                }
+            }
         }
     }
 
@@ -242,7 +274,7 @@ public partial class SimDriver : Node3D
         while (_accumulator >= _tickIntervalSeconds)
         {
             _accumulator -= _tickIntervalSeconds;
-            if (_snapshot.Match.Phase != MatchPhase.Ended) _opponent.Think(_world);
+            if (_snapshot.Match.Phase != MatchPhase.Ended) _opponent?.Think(_world);
             var previous = _snapshot;
             _world.Step();
             _matchRecorder.RecordTick(_world);
