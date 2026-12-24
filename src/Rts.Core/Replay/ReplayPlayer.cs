@@ -9,14 +9,18 @@ namespace Rts.Core.Replay;
 public sealed record ReplayCheckpointMismatch(int Tick, ulong ExpectedHash, ulong ActualHash);
 
 /// <summary>
-/// Summary of a deterministic replay playback run.
+/// Summary of a deterministic replay playback run. <paramref name="IsMatch"/> is true only when at least one recorded
+/// checkpoint was compared and none differed; a run without checkpoints is unverified, not matching.
 /// </summary>
 public sealed record ReplayPlaybackResult(
     bool IsMatch,
     int TicksExecuted,
     ulong FinalHash,
     ReplayCheckpointMismatch? FirstMismatch,
-    int CheckpointsVerified);
+    int CheckpointsVerified)
+{
+    public bool IsVerified => CheckpointsVerified > 0;
+}
 
 /// <summary>
 /// Deterministically replays a recorded <see cref="ReplayData"/> command stream onto a <see cref="SimWorld"/>
@@ -27,6 +31,8 @@ public sealed class ReplayPlayer
     private readonly ReplayData _replay;
     private readonly Dictionary<int, IReadOnlyList<ISimCommand>> _commandsByTick;
     private readonly Dictionary<int, ulong> _checkpointsByTick;
+    private readonly bool _verifyRulesHash;
+    private SimWorld? _validatedWorld;
 
     public ReplayData Replay => _replay;
 
@@ -46,6 +52,7 @@ public sealed class ReplayPlayer
         }
 
         _replay = replay;
+        _verifyRulesHash = verifyRulesHash;
         _commandsByTick = new Dictionary<int, IReadOnlyList<ISimCommand>>(replay.TickCommands.Count);
         for (int i = 0; i < replay.TickCommands.Count; i++)
         {
@@ -59,6 +66,43 @@ public sealed class ReplayPlayer
             var cp = replay.Checkpoints[i];
             _checkpointsByTick[cp.Tick] = cp.StateHash;
         }
+    }
+
+    /// <summary>
+    /// Throws unless <paramref name="world"/> can play this replay: same rules (unless rules checking is off), map size
+    /// and players, and standing at tick 0 or at a recorded checkpoint. Playback calls this once for each world.
+    /// </summary>
+    public void ValidateWorld(SimWorld world)
+    {
+        ArgumentNullException.ThrowIfNull(world);
+        if (ReferenceEquals(world, _validatedWorld))
+        {
+            return;
+        }
+        if (_verifyRulesHash)
+        {
+            string worldRulesHash = RulesHasher.ComputeHexHash(world.Rules);
+            if (!string.Equals(worldRulesHash, _replay.RulesHash, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ReplayValidationException(
+                    $"Rules hash mismatch: replay expects '{_replay.RulesHash}', the world uses '{worldRulesHash}'.");
+            }
+        }
+        if (world.Map.Width != _replay.MapWidth || world.Map.Height != _replay.MapHeight)
+        {
+            throw new ReplayValidationException(
+                $"Map size mismatch: replay expects {_replay.MapWidth}x{_replay.MapHeight}, the world is {world.Map.Width}x{world.Map.Height}.");
+        }
+        if (!world.Players.Select(p => p.PlayerId).Order().SequenceEqual(_replay.PlayerIds.Order()))
+        {
+            throw new ReplayValidationException("Player mismatch: the world's players are not the replay's players.");
+        }
+        if (world.CurrentTick != 0 && !_checkpointsByTick.ContainsKey(world.CurrentTick))
+        {
+            throw new ReplayValidationException(
+                $"The world starts at tick {world.CurrentTick}, where the replay has no checkpoint to confirm its state.");
+        }
+        _validatedWorld = world;
     }
 
     /// <summary>
@@ -82,7 +126,7 @@ public sealed class ReplayPlayer
     /// </summary>
     public ReplayCheckpointMismatch? StepNext(SimWorld world)
     {
-        ArgumentNullException.ThrowIfNull(world);
+        ValidateWorld(world);
         EnqueueCommandsForCurrentTick(world);
         world.Step();
         return VerifyCheckpointAtCurrentTick(world, out _);
@@ -99,7 +143,7 @@ public sealed class ReplayPlayer
     /// </summary>
     public ReplayPlaybackResult PlayToTick(SimWorld world, int targetTick, bool stopOnFirstMismatch = true)
     {
-        ArgumentNullException.ThrowIfNull(world);
+        ValidateWorld(world);
         if (targetTick < world.CurrentTick)
         {
             throw new ArgumentOutOfRangeException(
@@ -158,7 +202,7 @@ public sealed class ReplayPlayer
 
         ulong finalHash = world.ComputeStateHash();
         return new ReplayPlaybackResult(
-            IsMatch: firstMismatch is null,
+            IsMatch: firstMismatch is null && checkpointsVerified > 0,
             TicksExecuted: world.CurrentTick - startTick,
             FinalHash: finalHash,
             FirstMismatch: firstMismatch,

@@ -66,29 +66,30 @@ public sealed record StateDiff(
 }
 
 /// <summary>
-/// Result of bisecting two simulation runs to locate the exact first tick of divergence.
+/// Result of comparing two simulation runs tick by tick.
 /// </summary>
-public sealed record DesyncBisectionResult(
+public sealed record DesyncResult(
     bool IsDesynced,
     int? FirstDivergentTick,
     ulong ReferenceHash,
     ulong CandidateHash,
     StateDiff? Diff,
-    int ProbesExecuted);
+    int TicksCompared);
 
 /// <summary>
-/// Automated desync bisector for deterministic lockstep simulations.
-/// Uses checkpoint narrowing (when available) and binary search to locate the exact first divergent tick
-/// and emits a structured <see cref="StateDiff"/> of players, buildings, units, bombs, ore tiles, and match state.
+/// Finds the first tick where two deterministic runs differ and describes the difference as a <see cref="StateDiff"/>.
+/// Every tick is compared in one forward pass. A binary search would be wrong here: two runs can differ for a few
+/// ticks and then agree again, so a matching tick says nothing about the ticks before it.
 /// </summary>
-public static class DesyncBisector
+public static class DesyncFinder
 {
     /// <summary>
-    /// Bisects a <see cref="ReplayData"/> playback between a reference world factory and a candidate world factory.
+    /// Plays a <see cref="ReplayData"/> into a reference world and a candidate world and compares them.
+    /// The reference world must fit the replay. The candidate may differ, since a difference is what is being looked for.
     /// Optional <paramref name="afterReferenceStep"/> / <paramref name="afterCandidateStep"/> hooks run immediately
     /// after each <see cref="SimWorld.Step"/> (with the post-step tick) so tests or instrumentation can inject faults.
     /// </summary>
-    public static DesyncBisectionResult Bisect(
+    public static DesyncResult Find(
         ReplayData replay,
         RulesDatabase rules,
         Func<SimWorld> createReferenceWorld,
@@ -101,7 +102,14 @@ public static class DesyncBisector
         ArgumentNullException.ThrowIfNull(createReferenceWorld);
         ArgumentNullException.ThrowIfNull(createCandidateWorld);
 
-        var player = new ReplayPlayer(replay, rules, verifyRulesHash: true);
+        var player = new ReplayPlayer(replay, rules);
+
+        SimWorld CreateReference()
+        {
+            var world = createReferenceWorld();
+            player.ValidateWorld(world);
+            return world;
+        }
 
         void StepReference(SimWorld world, int _)
         {
@@ -117,41 +125,44 @@ public static class DesyncBisector
             afterCandidateStep?.Invoke(world, world.CurrentTick);
         }
 
-        return BisectInternal(
-            replay.TotalTicks,
-            replay.Checkpoints,
-            createReferenceWorld,
-            createCandidateWorld,
-            StepReference,
-            StepCandidate);
+        return FindInWorlds(replay.TotalTicks, CreateReference, createCandidateWorld, StepReference, StepCandidate);
     }
 
     /// <summary>
-    /// General-purpose bisector for any two deterministic simulation runners (e.g., AI-vs-AI or custom command harnesses).
+    /// Compares any two deterministic runs (e.g., AI-vs-AI or custom command harnesses).
     /// </summary>
-    public static DesyncBisectionResult BisectWorlds(
+    public static DesyncResult FindInWorlds(
         int totalTicks,
         Func<SimWorld> createReferenceWorld,
         Func<SimWorld> createCandidateWorld,
         Action<SimWorld, int> stepReference,
         Action<SimWorld, int> stepCandidate)
     {
-        if (totalTicks < 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(totalTicks), "Total ticks cannot be negative.");
-        }
+        ArgumentOutOfRangeException.ThrowIfNegative(totalTicks);
         ArgumentNullException.ThrowIfNull(createReferenceWorld);
         ArgumentNullException.ThrowIfNull(createCandidateWorld);
         ArgumentNullException.ThrowIfNull(stepReference);
         ArgumentNullException.ThrowIfNull(stepCandidate);
 
-        return BisectInternal(
-            totalTicks,
-            Array.Empty<ReplayCheckpoint>(),
-            createReferenceWorld,
-            createCandidateWorld,
-            stepReference,
-            stepCandidate);
+        var reference = createReferenceWorld();
+        var candidate = createCandidateWorld();
+
+        for (int tick = 0; ; tick++)
+        {
+            ulong referenceHash = reference.ComputeStateHash();
+            ulong candidateHash = candidate.ComputeStateHash();
+            if (referenceHash != candidateHash)
+            {
+                var diff = DiffSnapshots(reference.CreateSnapshot(), candidate.CreateSnapshot(), referenceHash, candidateHash);
+                return new DesyncResult(true, tick, referenceHash, candidateHash, diff, tick + 1);
+            }
+            if (tick == totalTicks)
+            {
+                return new DesyncResult(false, null, referenceHash, candidateHash, null, tick + 1);
+            }
+            stepReference(reference, tick);
+            stepCandidate(candidate, tick);
+        }
     }
 
     /// <summary>
@@ -195,145 +206,6 @@ public static class DesyncBisector
         DiffOreTiles(reference.OreTiles, candidate.OreTiles, entries);
 
         return new StateDiff(reference.CurrentTick, referenceHash, candidateHash, entries.AsReadOnly());
-    }
-
-    private static DesyncBisectionResult BisectInternal(
-        int totalTicks,
-        IReadOnlyList<ReplayCheckpoint> checkpoints,
-        Func<SimWorld> createReferenceWorld,
-        Func<SimWorld> createCandidateWorld,
-        Action<SimWorld, int> stepReference,
-        Action<SimWorld, int> stepCandidate)
-    {
-        int probes = 0;
-
-        (ulong RefHash, ulong CandHash, SimWorld RefWorld, SimWorld CandWorld) ProbeAt(int targetTick)
-        {
-            probes++;
-            var refWorld = createReferenceWorld();
-            var candWorld = createCandidateWorld();
-
-            for (int t = 0; t < targetTick; t++)
-            {
-                stepReference(refWorld, t);
-                stepCandidate(candWorld, t);
-            }
-
-            return (refWorld.ComputeStateHash(), candWorld.ComputeStateHash(), refWorld, candWorld);
-        }
-
-        // Fast path: check final tick first (and narrow via checkpoints in a single forward pass if checkpoints exist).
-        int low = 0;
-        int high = totalTicks;
-
-        if (checkpoints.Count > 0)
-        {
-            probes++;
-            var refWorld = createReferenceWorld();
-            var candWorld = createCandidateWorld();
-            var cpSet = new HashSet<int>(checkpoints.Select(c => c.Tick)) { 0, totalTicks };
-
-            int lastMatchingTick = -1;
-            int firstMismatchTick = -1;
-
-            if (cpSet.Contains(0))
-            {
-                ulong r0 = refWorld.ComputeStateHash();
-                ulong c0 = candWorld.ComputeStateHash();
-                if (r0 != c0)
-                {
-                    var diff0 = DiffSnapshots(refWorld.CreateSnapshot(), candWorld.CreateSnapshot(), r0, c0);
-                    return new DesyncBisectionResult(true, 0, r0, c0, diff0, probes);
-                }
-                lastMatchingTick = 0;
-            }
-
-            for (int t = 0; t < totalTicks; t++)
-            {
-                stepReference(refWorld, t);
-                stepCandidate(candWorld, t);
-
-                int postTick = t + 1;
-                if (cpSet.Contains(postTick))
-                {
-                    ulong rh = refWorld.ComputeStateHash();
-                    ulong ch = candWorld.ComputeStateHash();
-                    if (rh != ch)
-                    {
-                        firstMismatchTick = postTick;
-                        break;
-                    }
-                    lastMatchingTick = postTick;
-                }
-            }
-
-            if (firstMismatchTick < 0)
-            {
-                ulong finalRef = refWorld.ComputeStateHash();
-                ulong finalCand = candWorld.ComputeStateHash();
-                if (finalRef == finalCand)
-                {
-                    return new DesyncBisectionResult(false, null, finalRef, finalCand, null, probes);
-                }
-                firstMismatchTick = totalTicks;
-            }
-
-            low = lastMatchingTick >= 0 ? lastMatchingTick + 1 : 0;
-            high = firstMismatchTick;
-        }
-        else
-        {
-            var endProbe = ProbeAt(totalTicks);
-            if (endProbe.RefHash == endProbe.CandHash)
-            {
-                return new DesyncBisectionResult(false, null, endProbe.RefHash, endProbe.CandHash, null, probes);
-            }
-
-            // Check tick 0 before binary search so low >= 1 when tick 0 matches.
-            var zeroProbe = ProbeAt(0);
-            if (zeroProbe.RefHash != zeroProbe.CandHash)
-            {
-                var diff0 = DiffSnapshots(
-                    zeroProbe.RefWorld.CreateSnapshot(),
-                    zeroProbe.CandWorld.CreateSnapshot(),
-                    zeroProbe.RefHash,
-                    zeroProbe.CandHash);
-                return new DesyncBisectionResult(true, 0, zeroProbe.RefHash, zeroProbe.CandHash, diff0, probes);
-            }
-
-            low = 1;
-            high = totalTicks;
-        }
-
-        // Binary search on [low, high] to find the exact first tick where hashes diverge.
-        while (low < high)
-        {
-            int mid = low + (high - low) / 2;
-            var midProbe = ProbeAt(mid);
-            if (midProbe.RefHash != midProbe.CandHash)
-            {
-                high = mid;
-            }
-            else
-            {
-                low = mid + 1;
-            }
-        }
-
-        var exactProbe = ProbeAt(low);
-        var diff = DiffSnapshots(
-            exactProbe.RefWorld.CreateSnapshot(),
-            exactProbe.CandWorld.CreateSnapshot(),
-            exactProbe.RefHash,
-            exactProbe.CandHash);
-
-        return new DesyncBisectionResult(
-            IsDesynced: true,
-            FirstDivergentTick: low,
-            ReferenceHash: exactProbe.RefHash,
-            CandidateHash: exactProbe.CandHash,
-            Diff: diff,
-            ProbesExecuted: probes);
     }
 
     private static void DiffPlayers(

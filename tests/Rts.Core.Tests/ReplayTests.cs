@@ -10,10 +10,10 @@ namespace Rts.Core.Tests;
 
 /// <summary>
 /// NEON-9 (Milestone 6) tests covering deterministic lockstep replay serialization (all 13 ISimCommand types),
-/// rules-hash drift rejection, full AI-vs-AI bit-exact state-hash replay parity, and automated DesyncBisector
+/// rules-hash drift rejection, full AI-vs-AI bit-exact state-hash replay parity, and automated DesyncFinder
 /// exact-tick pinpointing with structured StateDiff reporting.
 /// </summary>
-public sealed class ReplayAndBisectorTests
+public sealed class ReplayTests
 {
     [Fact]
     public void AllThirteenCommandTypes_RoundTripThroughJson_Losslessly()
@@ -167,7 +167,7 @@ public sealed class ReplayAndBisectorTests
     }
 
     [Fact]
-    public void DesyncBisector_ReturnsNoDesync_WhenRunsMatch()
+    public void DesyncFinder_ReturnsNoDesync_WhenRunsMatch()
     {
         const ulong seed = 314UL;
         const int ticks = 150;
@@ -176,7 +176,7 @@ public sealed class ReplayAndBisectorTests
         var map = LoadShippedMap("switchyard", rules);
         ReplayData replay = RecordScriptedReplay(rules, map, seed, ticks);
 
-        var result = DesyncBisector.Bisect(
+        var result = DesyncFinder.Find(
             replay,
             rules,
             createReferenceWorld: () => CreateMapWorld(rules, map, seed),
@@ -189,7 +189,7 @@ public sealed class ReplayAndBisectorTests
     }
 
     [Fact]
-    public void DesyncBisector_PinpointsInjectedCreditDesync_AtExactTick()
+    public void DesyncFinder_PinpointsInjectedCreditDesync_AtExactTick()
     {
         const ulong seed = 515UL;
         const int ticks = 200;
@@ -199,7 +199,7 @@ public sealed class ReplayAndBisectorTests
         var map = LoadShippedMap("switchyard", rules);
         ReplayData replay = RecordScriptedReplay(rules, map, seed, ticks);
 
-        var result = DesyncBisector.Bisect(
+        var result = DesyncFinder.Find(
             replay,
             rules,
             createReferenceWorld: () => CreateMapWorld(rules, map, seed),
@@ -220,7 +220,7 @@ public sealed class ReplayAndBisectorTests
     }
 
     [Fact]
-    public void DesyncBisector_PinpointsInjectedUnitHpAndOreDesync_AtExactTick()
+    public void DesyncFinder_PinpointsInjectedUnitHpAndOreDesync_AtExactTick()
     {
         const ulong seed = 808UL;
         const int ticks = 120;
@@ -252,7 +252,7 @@ public sealed class ReplayAndBisectorTests
         // Pick an existing ore tile on switchyard to mutate at injectTick.
         Int2 targetOreTile = live.CreateSnapshot().OreTiles[0].Tile;
 
-        var result = DesyncBisector.Bisect(
+        var result = DesyncFinder.Find(
             replay,
             rules,
             createReferenceWorld: CreateWorldWithTank,
@@ -274,6 +274,73 @@ public sealed class ReplayAndBisectorTests
         Assert.Contains(result.Diff!.Entries, e => e.Category == "Unit" && e.Key.EndsWith(".Hp", StringComparison.Ordinal));
         Assert.Contains(result.Diff.Entries, e => e.Category == "Ore" && e.Key == $"Ore({targetOreTile.X},{targetOreTile.Y})");
         Assert.Contains($"tick {injectTick}", result.Diff.FormatSummary(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(10, 11)]
+    [InlineData(3, 5)]
+    [InlineData(40, 41)]
+    public void DesyncFinder_ReportsADifferenceThatHealsAgain(int from, int until)
+    {
+        const ulong seed = 616UL;
+        var rules = TestRules.Load();
+        var map = LoadShippedMap("switchyard", rules);
+        ReplayData replay = RecordScriptedReplay(rules, map, seed, 60);
+        void Disturb(SimWorld world, int postTick)
+        {
+            if (postTick == from) world.GetPlayer(1).Credits += 1;
+            if (postTick == until) world.GetPlayer(1).Credits -= 1;
+            if (postTick == 50) world.GetPlayer(1).Credits += 7;
+        }
+
+        foreach (var data in new[] { replay, replay with { Checkpoints = [] } })
+        {
+            var result = DesyncFinder.Find(
+                data, rules, () => CreateMapWorld(rules, map, seed), () => CreateMapWorld(rules, map, seed), afterCandidateStep: Disturb);
+            Assert.True(result.IsDesynced);
+            Assert.Equal(from, result.FirstDivergentTick);
+        }
+    }
+
+    [Fact]
+    public void ReplayPlayer_RejectsAWorldThatDoesNotFitTheReplay()
+    {
+        const ulong seed = 99UL;
+        var rules = TestRules.Load();
+        var otherRules = TestRules.LoadWith("\"startingCredits\": 5000", "\"startingCredits\": 5001");
+        var map = LoadShippedMap("switchyard", rules);
+        ReplayData replay = RecordScriptedReplay(rules, map, seed, 20) with { Checkpoints = [] };
+
+        var late = CreateMapWorld(rules, map, seed);
+        late.Step();
+        SimWorld[] wrong =
+        [
+            CreateMapWorld(otherRules, map, seed),
+            new SimWorld(rules, seed, map.Width + 1, map.Height, 1, 2),
+            new SimWorld(rules, seed, map.Width, map.Height, 1, 3),
+            late,
+        ];
+        foreach (var world in wrong)
+        {
+            Assert.Throws<ReplayValidationException>(() => new ReplayPlayer(replay, rules).PlayToEnd(world));
+            Assert.Throws<ReplayValidationException>(() => new ReplayPlayer(replay, rules).StepNext(world));
+        }
+    }
+
+    [Fact]
+    public void ReplayPlayer_WithoutCheckpoints_IsUnverifiedRatherThanMatching()
+    {
+        const ulong seed = 98UL;
+        var rules = TestRules.Load();
+        var map = LoadShippedMap("switchyard", rules);
+        ReplayData replay = RecordScriptedReplay(rules, map, seed, 20);
+
+        var verified = new ReplayPlayer(replay, rules).PlayToEnd(CreateMapWorld(rules, map, seed));
+        Assert.True(verified.IsMatch && verified.IsVerified);
+        var bare = new ReplayPlayer(replay with { Checkpoints = [] }, rules).PlayToEnd(CreateMapWorld(rules, map, seed));
+        Assert.False(bare.IsVerified);
+        Assert.False(bare.IsMatch);
+        Assert.Equal(20, bare.TicksExecuted);
     }
 
     private static MapDefinition LoadShippedMap(string mapId, RulesDatabase rules)
