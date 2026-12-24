@@ -61,7 +61,7 @@
   "goals": [
     {
       "id": "hold_out",
-      "description": "Hold out until reinforcements arrive (3:00)",
+      "description": "Hold out until reinforcements arrive",
       "role": "win",
       "condition": {
         "type": "time_reached",
