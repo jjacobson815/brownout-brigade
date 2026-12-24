@@ -297,6 +297,15 @@ public sealed class SimWorld
             throw new InvalidOperationException("A mission is already attached to this world.");
         }
 
+        // Checked before anything changes, for missions that were loaded without their map.
+        foreach (int playerId in mission.PlayerIds)
+        {
+            if (!TryGetPlayer(playerId, out _))
+            {
+                throw new ArgumentException($"Mission '{mission.Id}' names player {playerId}, who is not in this match.", nameof(mission));
+            }
+        }
+
         var runtime = new MissionRuntime(mission);
         runtime.RegisterInitialState(this);
         _mission = runtime;

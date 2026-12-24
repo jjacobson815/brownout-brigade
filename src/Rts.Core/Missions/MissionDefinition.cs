@@ -95,6 +95,11 @@ public sealed class MissionDefinition
     public string Difficulty { get; }
     public bool EnemyAiEnabled { get; }
     public bool UseStandardMatchEnd { get; }
+    private readonly SortedSet<int> _players = [];
+
+    /// <summary>Every player named anywhere in the mission, including in goals and delayed actions.</summary>
+    public IReadOnlyCollection<int> PlayerIds => _players;
+
     public IReadOnlyList<int> ClearStartsForPlayers { get; }
     public IReadOnlyDictionary<int, int> StartingCredits { get; }
     public IReadOnlyList<MissionBuildingTagRule> TagExistingBuildings { get; }
@@ -117,7 +122,7 @@ public sealed class MissionDefinition
         var clearSet = new HashSet<int>();
         foreach (int pid in root.ClearStartsForPlayers ?? [])
         {
-            if (pid <= 0) throw Error("clearStartsForPlayers", "player IDs must be positive");
+            RequirePlayer(pid, "clearStartsForPlayers", map);
             if (clearSet.Add(pid)) clearPlayers.Add(pid);
         }
         ClearStartsForPlayers = clearPlayers.AsReadOnly();
@@ -127,8 +132,9 @@ public sealed class MissionDefinition
         {
             foreach (var kv in root.StartingCredits)
             {
-                if (!int.TryParse(kv.Key, out int pid) || pid <= 0)
+                if (!int.TryParse(kv.Key, out int pid))
                     throw Error($"startingCredits.{kv.Key}", "player ID key must be a positive integer");
+                RequirePlayer(pid, $"startingCredits.{kv.Key}", map);
                 if (kv.Value < 0)
                     throw Error($"startingCredits.{kv.Key}", "credits cannot be negative");
                 credits[pid] = kv.Value;
@@ -145,7 +151,7 @@ public sealed class MissionDefinition
             {
                 string f = $"tagExistingBuildings[{i}]";
                 var dto = root.TagExistingBuildings[i] ?? throw Error(f, "cannot be null");
-                if (dto.PlayerId <= 0) throw Error(f + ".playerId", "must be positive");
+                RequirePlayer(dto.PlayerId, f + ".playerId", map);
                 string defId = RequireText(dto.DefId, Id, f + ".defId");
                 if (!rules.TryGetBuilding(defId, out _))
                     throw Error(f + ".defId", $"unknown building '{defId}'");
@@ -172,7 +178,7 @@ public sealed class MissionDefinition
                     "unit" => false,
                     _ => throw Error(f + ".kind", "must be 'building' or 'unit'")
                 };
-                if (dto.PlayerId <= 0) throw Error(f + ".playerId", "must be positive");
+                RequirePlayer(dto.PlayerId, f + ".playerId", map);
                 string defId = RequireText(dto.DefId, Id, f + ".defId");
                 if (isBuilding)
                 {
@@ -218,7 +224,7 @@ public sealed class MissionDefinition
                 _ => throw Error(f + ".role", "must be 'win' or 'fail'")
             };
             if (role == MissionGoalRole.Win) hasWinGoal = true;
-            var cond = ReadCondition(dto.Condition ?? throw Error(f + ".condition", "is required"), f + ".condition", rules, knownTags);
+            var cond = ReadCondition(dto.Condition ?? throw Error(f + ".condition", "is required"), f + ".condition", rules, knownTags, map);
             goals.Add(new MissionGoalDefinition(gid, desc, role, cond, dto.ShowProgress ?? true));
         }
         if (!hasWinGoal) throw Error("goals", "at least one 'win' goal is required");
@@ -234,7 +240,7 @@ public sealed class MissionDefinition
                 var dto = root.Triggers[i] ?? throw Error(f, "cannot be null");
                 string tid = RequireText(dto.Id, Id, f + ".id");
                 if (!triggerIds.Add(tid)) throw Error(f + ".id", $"duplicate trigger id '{tid}'");
-                var cond = ReadCondition(dto.Condition ?? throw Error(f + ".condition", "is required"), f + ".condition", rules, knownTags);
+                var cond = ReadCondition(dto.Condition ?? throw Error(f + ".condition", "is required"), f + ".condition", rules, knownTags, map);
                 if (dto.Actions is null || dto.Actions.Length == 0)
                     throw Error(f + ".actions", "at least one action is required");
 
@@ -281,7 +287,7 @@ public sealed class MissionDefinition
         return new MissionDefinition(root, source, rules, map);
     }
 
-    private MissionCondition ReadCondition(ConditionDto dto, string field, RulesDatabase rules, HashSet<string> knownTags)
+    private MissionCondition ReadCondition(ConditionDto dto, string field, RulesDatabase rules, HashSet<string> knownTags, MapDefinition? map)
     {
         MissionConditionKind kind = dto.Type switch
         {
@@ -300,18 +306,16 @@ public sealed class MissionDefinition
                 return new MissionCondition(kind, AtTick: dto.AtTick.Value);
 
             case MissionConditionKind.BuildingBuilt:
-                if (dto.PlayerId is null || dto.PlayerId <= 0)
-                    throw Error(field + ".playerId", "must be positive");
+                int owner = RequirePlayer(dto.PlayerId ?? 0, field + ".playerId", map);
                 string bDef = RequireText(dto.DefId, Id, field + ".defId");
                 if (!rules.TryGetBuilding(bDef, out _))
                     throw Error(field + ".defId", $"unknown building '{bDef}'");
                 int bCount = dto.Count ?? 1;
                 if (bCount <= 0) throw Error(field + ".count", "must be positive");
-                return new MissionCondition(kind, PlayerId: dto.PlayerId.Value, DefId: bDef, Count: bCount, RequireAlive: dto.RequireAlive ?? false);
+                return new MissionCondition(kind, PlayerId: owner, DefId: bDef, Count: bCount, RequireAlive: dto.RequireAlive ?? false);
 
             case MissionConditionKind.UnitsLeft:
-                if (dto.PlayerId is null || dto.PlayerId <= 0)
-                    throw Error(field + ".playerId", "must be positive");
+                int unitOwner = RequirePlayer(dto.PlayerId ?? 0, field + ".playerId", map);
                 string? uDef = string.IsNullOrWhiteSpace(dto.DefId) ? null : dto.DefId.Trim();
                 if (uDef is not null && !rules.TryGetUnit(uDef, out _))
                     throw Error(field + ".defId", $"unknown unit '{uDef}'");
@@ -323,7 +327,7 @@ public sealed class MissionDefinition
                     throw Error(field, "minCount cannot exceed maxCount");
                 return new MissionCondition(
                     kind,
-                    PlayerId: dto.PlayerId.Value,
+                    PlayerId: unitOwner,
                     DefId: uDef,
                     MinCount: dto.MinCount,
                     MaxCount: dto.MaxCount,
@@ -349,7 +353,7 @@ public sealed class MissionDefinition
             _ => throw Error(field + ".type", "must be 'spawn_wave' or 'grant_credits'")
         };
 
-        if (dto.PlayerId <= 0) throw Error(field + ".playerId", "must be positive");
+        RequirePlayer(dto.PlayerId, field + ".playerId", map);
 
         if (kind == MissionActionKind.GrantCredits)
         {
@@ -375,6 +379,16 @@ public sealed class MissionDefinition
         }
 
         return new MissionTriggerAction(kind, dto.PlayerId, spawnTile, attackMoveTile, waveUnits.AsReadOnly());
+    }
+
+    /// <summary>Every player a mission names must have a start on its map, or the match would stop halfway.</summary>
+    private int RequirePlayer(int playerId, string field, MapDefinition? map)
+    {
+        if (playerId <= 0) throw Error(field, "must be positive");
+        if (map is not null && !map.Starts.Any(start => start.PlayerId == playerId))
+            throw Error(field, $"player {playerId} has no start on map '{map.Id}'");
+        _players.Add(playerId);
+        return playerId;
     }
 
     private Int2 ReadTile(int[]? values, string field, MapDefinition? map)
