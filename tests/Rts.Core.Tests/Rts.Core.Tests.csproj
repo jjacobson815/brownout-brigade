@@ -24,6 +24,7 @@
 
   <ItemGroup>
     <None Include="..\..\data\maps\**\*.json" Link="data\maps\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Fixtures\**\*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\data\rules.json" Link="data\rules.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

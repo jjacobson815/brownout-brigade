@@ -13,6 +13,12 @@ public sealed class CommandQueue
 
     public int Count => _pending.Count;
 
+    /// <summary>
+    /// Runs commands in plain arrival order across all players, as the game did before replay format 2.
+    /// Only playback of older replays sets this; live matches must leave it off to stay in step.
+    /// </summary>
+    public bool KeepsArrivalOrder { get; set; }
+
     public void Enqueue(ISimCommand command)
     {
         ArgumentNullException.ThrowIfNull(command);
@@ -27,7 +33,7 @@ public sealed class CommandQueue
             return;
         }
 
-        if (_pending.Count > 1)
+        if (_pending.Count > 1 && !KeepsArrivalOrder)
         {
             _pending.Sort(static (a, b) =>
             {

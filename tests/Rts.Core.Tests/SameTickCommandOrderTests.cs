@@ -1,5 +1,6 @@
 using Rts.Core.AI;
 using Rts.Core.Math;
+using Rts.Core.Replay;
 using Rts.Core.Rules;
 using Rts.Core.Simulation;
 using Rts.Core.World;
@@ -16,14 +17,7 @@ public sealed class SameTickCommandOrderTests
     private static SimWorld CreateBuildRaceWorld(RulesDatabase rules, ulong seed)
     {
         var world = new SimWorld(rules, seed: seed, mapWidth: 48, mapHeight: 48, 1, 2);
-        // Place both ConYards within build radius of the shared contested tile (20, 20), with barracks so pillbox is unlocked.
-        world.SpawnBuildingDirect(1, "conyard", new Int2(14, 18));
-        world.SpawnBuildingDirect(1, "power_plant", new Int2(11, 18));
-        world.SpawnBuildingDirect(1, "barracks", new Int2(11, 21));
-
-        world.SpawnBuildingDirect(2, "conyard", new Int2(23, 18));
-        world.SpawnBuildingDirect(2, "power_plant", new Int2(27, 18));
-        world.SpawnBuildingDirect(2, "barracks", new Int2(27, 21));
+        SpawnBuildRaceBases(world);
 
         // Build a ready pillbox for both players so both can contest (20, 20) on the exact same tick.
         world.EnqueueCommand(new QueueBuildCommand(1, "pillbox"));
@@ -34,6 +28,18 @@ public sealed class SameTickCommandOrderTests
         Assert.True(world.GetPlayer(1).GetQueue(ProductionTab.Defenses).Active?.IsReady == true);
         Assert.True(world.GetPlayer(2).GetQueue(ProductionTab.Defenses).Active?.IsReady == true);
         return world;
+    }
+
+    private static void SpawnBuildRaceBases(SimWorld world)
+    {
+        // Place both ConYards within build radius of the shared contested tile (20, 20), with barracks so pillbox is unlocked.
+        world.SpawnBuildingDirect(1, "conyard", new Int2(14, 18));
+        world.SpawnBuildingDirect(1, "power_plant", new Int2(11, 18));
+        world.SpawnBuildingDirect(1, "barracks", new Int2(11, 21));
+
+        world.SpawnBuildingDirect(2, "conyard", new Int2(23, 18));
+        world.SpawnBuildingDirect(2, "power_plant", new Int2(27, 18));
+        world.SpawnBuildingDirect(2, "barracks", new Int2(27, 21));
     }
 
     [Fact]
@@ -200,6 +206,97 @@ public sealed class SameTickCommandOrderTests
 
         Assert.Equal(world1.Match.Phase, world2.Match.Phase);
         Assert.Equal(world1.Match.WinnerPlayerId, world2.Match.WinnerPlayerId);
+    }
+
+    /// <summary>
+    /// The fixture was recorded with the last version that ran commands in arrival order (commit 2cd2485), where
+    /// Player 2's order for the contested tile arrived first. It has its own copy of that version's rules, so changing
+    /// unit costs does not touch it.
+    /// </summary>
+    [Fact]
+    public void OlderReplay_StillPlaysInRecordedOrder()
+    {
+        string fixtures = Path.Combine(AppContext.BaseDirectory, "Fixtures");
+        RulesDatabase rules = RulesDatabase.LoadFromFile(Path.Combine(fixtures, "replay-v1-rules.json"));
+        ReplayData replay = ReplayData.LoadFromFile(Path.Combine(fixtures, "replay-v1.json"));
+        Assert.Equal(1, replay.FormatVersion);
+
+        SimWorld world = CreateReplayWorld(rules);
+        var recorder = ReplayRecorder.ForWorld(world, replay.Seed, replay.MapId, checkpointIntervalTicks: 20);
+        var player = new ReplayPlayer(replay, rules);
+        player.ValidateWorld(world);
+        while (world.CurrentTick < replay.TotalTicks)
+        {
+            player.EnqueueCommandsForCurrentTick(world);
+            recorder.CaptureAndStep(world);
+        }
+
+        Assert.Equal(replay.Checkpoints, recorder.Build(world).Checkpoints);
+        Assert.Equal(2, Assert.Single(world.Buildings, b => b.DefId == "pillbox").OwnerId);
+
+        // A copy recorded during playback keeps the old order too, and playing the replay by itself agrees.
+        ReplayData copy = ReplayData.FromJson(recorder.Build(world).ToJson());
+        Assert.Equal(1, copy.FormatVersion);
+        Assert.True(new ReplayPlayer(copy, rules).PlayToEnd(CreateReplayWorld(rules)).IsMatch);
+        Assert.True(new ReplayPlayer(replay, rules).PlayToEnd(CreateReplayWorld(rules)).IsMatch);
+        Assert.False(DesyncFinder.Find(replay, rules, () => CreateReplayWorld(rules), () => CreateReplayWorld(rules)).IsDesynced);
+    }
+
+    [Fact]
+    public void NewReplay_RecordsAndPlaysInPlayerOrder()
+    {
+        RulesDatabase rules = TestRules.Load();
+        ReplayData replay = ReplayData.FromJson(RecordContest(rules).ToJson());
+        Assert.Equal(2, replay.FormatVersion);
+        Assert.Equal([1, 2], replay.TickCommands[^1].Commands.Select(c => c.PlayerId));
+
+        SimWorld world = CreateReplayWorld(rules);
+        Assert.True(new ReplayPlayer(replay, rules).PlayToEnd(world).IsMatch);
+        Assert.Equal(1, Assert.Single(world.Buildings, b => b.DefId == "pillbox").OwnerId);
+
+        // A world that played an older replay before goes back to player order.
+        SimWorld reused = CreateReplayWorld(rules);
+        reused.CommandQueue.KeepsArrivalOrder = true;
+        Assert.True(new ReplayPlayer(replay, rules).PlayToEnd(reused).IsMatch);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    public void UnknownReplayVersions_AreRejected(int version)
+    {
+        string json = RecordContest(TestRules.Load()).ToJson().Replace("\"formatVersion\":2", $"\"formatVersion\":{version}");
+        Assert.Throws<ReplayValidationException>(() => ReplayData.FromJson(json));
+    }
+
+    private static SimWorld CreateReplayWorld(RulesDatabase rules)
+    {
+        var world = new SimWorld(rules, seed: 501, mapWidth: 48, mapHeight: 48, 1, 2);
+        SpawnBuildRaceBases(world);
+        return world;
+    }
+
+    /// <summary>Both players order a pillbox on the same tile in the same tick, and Player 2's order arrives first.</summary>
+    private static ReplayData RecordContest(RulesDatabase rules)
+    {
+        SimWorld world = CreateReplayWorld(rules);
+        var recorder = ReplayRecorder.ForWorld(world, 501, "contest", checkpointIntervalTicks: 20);
+        int placeTick = rules.GetBuilding("pillbox").BuildTicks + 5;
+        for (int t = 0; t < placeTick + 60; t++)
+        {
+            if (t == 0)
+            {
+                world.EnqueueCommand(new QueueBuildCommand(2, "pillbox"));
+                world.EnqueueCommand(new QueueBuildCommand(1, "pillbox"));
+            }
+            else if (t == placeTick)
+            {
+                world.EnqueueCommand(new PlaceBuildingCommand(2, "pillbox", new Int2(20, 20)));
+                world.EnqueueCommand(new PlaceBuildingCommand(1, "pillbox", new Int2(20, 20)));
+            }
+            recorder.CaptureAndStep(world);
+        }
+        return recorder.Build(world);
     }
 
     private static SimWorld CreateCombatWorld(RulesDatabase rules, ulong seed)

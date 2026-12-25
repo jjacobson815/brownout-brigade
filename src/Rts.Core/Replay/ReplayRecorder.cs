@@ -23,6 +23,7 @@ public sealed class ReplayRecorder
 
     private int _maxTickRecorded;
     private bool _initialCheckpointRecorded;
+    private int _formatVersion = ReplayData.CurrentFormatVersion;
 
     public int CheckpointIntervalTicks => _checkpointIntervalTicks;
 
@@ -93,7 +94,7 @@ public sealed class ReplayRecorder
 
     /// <summary>
     /// Captures all pending commands queued on <paramref name="world"/> for <see cref="SimWorld.CurrentTick"/>,
-    /// preserves their exact FIFO execution order, steps the simulation by one tick, and records a checkpoint
+    /// preserves their exact execution order, steps the simulation by one tick, and records a checkpoint
     /// when aligned with <see cref="CheckpointIntervalTicks"/>.
     /// </summary>
     public void CaptureAndStep(SimWorld world)
@@ -106,6 +107,11 @@ public sealed class ReplayRecorder
         }
 
         int commandTick = world.CurrentTick;
+        if (world.CommandQueue.KeepsArrivalOrder)
+        {
+            // The world is playing an older replay, so what is recorded from it needs that replay's command order too.
+            _formatVersion = ReplayData.OldestFormatVersion;
+        }
         if (world.CommandQueue.Count > 0)
         {
             _scratchCommands.Clear();
@@ -204,7 +210,7 @@ public sealed class ReplayRecorder
         }
 
         return new ReplayData(
-            ReplayData.CurrentFormatVersion,
+            _formatVersion,
             _seed,
             _rulesHash,
             _mapId,

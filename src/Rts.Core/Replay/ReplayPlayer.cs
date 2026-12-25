@@ -107,11 +107,13 @@ public sealed class ReplayPlayer
     }
 
     /// <summary>
-    /// Enqueues all recorded commands for <see cref="SimWorld.CurrentTick"/> without stepping.
+    /// Enqueues all recorded commands for <see cref="SimWorld.CurrentTick"/> without stepping, and has the world run
+    /// them in the order that the replay's format version used.
     /// </summary>
     public void EnqueueCommandsForCurrentTick(SimWorld world)
     {
         ArgumentNullException.ThrowIfNull(world);
+        world.CommandQueue.KeepsArrivalOrder = _replay.KeepsArrivalOrder;
         if (_commandsByTick.TryGetValue(world.CurrentTick, out var commands))
         {
             for (int i = 0; i < commands.Count; i++)

@@ -43,7 +43,17 @@ public sealed record ReplayData(
     IReadOnlyList<ReplayTickCommands> TickCommands,
     IReadOnlyList<ReplayCheckpoint> Checkpoints)
 {
-    public const int CurrentFormatVersion = 1;
+    /// <summary>
+    /// Version 2 runs commands of the same tick in player order. Version 1 ran them in the order they were recorded,
+    /// and its replays still play that way.
+    /// </summary>
+    public const int CurrentFormatVersion = 2;
+
+    /// <summary>Oldest version that can still be read and played.</summary>
+    public const int OldestFormatVersion = 1;
+
+    /// <summary>Whether commands of the same tick run in recorded order instead of player order.</summary>
+    public bool KeepsArrivalOrder => FormatVersion < 2;
 
     private static readonly JsonSerializerOptions CompactJsonOptions = new()
     {
@@ -123,11 +133,7 @@ public sealed record ReplayData(
             throw new ReplayValidationException("Replay JSON deserialized to null.");
         }
 
-        if (dto.FormatVersion != CurrentFormatVersion)
-        {
-            throw new ReplayValidationException(
-                $"Unsupported replay format version {dto.FormatVersion} (expected {CurrentFormatVersion}).");
-        }
+        ValidateFormatVersion(dto.FormatVersion);
 
         if (string.IsNullOrWhiteSpace(dto.Seed) ||
             !ulong.TryParse(dto.Seed, NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong seed))
@@ -260,13 +266,18 @@ public sealed record ReplayData(
         File.WriteAllText(path, ToJson(indented));
     }
 
-    private static void ValidateStructure(ReplayData replay)
+    private static void ValidateFormatVersion(int version)
     {
-        if (replay.FormatVersion != CurrentFormatVersion)
+        if (version is < OldestFormatVersion or > CurrentFormatVersion)
         {
             throw new ReplayValidationException(
-                $"Unsupported replay format version {replay.FormatVersion} (expected {CurrentFormatVersion}).");
+                $"Unsupported replay format version {version} (expected {OldestFormatVersion} to {CurrentFormatVersion}).");
         }
+    }
+
+    private static void ValidateStructure(ReplayData replay)
+    {
+        ValidateFormatVersion(replay.FormatVersion);
         if (string.IsNullOrWhiteSpace(replay.RulesHash))
         {
             throw new ReplayValidationException("Replay rulesHash cannot be empty.");
