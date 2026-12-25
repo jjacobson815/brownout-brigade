@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: ["**"]
+    # Feature branches are tested by pull_request, not a second push run.
+    branches: [master]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
@@ -11,8 +12,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  # Do not cancel master or tag validation; only superseded PR revisions.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   GODOT_VERSION: 4.7.2
@@ -35,9 +37,16 @@ jobs:
         with:
           dotnet-version: 8.0.x
       - name: Build everything (warnings are errors)
-        run: dotnet build BrownoutBrigade.sln
-      - name: Run the simulation tests
-        run: dotnet test tests/Rts.Core.Tests/Rts.Core.Tests.csproj --no-build
+        run: dotnet build BrownoutBrigade.sln -c Release
+      - name: Run every simulation test in Release
+        run: dotnet test tests/Rts.Core.Tests/Rts.Core.Tests.csproj -c Release --no-build --no-restore --logger "trx;LogFileName=simulation.trx" --results-directory "${{ runner.temp }}/simulation-results"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: simulation-test-results-${{ matrix.os }}
+          path: ${{ runner.temp }}/simulation-results/*.trx
+          if-no-files-found: warn
+          retention-days: 7
 
   package:
     name: Package the game
