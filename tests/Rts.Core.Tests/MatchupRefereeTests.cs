@@ -1,3 +1,4 @@
+using Rts.Core.Replay;
 using Rts.Core.Rules;
 using Xunit;
 using Xunit.Abstractions;
@@ -29,14 +30,14 @@ public sealed class MatchupRefereeTests
     }
 
     [Fact]
-    public void StockRules_AllUnitPairs_SwappedEqualCost_PrintsTableAndIsDeterministic()
+    public void CurrentRules_AllUnitPairs_SwappedEqualCost_PrintsTableAndIsDeterministic()
     {
         RulesDatabase stock = TestRules.Load();
 
         IReadOnlyList<PairSummary> run1 = MatchupReferee.RunAllPairs(stock, seed: 42);
         IReadOnlyList<PairSummary> run2 = MatchupReferee.RunAllPairs(stock, seed: 42);
 
-        string table = MatchupReferee.FormatTable("STOCK rules.json (4ab8dbf) — Equal-Cost Swapped Unit Matchups", run1);
+        string table = MatchupReferee.FormatTable("CURRENT rules.json — Equal-Cost Swapped Unit Matchups", run1);
         _output.WriteLine(table);
 
         // 6 units -> 6 * 7 / 2 = 21 unordered pairs (42 swapped bouts).
@@ -76,9 +77,9 @@ public sealed class MatchupRefereeTests
         RulesDatabase stockAfter = TestRules.Load();
 
         // Confirm disk rules.json was untouched.
-        Assert.Equal(stockBefore.GetUnit("infantry").Cost, stockAfter.GetUnit("infantry").Cost);
-        Assert.Equal(200, stockAfter.GetUnit("infantry").Cost);
-        Assert.Equal(700, stockAfter.GetUnit("light_tank").Cost);
+        Assert.Equal(RulesHasher.ComputeHexHash(stockBefore), RulesHasher.ComputeHexHash(stockAfter));
+        Assert.Equal(325, stockAfter.GetUnit("infantry").Cost);
+        Assert.Equal(600, stockAfter.GetUnit("light_tank").Cost);
 
         // Confirm C5 tuning values were loaded into the in-memory copy.
         Assert.Equal(250, tuned.GetUnit("infantry").Cost);

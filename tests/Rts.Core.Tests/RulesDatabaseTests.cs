@@ -32,7 +32,7 @@ public sealed class RulesDatabaseTests
         Assert.Equal(new Rts.Core.Math.Int2(1, 2), refinery.DockOffset);
 
         var tank = db.GetUnit("light_tank");
-        Assert.Equal(700, tank.Cost);
+        Assert.Equal(600, tank.Cost);
         Assert.Equal(110, tank.SpeedMilliPerTick);
         Assert.Equal(380, tank.RadiusMilli);
         Assert.Equal(5000, tank.AttackRangeMilli);

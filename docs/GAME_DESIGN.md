@@ -37,9 +37,9 @@ The prototype already implements a working end-to-end economy, production, harve
 | Building | `flak_turret` | Flak Turret | 700 | 100 | 400 | 1x1 | -25 | `barracks` | Defense tab; anti-air only; range `8000m`, `26` `flak`, `10`-tick reload; offline in low power |
 | Building | `airfield` | Airfield | 1200 | 160 | 800 | 5x3 | -40 | `refinery` | Produces `aircraft`; 4 pads, one jet each |
 | Unit | `harvester` | Ore Miner | 1400 | 160 | 600 | 75 m/tick, r=420 | — | `refinery` | Carry `1000`, unload `40` ticks |
-| Unit | `light_tank` | Lancer Tank | 700 | 100 | 300 | 110 m/tick, r=380 | — | `war_factory` | Range `5000m` (5 tiles), `44` `ap_shell`, `30`-tick reload; turret |
+| Unit | `light_tank` | Lancer Tank | 600 | 100 | 300 | 110 m/tick, r=380 | — | `war_factory` | Range `5000m` (5 tiles), `44` `ap_shell`, `30`-tick reload; turret |
 | Unit | `heavy_tank` | Mauler Tank | 900 | 130 | 450 | 85 m/tick, r=420 | — | `war_factory` | Heavy armor; range `5500m`, `70` `ap_shell`, `40`-tick reload; slower turret |
-| Unit | `infantry` | Rifle Infantry | 200 | 50 | 125 | 60 m/tick, r=200 | — | `barracks` | Range `4000m`, `15` `small_arms`, `15`-tick reload |
+| Unit | `infantry` | Rifle Infantry | 325 | 50 | 125 | 60 m/tick, r=200 | — | `barracks` | Range `4000m`, `15` `small_arms`, `15`-tick reload |
 | Unit | `rocket_infantry` | Rocket Infantry | 300 | 70 | 100 | 50 m/tick, r=200 | — | `barracks` | Range `5500m`, `40` `rocket`, `50`-tick reload; hits ground and air |
 | Unit | `bomber` | Vulture Bomber | 1200 | 180 | 240 | 300 m/tick, flies | — | `airfield` | 4 bombs: `130` `bomb` each, `1700m` blast radius, `35%` at the edge; `40` ticks to rearm each |
 

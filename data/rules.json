@@ -181,7 +181,7 @@
     "light_tank": {
       "displayName": "Lancer Tank",
       "category": "vehicle",
-      "cost": 700,
+      "cost": 600,
       "buildTicks": 100,
       "maxHp": 300,
       "armorType": "light",
@@ -215,7 +215,7 @@
     "infantry": {
       "displayName": "Rifle Infantry",
       "category": "infantry",
-      "cost": 200,
+      "cost": 325,
       "buildTicks": 50,
       "maxHp": 125,
       "armorType": "infantry",

@@ -30,7 +30,7 @@ public sealed class BarracksAndDefenseTests
         world.Run(50 + 70);
 
         Assert.Equal(["infantry", "rocket_infantry"], world.Units.Select(u => u.DefId));
-        Assert.Equal(500, before - player.Credits);
+        Assert.Equal(world.Rules.GetUnit("infantry").Cost + world.Rules.GetUnit("rocket_infantry").Cost, before - player.Credits);
     }
 
     [Fact]
@@ -55,7 +55,7 @@ public sealed class BarracksAndDefenseTests
         world.Run(90);
         Assert.Null(player.InfantryQueue.Active);
         Assert.Equal("light_tank", Assert.Single(world.Units).DefId);
-        Assert.Equal(5000 - 700, player.Credits);
+        Assert.Equal(5000 - world.Rules.GetUnit("light_tank").Cost, player.Credits);
     }
 
     [Theory]

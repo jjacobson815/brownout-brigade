@@ -152,7 +152,7 @@ public sealed class PowerAndProductionTests
 
         Assert.Equal(400, player.Credits);
 
-        // Now add nearby ore patch so the Harvester gathers 1,000 credits, and queue a 700-credit Light Tank.
+        // Now add nearby ore patch so the Harvester gathers 1,000 credits, and queue a 600-credit Light Tank.
         for (int y = 14; y <= 16; y++)
         {
             for (int x = 19; x <= 21; x++)
