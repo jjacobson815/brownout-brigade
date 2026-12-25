@@ -1,0 +1,66 @@
+name: D105 packaged newcomer diagnostic (never merge)
+on:
+  push:
+    branches: [dot/d105-road102-newcomer-diagnostic]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  newcomer:
+    name: Screen-only novice ${{ matrix.mission }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mission: first_shift
+            label: "Mission 1: First Shift"
+          - mission: blackout_watch
+            label: "Mission 2: Blackout Watch"
+          - mission: substation_strike
+            label: "Mission 3: Substation Strike"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Assert exact source and approved package identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "e7793aaef31a3574a36000f945011e2033a983a6"
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/d105-newcomer-diagnostic.yml tools/d105-newcomer-diagnostic.py)"
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/51792032427 --jq .head_sha)" = "e7793aaef31a3574a36000f945011e2033a983a6"
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/artifacts/17851536932 --jq .digest)" = "sha256:f8d228d7a5f229110796c29afda8dd6493b031c7b9dadca4beae21a072619aec"
+      - uses: actions/download-artifact@v8
+        with:
+          name: BrownoutBrigade
+          run-id: 51792032427
+          github-token: ${{ github.token }}
+          path: package
+      - name: Prepare ephemeral screen drivers (no game build)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xdotool tesseract-ocr python3-pil
+          mkdir -p "$RUNNER_TEMP/game" "$RUNNER_TEMP/d105-results" "$RUNNER_TEMP/d105-data" "$RUNNER_TEMP/d105-config"
+          unzip -q package/BrownoutBrigade-linux-x64.zip -d "$RUNNER_TEMP/game"
+          chmod +x "$RUNNER_TEMP/game/BrownoutBrigade.x86_64"
+          sha256sum package/BrownoutBrigade-linux-x64.zip "$RUNNER_TEMP/game/BrownoutBrigade.x86_64" "$RUNNER_TEMP/game/BrownoutBrigade.pck" | tee "$RUNNER_TEMP/d105-results/package-sha256.txt"
+      - name: Play via screenshots and printed UI instructions
+        env:
+          MISSION: ${{ matrix.mission }}
+          LABEL: ${{ matrix.label }}
+          LIBGL_ALWAYS_SOFTWARE: 1
+        run: |
+          set -euo pipefail
+          export XDG_DATA_HOME="$RUNNER_TEMP/d105-data" XDG_CONFIG_HOME="$RUNNER_TEMP/d105-config"
+          timeout 780 xvfb-run -a -s "-screen 0 1280x720x24" /usr/bin/python3 tools/d105-newcomer-diagnostic.py "$RUNNER_TEMP/game/BrownoutBrigade.x86_64" "$MISSION" "$LABEL" "$RUNNER_TEMP/d105-results" 2>&1 | tee "$RUNNER_TEMP/d105-results/runner.log"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: D105-newcomer-${{ matrix.mission }}
+          path: ${{ runner.temp }}/d105-results
+          if-no-files-found: warn
+          retention-days: 7
