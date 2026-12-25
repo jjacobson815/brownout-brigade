@@ -1,0 +1,74 @@
+name: D101 rendered teardown regression
+on:
+  push:
+    branches: [dot/d101-render-diagnostic]
+permissions:
+  contents: read
+env:
+  GODOT_VERSION: 4.7.2
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+jobs:
+  rendered:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - name: Assert exact reviewed source
+        run: |
+          test "$(git rev-parse HEAD^)" = "eb97c49ed6a44c15471dcd5e6a37cefc728524db"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/d101-render-diagnostic.yml"
+      - name: Restore cached Godot
+        id: godot-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/godot
+            ~/.local/share/godot/export_templates
+          key: godot-mono-${{ env.GODOT_VERSION }}-x86_64
+      - name: Download and verify editor if needed
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          base="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable"
+          editor="Godot_v${GODOT_VERSION}-stable_mono_linux_x86_64.zip"
+          work="$(mktemp -d)"
+          cd "$work"
+          curl -fsSL --retry 3 -O "$base/$editor"
+          curl -fsSL --retry 3 -O "$base/SHA512-SUMS.txt"
+          grep -F "$editor" SHA512-SUMS.txt | sha512sum --check --strict
+          mkdir -p ~/godot
+          unzip -q "$editor" -d ~/godot
+      - name: Actual rendered game and fixture teardown
+        run: |
+          set -euo pipefail
+          godot="$(ls ~/godot/*/Godot_v*_linux.x86_64)"
+          dotnet build src/Rts.Godot/Rts.Godot.csproj
+          "$godot" --headless --path src/Rts.Godot --import
+          mkdir -p "$RUNNER_TEMP/d101-evidence" "$RUNNER_TEMP/d101-isolated"
+          export XDG_DATA_HOME="$RUNNER_TEMP/d101-isolated"
+          export BB_D95_SCREENSHOTS="$RUNNER_TEMP/d101-evidence/screenshots"
+          for mode in game fixture; do
+            args=()
+            if [ "$mode" = fixture ]; then args=(--fixture --capture); fi
+            timeout 180 xvfb-run -a -s "-screen 0 1280x720x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 --verbose res://Tests/MissionLifecycleSmoke.tscn -- "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/d101-evidence/$mode.log"
+            grep -F "D101 20 cycles complete mode=$mode" "$RUNNER_TEMP/d101-evidence/$mode.log"
+            test "$(grep -c "D101 $mode cycle=" "$RUNNER_TEMP/d101-evidence/$mode.log")" -eq 20
+            if grep -E '^(SCRIPT |USER )?ERROR|ObjectDB instances were leaked|Leaked instance:' "$RUNNER_TEMP/d101-evidence/$mode.log"; then exit 1; fi
+          done
+          timeout 180 xvfb-run -a -s "-screen 0 1280x720x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 --verbose res://Tests/MissionLossSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/d101-evidence/d95.log"
+          grep -F "D95 mission loss smoke: 15 passed, 0 failed" "$RUNNER_TEMP/d101-evidence/d95.log"
+          test "$(find "$BB_D95_SCREENSHOTS" -name '*.png' | wc -l)" -eq 15
+          if grep -E '^(SCRIPT |USER )?ERROR|ObjectDB instances were leaked|Leaked instance:' "$RUNNER_TEMP/d101-evidence/d95.log"; then exit 1; fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: D101-rendered-teardown
+          path: ${{ runner.temp }}/d101-evidence
+          if-no-files-found: error
+          retention-days: 7
