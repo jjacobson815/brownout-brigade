@@ -1,0 +1,283 @@
+{
+  "sim": {
+    "tickRateHz": 20,
+    "milliPerTile": 1000,
+    "startingCredits": 5000,
+    "lowPowerBuildSpeedPct": 50,
+    "buildRadiusTiles": 6,
+    "extraProducerSpeedBonusPct": 25,
+    "maxProducerSpeedBonusPct": 100
+  },
+  "ore": {
+    "maxAmountPerTile": 1000,
+    "creditsPerUnit": 1,
+    "harvestRatePerTick": 25
+  },
+  "base": {
+    "sellRefundPct": 50,
+    "repairCostPct": 30,
+    "repairHpPerTick": 2
+  },
+  "match": {
+    // "all_buildings": a player is out once their last building is gone (remaining units are removed).
+    // "all_buildings_and_units": a player is out only when they own nothing at all.
+    "defeatCondition": "all_buildings"
+  },
+  "armorTypes": ["infantry", "light", "heavy", "structure", "aircraft"],
+  "warheads": {
+    // Percentage of base damage dealt to each armor type. Every armor type must be listed.
+    "small_arms": { "infantry": 100, "light": 40, "heavy": 20, "structure": 25, "aircraft": 60 },
+    "ap_shell": { "infantry": 40, "light": 100, "heavy": 85, "structure": 60, "aircraft": 100 },
+    "rocket": { "infantry": 25, "light": 120, "heavy": 110, "structure": 75, "aircraft": 120 },
+    "flak": { "infantry": 0, "light": 0, "heavy": 0, "structure": 0, "aircraft": 100 },
+    "bomb": { "infantry": 100, "light": 100, "heavy": 80, "structure": 60, "aircraft": 100 }
+  },
+  "buildings": {
+    "conyard": {
+      "displayName": "Construction Yard",
+      "cost": 2500,
+      "buildTicks": 200,
+      "maxHp": 1000,
+      "armorType": "structure",
+      "footprint": [3, 3],
+      "power": 0,
+      "sightRangeTiles": 8,
+      "providesBuildRadius": true,
+      "prerequisites": []
+    },
+    "power_plant": {
+      "displayName": "Power Plant",
+      "cost": 600,
+      "buildTicks": 100,
+      "maxHp": 500,
+      "armorType": "structure",
+      "footprint": [2, 2],
+      "power": 100,
+      "sightRangeTiles": 5,
+      "prerequisites": ["conyard"]
+    },
+    "refinery": {
+      "displayName": "Ore Refinery",
+      "cost": 2000,
+      "buildTicks": 180,
+      "maxHp": 900,
+      "armorType": "structure",
+      "footprint": [3, 2],
+      "power": -50,
+      "sightRangeTiles": 6,
+      "spawnsUnitOnPlace": "harvester",
+      "dockOffset": [1, 2],
+      "prerequisites": ["power_plant"]
+    },
+    "barracks": {
+      "displayName": "Barracks",
+      "cost": 500,
+      "buildTicks": 100,
+      "maxHp": 600,
+      "armorType": "structure",
+      "footprint": [2, 2],
+      "power": -10,
+      "sightRangeTiles": 6,
+      "producesCategory": "infantry",
+      "rallyOffset": [0, 2],
+      "prerequisites": ["power_plant"]
+    },
+    "war_factory": {
+      "displayName": "War Factory",
+      "cost": 2000,
+      "buildTicks": 180,
+      "maxHp": 1000,
+      "armorType": "structure",
+      "footprint": [3, 3],
+      "power": -50,
+      "sightRangeTiles": 6,
+      "producesCategory": "vehicle",
+      "rallyOffset": [1, 3],
+      "prerequisites": ["refinery"]
+    },
+    "pillbox": {
+      "displayName": "Pillbox",
+      "category": "defense",
+      "cost": 500,
+      "buildTicks": 80,
+      "maxHp": 400,
+      "armorType": "structure",
+      "footprint": [1, 1],
+      "power": 0,
+      "sightRangeTiles": 7,
+      "attackRangeMilli": 5000,
+      "attackDamage": 20,
+      "reloadTicks": 10,
+      "warhead": "small_arms",
+      "requiresPower": false,
+      "prerequisites": ["barracks"]
+    },
+    "airfield": {
+      "displayName": "Airfield",
+      "cost": 1200,
+      "buildTicks": 160,
+      "maxHp": 800,
+      "armorType": "structure",
+      "footprint": [5, 3],
+      "power": -40,
+      "sightRangeTiles": 7,
+      "producesCategory": "aircraft",
+      // One aircraft per pad, as offsets from the building's origin corner.
+      "padsMilli": [[700, 1950], [1900, 1950], [3100, 1950], [4300, 1950]],
+      "prerequisites": ["refinery"]
+    },
+    "gun_turret": {
+      "displayName": "Gun Turret",
+      "category": "defense",
+      "cost": 800,
+      "buildTicks": 120,
+      "maxHp": 450,
+      "armorType": "structure",
+      "footprint": [1, 1],
+      "power": -25,
+      "sightRangeTiles": 8,
+      "attackRangeMilli": 6500,
+      "attackDamage": 45,
+      "reloadTicks": 35,
+      "warhead": "ap_shell",
+      "requiresPower": true,
+      "prerequisites": ["barracks"]
+    },
+    "flak_turret": {
+      "displayName": "Flak Turret",
+      "category": "defense",
+      "cost": 700,
+      "buildTicks": 100,
+      "maxHp": 400,
+      "armorType": "structure",
+      "footprint": [1, 1],
+      "power": -25,
+      "sightRangeTiles": 9,
+      "attackRangeMilli": 8000,
+      "attackDamage": 26,
+      "reloadTicks": 10,
+      "warhead": "flak",
+      // "ground", "air" or both. Weapons without this only hit the ground.
+      "targets": ["air"],
+      "requiresPower": true,
+      "prerequisites": ["barracks"]
+    }
+  },
+  "units": {
+    "harvester": {
+      "displayName": "Ore Miner",
+      "category": "vehicle",
+      "cost": 1400,
+      "buildTicks": 160,
+      "maxHp": 600,
+      "armorType": "heavy",
+      "speedMilliPerTick": 75,
+      "radiusMilli": 420,
+      "sightRangeTiles": 6,
+      "carryCapacity": 1000,
+      "unloadTicks": 40,
+      "prerequisites": ["refinery"]
+    },
+    "light_tank": {
+      "displayName": "Lancer Tank",
+      "category": "vehicle",
+      "cost": 700,
+      "buildTicks": 100,
+      "maxHp": 300,
+      "armorType": "light",
+      "speedMilliPerTick": 110,
+      "radiusMilli": 380,
+      "sightRangeTiles": 7,
+      "attackRangeMilli": 5000,
+      "attackDamage": 44,
+      "reloadTicks": 30,
+      "warhead": "ap_shell",
+      "turretTurnRate": 300,
+      "prerequisites": ["war_factory"]
+    },
+    "heavy_tank": {
+      "displayName": "Mauler Tank",
+      "category": "vehicle",
+      "cost": 900,
+      "buildTicks": 130,
+      "maxHp": 450,
+      "armorType": "heavy",
+      "speedMilliPerTick": 85,
+      "radiusMilli": 420,
+      "sightRangeTiles": 7,
+      "attackRangeMilli": 5500,
+      "attackDamage": 70,
+      "reloadTicks": 40,
+      "warhead": "ap_shell",
+      "turretTurnRate": 200,
+      "prerequisites": ["war_factory"]
+    },
+    "infantry": {
+      "displayName": "Rifle Infantry",
+      "category": "infantry",
+      "cost": 200,
+      "buildTicks": 50,
+      "maxHp": 125,
+      "armorType": "infantry",
+      "speedMilliPerTick": 60,
+      "radiusMilli": 200,
+      "sightRangeTiles": 6,
+      "attackRangeMilli": 4000,
+      "attackDamage": 15,
+      "reloadTicks": 15,
+      "warhead": "small_arms",
+      "prerequisites": ["barracks"]
+    },
+    "rocket_infantry": {
+      "displayName": "Rocket Infantry",
+      "category": "infantry",
+      "cost": 300,
+      "buildTicks": 70,
+      "maxHp": 100,
+      "armorType": "infantry",
+      "speedMilliPerTick": 50,
+      "radiusMilli": 200,
+      "sightRangeTiles": 7,
+      "attackRangeMilli": 5500,
+      "attackDamage": 40,
+      "reloadTicks": 50,
+      "warhead": "rocket",
+      "targets": ["ground", "air"],
+      "prerequisites": ["barracks"]
+    },
+    "bomber": {
+      "displayName": "Vulture Bomber",
+      "category": "aircraft",
+      "cost": 1200,
+      "buildTicks": 180,
+      "maxHp": 240,
+      "armorType": "aircraft",
+      "speedMilliPerTick": 300,
+      "radiusMilli": 450,
+      "sightRangeTiles": 6,
+      "aircraft": {
+        "cruiseAltitudeMilli": 2600,
+        "climbMilliPerTick": 130,
+        "accelMilliPerTick": 15,
+        // How far the nose swings per 1000 forward each tick: 110 is about 6 degrees.
+        "turnRate": 110,
+        "maxAmmo": 4,
+        "rearmTicksPerBomb": 40,
+        // Gap between take-offs when several jets get the same order.
+        "takeoffIntervalTicks": 12,
+        // How long a jet can stay up without a pad to return to before it goes down.
+        "maxHomelessTicks": 600
+      },
+      "bomb": {
+        "damage": 130,
+        "warhead": "bomb",
+        "blastRadiusMilli": 1700,
+        "edgeDamagePct": 35,
+        "releaseIntervalTicks": 3,
+        "fallTicks": 14,
+        "throwMilli": 900
+      },
+      "prerequisites": ["airfield"]
+    }
+  }
+}

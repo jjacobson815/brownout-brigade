@@ -1,0 +1,91 @@
+{
+  "formatVersion": 1,
+  "seed": "501",
+  "rulesHash": "6FE578B50C789432",
+  "mapId": "contest",
+  "mapWidth": 48,
+  "mapHeight": 48,
+  "playerIds": [
+    1,
+    2
+  ],
+  "totalTicks": 145,
+  "tickCommands": [
+    {
+      "tick": 0,
+      "commands": [
+        {
+          "type": "queue_build",
+          "playerId": 2,
+          "defId": "pillbox"
+        },
+        {
+          "type": "queue_build",
+          "playerId": 1,
+          "defId": "pillbox"
+        }
+      ]
+    },
+    {
+      "tick": 85,
+      "commands": [
+        {
+          "type": "place_building",
+          "playerId": 2,
+          "defId": "pillbox",
+          "tile": {
+            "x": 20,
+            "y": 20
+          }
+        },
+        {
+          "type": "place_building",
+          "playerId": 1,
+          "defId": "pillbox",
+          "tile": {
+            "x": 20,
+            "y": 20
+          }
+        }
+      ]
+    }
+  ],
+  "checkpoints": [
+    {
+      "tick": 0,
+      "stateHash": "6DE154CE62E76944"
+    },
+    {
+      "tick": 20,
+      "stateHash": "B9E87D7B6AAAE0FE"
+    },
+    {
+      "tick": 40,
+      "stateHash": "A6991E2BD4D67BC2"
+    },
+    {
+      "tick": 60,
+      "stateHash": "E0FA034B666320AE"
+    },
+    {
+      "tick": 80,
+      "stateHash": "36DA855292E97D22"
+    },
+    {
+      "tick": 100,
+      "stateHash": "4F86E90D365E524C"
+    },
+    {
+      "tick": 120,
+      "stateHash": "1D3FB9ED37A91D08"
+    },
+    {
+      "tick": 140,
+      "stateHash": "C9214983DC2C8E74"
+    },
+    {
+      "tick": 145,
+      "stateHash": "B23DF99C56A3EB59"
+    }
+  ]
+}

@@ -93,7 +93,7 @@ public sealed class MissionSystemTests
         var maps = LoadMaps(rules);
         var missions = MissionCatalog.LoadFromDirectory(Path.Combine(ResolveDataDirectory(), "missions"), rules, maps);
 
-        Assert.Equal(6, missions.Length);
+        Assert.Equal(10, missions.Length);
         Assert.Equal("first_shift", missions[0].Id);
         Assert.Equal("blackout_watch", missions[1].Id);
         Assert.Equal("substation_strike", missions[2].Id);

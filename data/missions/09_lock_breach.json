@@ -1,0 +1,187 @@
+{
+  "id": "lock_breach",
+  "order": 9,
+  "name": "Mission 9: Lock Breach",
+  "summary": "Build a War Factory, breach the Three Locks canal line, and destroy both enemy canal substations and their Construction Yard.",
+  "briefing": "Three narrow canal locks split this sector in half, and enemy garrison troops have wired both flanks with powered defenses. Establish armor production on the north bank to punch through their concrete lock gates. Knock out both forward Power Plants and level the enemy Construction Yard to secure the crossing.",
+  "hint": "Hit the forward Power Plants first to brown out their Gun Turrets before pushing your main tank group across the center lock.",
+  "mapId": "three_locks",
+  "difficulty": "normal",
+  "enemyAiEnabled": true,
+  "useStandardMatchEnd": false,
+  "clearStartsForPlayers": [],
+  "startingCredits": {
+    "1": 5000,
+    "2": 4000
+  },
+  "tagExistingBuildings": [
+    {
+      "playerId": 1,
+      "defId": "conyard",
+      "tag": "player_conyard"
+    },
+    {
+      "playerId": 2,
+      "defId": "conyard",
+      "tag": "enemy_conyard"
+    }
+  ],
+  "initialPlacements": [
+    {
+      "kind": "building",
+      "playerId": 1,
+      "defId": "power_plant",
+      "tile": [
+        3,
+        6
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 1,
+      "defId": "barracks",
+      "tile": [
+        10,
+        6
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "infantry",
+      "tile": [
+        10,
+        10
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "infantry",
+      "tile": [
+        11,
+        10
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "light_tank",
+      "tile": [
+        12,
+        10
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "power_plant",
+      "tile": [
+        10,
+        36
+      ],
+      "tag": "west_lock_grid"
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "gun_turret",
+      "tile": [
+        10,
+        34
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "power_plant",
+      "tile": [
+        51,
+        36
+      ],
+      "tag": "east_lock_grid"
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "gun_turret",
+      "tile": [
+        52,
+        34
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "pillbox",
+      "tile": [
+        31,
+        35
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "pillbox",
+      "tile": [
+        32,
+        35
+      ]
+    }
+  ],
+  "goals": [
+    {
+      "id": "build_war_factory",
+      "description": "Construct a War Factory",
+      "role": "win",
+      "condition": {
+        "type": "building_built",
+        "playerId": 1,
+        "defId": "war_factory",
+        "count": 1
+      },
+      "showProgress": true
+    },
+    {
+      "id": "destroy_west_grid",
+      "description": "Destroy the western canal Power Plant",
+      "role": "win",
+      "condition": {
+        "type": "building_destroyed",
+        "buildingTag": "west_lock_grid"
+      },
+      "showProgress": false
+    },
+    {
+      "id": "destroy_east_grid",
+      "description": "Destroy the eastern canal Power Plant",
+      "role": "win",
+      "condition": {
+        "type": "building_destroyed",
+        "buildingTag": "east_lock_grid"
+      },
+      "showProgress": false
+    },
+    {
+      "id": "destroy_enemy_conyard",
+      "description": "Destroy the enemy Construction Yard",
+      "role": "win",
+      "condition": {
+        "type": "building_destroyed",
+        "buildingTag": "enemy_conyard"
+      },
+      "showProgress": false
+    },
+    {
+      "id": "keep_conyard",
+      "description": "Keep your Construction Yard standing",
+      "role": "fail",
+      "condition": {
+        "type": "building_destroyed",
+        "buildingTag": "player_conyard"
+      },
+      "showProgress": false
+    }
+  ],
+  "triggers": []
+}
