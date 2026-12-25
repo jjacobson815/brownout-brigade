@@ -1,0 +1,67 @@
+name: D95 mission loss rendered screenshots
+on:
+  push:
+    branches: [dot/d95-render-diagnostic]
+permissions:
+  contents: read
+env:
+  GODOT_VERSION: 4.7.2
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+jobs:
+  rendered:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - name: Assert exact reviewed source
+        run: |
+          test "$(git rev-parse HEAD^)" = "efaf7053dba790ffb20fe00d8055ff4066e7d1ea"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/d95-render-diagnostic.yml"
+      - name: Restore cached Godot
+        id: godot-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/godot
+            ~/.local/share/godot/export_templates
+          key: godot-mono-${{ env.GODOT_VERSION }}-x86_64
+      - name: Download and verify editor if needed
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          base="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable"
+          editor="Godot_v${GODOT_VERSION}-stable_mono_linux_x86_64.zip"
+          work="$(mktemp -d)"
+          cd "$work"
+          curl -fsSL --retry 3 -O "$base/$editor"
+          curl -fsSL --retry 3 -O "$base/SHA512-SUMS.txt"
+          grep -F "$editor" SHA512-SUMS.txt | sha512sum --check --strict
+          mkdir -p ~/godot
+          unzip -q "$editor" -d ~/godot
+      - name: Execute actual rendered mission fixtures
+        run: |
+          set -euo pipefail
+          godot="$(ls ~/godot/*/Godot_v*_linux.x86_64)"
+          dotnet build src/Rts.Godot/Rts.Godot.csproj
+          "$godot" --headless --path src/Rts.Godot --import
+          export BB_D95_SCREENSHOTS="$RUNNER_TEMP/bb-d95-1280x720"
+          mkdir -p "$BB_D95_SCREENSHOTS" "$RUNNER_TEMP/bb-d95-isolated"
+          XDG_DATA_HOME="$RUNNER_TEMP/bb-d95-isolated" timeout 900 xvfb-run -a -s "1280x720x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/MissionLossSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/bb-d95-rendered.log"
+          grep -F "D95 mission loss smoke: 15 passed, 0 failed" "$RUNNER_TEMP/bb-d95-rendered.log"
+          test "$(find "$BB_D95_SCREENSHOTS" -name '*.png' | wc -l)" -eq 15
+          if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/bb-d95-rendered.log"; then exit 1; fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: D95-mission-loss-rendered-1280x720
+          path: |
+            ${{ runner.temp }}/bb-d95-1280x720
+            ${{ runner.temp }}/bb-d95-rendered.log
+          if-no-files-found: error
+          retention-days: 14
