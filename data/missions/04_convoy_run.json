@@ -305,7 +305,7 @@
       "id": "choke_ambush",
       "condition": {
         "type": "time_reached",
-        "atTick": 900
+        "atTick": 200
       },
       "actions": [
         {
@@ -336,7 +336,7 @@
       "id": "northern_raiders",
       "condition": {
         "type": "time_reached",
-        "atTick": 1800
+        "atTick": 400
       },
       "actions": [
         {
