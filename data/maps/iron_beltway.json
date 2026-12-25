@@ -1,0 +1,137 @@
+{
+  "id": "iron_beltway",
+  "name": "Iron Beltway",
+  "description": "A high-speed outer ring highway wraps an inner industrial switchyard linked by four gated avenues.",
+  "width": 96,
+  "height": 96,
+  "starts": [
+    {
+      "playerId": 1,
+      "conyard": [
+        9,
+        30
+      ],
+      "conyardOrder": 0,
+      "placements": []
+    },
+    {
+      "playerId": 2,
+      "conyard": [
+        84,
+        63
+      ],
+      "conyardOrder": 0,
+      "placements": []
+    }
+  ],
+  "ore": [
+    {
+      "x": 18,
+      "y": 30,
+      "width": 5,
+      "height": 4,
+      "amount": 1000
+    },
+    {
+      "x": 73,
+      "y": 62,
+      "width": 5,
+      "height": 4,
+      "amount": 1000
+    },
+    {
+      "x": 16,
+      "y": 10,
+      "width": 5,
+      "height": 4,
+      "amount": 950
+    },
+    {
+      "x": 75,
+      "y": 82,
+      "width": 5,
+      "height": 4,
+      "amount": 950
+    },
+    {
+      "x": 42,
+      "y": 14,
+      "width": 5,
+      "height": 4,
+      "amount": 1000
+    },
+    {
+      "x": 49,
+      "y": 78,
+      "width": 5,
+      "height": 4,
+      "amount": 1000
+    },
+    {
+      "x": 42,
+      "y": 40,
+      "width": 4,
+      "height": 4,
+      "amount": 1000
+    },
+    {
+      "x": 50,
+      "y": 52,
+      "width": 4,
+      "height": 4,
+      "amount": 1000
+    }
+  ],
+  "blocked": [
+    {
+      "x": 28,
+      "y": 24,
+      "width": 14,
+      "height": 3
+    },
+    {
+      "x": 54,
+      "y": 69,
+      "width": 14,
+      "height": 3
+    },
+    {
+      "x": 28,
+      "y": 27,
+      "width": 3,
+      "height": 14
+    },
+    {
+      "x": 65,
+      "y": 55,
+      "width": 3,
+      "height": 14
+    }
+  ],
+  "opaque": [
+    {
+      "x": 36,
+      "y": 34,
+      "width": 4,
+      "height": 4
+    },
+    {
+      "x": 56,
+      "y": 58,
+      "width": 4,
+      "height": 4
+    },
+    {
+      "x": 22,
+      "y": 58,
+      "width": 4,
+      "height": 4
+    },
+    {
+      "x": 70,
+      "y": 34,
+      "width": 4,
+      "height": 4
+    }
+  ]
+}

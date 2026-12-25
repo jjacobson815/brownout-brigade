@@ -21,7 +21,8 @@ public sealed class SkirmishMapsTests
         { "ring_road", 64, 64, 100_800L },
         { "three_locks", 64, 64, 92_800L },
         { "relay_corridor", 96, 96, 222_000L },
-        { "twin_reservoirs", 96, 96, 212_000L }
+        { "twin_reservoirs", 96, 96, 212_000L },
+        { "iron_beltway", 96, 96, 150_000L }
     };
 
     [Theory]

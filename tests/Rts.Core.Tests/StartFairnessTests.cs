@@ -27,6 +27,7 @@ public sealed class StartFairnessTests(ITestOutputHelper output)
     [InlineData("three_locks")]
     [InlineData("relay_corridor")]
     [InlineData("twin_reservoirs")]
+    [InlineData("iron_beltway")]
     public void PairedStarts_AreDeterministic_AndFullBenchmarkIsFair(string mapId)
     {
         bool full = Environment.GetEnvironmentVariable("BB_FULL_START_FAIRNESS") == "1";
