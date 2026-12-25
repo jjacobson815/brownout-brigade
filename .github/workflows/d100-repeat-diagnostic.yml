@@ -1,0 +1,74 @@
+name: D100 exact CI timing repetitions
+on:
+  push:
+    branches: [dot/d100-repeat-diagnostic]
+permissions:
+  contents: read
+env:
+  GODOT_VERSION: 4.7.2
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+jobs:
+  round_2:
+    name: Round 2 test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - name: Assert exact candidate and diagnostic-only file
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD^)" = "269ff6eb8ac1a3979a7ec4511b81a16abeb2ac14"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/d100-repeat-diagnostic.yml"
+      - name: Build everything (warnings are errors)
+        run: dotnet build BrownoutBrigade.sln -c Release
+      - name: Run every simulation test in Release
+        run: dotnet test tests/Rts.Core.Tests/Rts.Core.Tests.csproj -c Release --no-build --no-restore --logger "trx;LogFileName=simulation.trx" --results-directory "${{ runner.temp }}/simulation-results"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: round-2-simulation-test-results-${{ matrix.os }}
+          path: ${{ runner.temp }}/simulation-results/*.trx
+          if-no-files-found: warn
+          retention-days: 7
+  round_3:
+    name: Round 3 test (${{ matrix.os }})
+    needs: round_2
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - name: Assert exact candidate and diagnostic-only file
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD^)" = "269ff6eb8ac1a3979a7ec4511b81a16abeb2ac14"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/d100-repeat-diagnostic.yml"
+      - name: Build everything (warnings are errors)
+        run: dotnet build BrownoutBrigade.sln -c Release
+      - name: Run every simulation test in Release
+        run: dotnet test tests/Rts.Core.Tests/Rts.Core.Tests.csproj -c Release --no-build --no-restore --logger "trx;LogFileName=simulation.trx" --results-directory "${{ runner.temp }}/simulation-results"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: round-3-simulation-test-results-${{ matrix.os }}
+          path: ${{ runner.temp }}/simulation-results/*.trx
+          if-no-files-found: warn
+          retention-days: 7
