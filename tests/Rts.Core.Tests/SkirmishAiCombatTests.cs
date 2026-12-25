@@ -198,11 +198,14 @@ public sealed class SkirmishAiCombatTests
         Assert.True(easy.DecisionIntervalTicks > normal.DecisionIntervalTicks);
         Assert.True(normal.DecisionIntervalTicks > brutal.DecisionIntervalTicks);
 
-        Assert.True(easy.FirstAttackMinTick > normal.FirstAttackMinTick);
-        Assert.True(normal.FirstAttackMinTick > brutal.FirstAttackMinTick);
+        // D78: early commitment was not a reliable proxy for difficulty.
+        // Deliberate staging remains faster than Easy; the paired-start
+        // benchmark below checks actual strength rather than attack timing alone.
+        Assert.True(easy.FirstAttackMinTick > brutal.FirstAttackMinTick);
+        Assert.True(brutal.FirstAttackMinTick > normal.FirstAttackMinTick);
 
         Assert.True(easy.FirstSquadSize < normal.FirstSquadSize);
-        Assert.True(normal.FirstSquadSize < brutal.FirstSquadSize);
+        Assert.Equal(normal.FirstSquadSize, brutal.FirstSquadSize);
 
         Assert.False(easy.UsesBombers);
         Assert.True(normal.UsesBombers);
@@ -424,6 +427,63 @@ public sealed class SkirmishAiCombatTests
 
         Assert.True(brutalWins >= minBrutalWins, $"Brutal won only {brutalWins}/{totalMatchesPerPair} against Easy (required >= {minBrutalWins}).");
         Assert.True(normalWins >= minNormalWins, $"Normal won only {normalWins}/{totalMatchesPerPair} against Easy (required >= {minNormalWins}).");
+    }
+
+    /// <summary>
+    /// D78: exercise actual strength on both physical starts, not just an
+    /// earlier attack or a larger squad. The full benchmark includes both
+    /// independently held-out seeds; CI runs the first paired seed on each map.
+    /// </summary>
+    [Fact]
+    public void DifficultyOrdering_OnShippedMaps_PairedStarts()
+    {
+        var db = SkirmishAiBaseTests.LoadAiDb();
+        var brutal = db.GetProfile("brutal");
+        var normal = db.GetProfile("normal");
+        var easy = db.GetProfile("easy");
+        // The exact pre-D78 policy, as a historical control with identical
+        // rules, map, seeds and starting resources. Never used by live games.
+        var oldBrutal = brutal with
+        {
+            FirstAttackMinTick = 3600, FirstSquadSize = 10, SquadGrowthPerAttack = 4,
+            DesiredRefineries = 3, DesiredBarracks = 2, DesiredWarFactories = 2,
+            DesiredGunTurrets = 2, MaxBombers = 4, MaxArmyUnits = 48,
+            HeavyTankWeight = 55, LightTankWeight = 15, RocketWeight = 20, InfantryWeight = 10
+        };
+        bool full = string.Equals(Environment.GetEnvironmentVariable("BB_FULL_DIFFICULTY_ORDER"), "1", StringComparison.Ordinal);
+        ulong[] seeds = full ? [303, 404] : [303];
+        string[] maps = Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "data", "maps"), "*.json")
+            .Select(path => Path.GetFileNameWithoutExtension(path)).OrderBy(id => id, StringComparer.Ordinal).ToArray();
+        Assert.True(maps.Length >= 9, "Expected all shipped skirmish maps, not a handpicked subset.");
+        var profiles = new[] { (Name: "brutal-normal", Strong: brutal, Weak: normal),
+            (Name: "stock-brutal-normal", Strong: oldBrutal, Weak: normal),
+            (Name: "normal-easy", Strong: normal, Weak: easy) };
+        var jobs = (from map in maps from seed in seeds from swap in new[] { false, true }
+                    from pair in profiles select (map, seed, swap, pair)).ToArray();
+        var results = new (string Pair, string Map, ulong Seed, bool Swap, bool Ended, bool StrongWon, int Tick, int MaxSilent)[jobs.Length];
+        Parallel.For(0, jobs.Length, new ParallelOptions { MaxDegreeOfParallelism = 4 }, i =>
+        {
+            var (map, seed, swap, pair) = jobs[i];
+            var world = CreateMapWorld(map, seed);
+            var match = RunAiMatch(world, swap ? pair.Weak : pair.Strong, swap ? pair.Strong : pair.Weak, seed);
+            results[i] = (pair.Name, map, seed, swap, world.Match.Phase == MatchPhase.Ended,
+                match.WinnerPlayerId == (swap ? 2 : 1), match.EndedAtTick, System.Math.Max(match.MaxSilentTicksP1, match.MaxSilentTicksP2));
+        });
+        foreach (var r in results)
+        {
+            _output.WriteLine($"{r.Pair} {r.Map} seed={r.Seed} swapped={r.Swap} finished={r.Ended} strongerWon={r.StrongWon} tick={r.Tick} silent={r.MaxSilent}");
+            Assert.True(r.MaxSilent < MaxSilentTicksWhileAffordable, $"Affordable-action stall on {r.Pair}/{r.Map}/{r.Seed}.");
+        }
+        int Unfinished(string pair) => results.Count(r => r.Pair == pair && !r.Ended);
+        foreach (string pair in new[] { "brutal-normal", "normal-easy" })
+        {
+            int finished = results.Count(r => r.Pair == pair && r.Ended);
+            int wins = results.Count(r => r.Pair == pair && r.Ended && r.StrongWon);
+            _output.WriteLine($"{pair}: stronger won {wins}/{finished} finished, {Unfinished(pair)} unfinished.");
+            Assert.True(finished > 0 && wins * 100 >= finished * 65, $"{pair}: stronger won {wins}/{finished} finished.");
+        }
+        Assert.True(Unfinished("brutal-normal") <= Unfinished("stock-brutal-normal"),
+            "Brutal's new decisions must not increase unfinished matches over the same historical starts and seeds.");
     }
 
     [Theory]
