@@ -100,6 +100,7 @@ public partial class SimDriver : Node3D
     private readonly TutorialHints _tutorialHints = new();
     public bool HintsEnabled { get; private set; } = true;
     public string? CurrentHint { get; private set; }
+    public string? HintBuildingCard => _tutorialHints.BuildingCardHint;
     public void SetHintsEnabled(bool enabled)
     {
         HintsEnabled = enabled;
@@ -107,7 +108,7 @@ public partial class SimDriver : Node3D
         RefreshTutorialHint();
     }
     private void RefreshTutorialHint() =>
-        CurrentHint = _tutorialHints.Observe(_snapshot, _selectedUnitIds, LocalPlayerId, HintsEnabled);
+        CurrentHint = _tutorialHints.Observe(_snapshot, _selectedUnitIds, LocalPlayerId, HintsEnabled, _placingBuildingDefId);
     private FogOverlay _fog = null!;
     private MeshInstance3D _placementGhost = null!;
     private StandardMaterial3D _ghostMaterial = null!;
