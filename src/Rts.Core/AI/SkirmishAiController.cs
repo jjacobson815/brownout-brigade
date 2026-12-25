@@ -143,15 +143,19 @@ public sealed class SkirmishAiController
 
         bool baseUnderAttack = DetectBaseOrHarvesterThreat(snapshot, homeTile, out Int2? threatTile);
 
-        // 1. Base management & economy
-        ManageRepairs(world, self, tick);
+        // 1. Base management & economy. A replacement needs its entire remaining
+        // price, not just enough for the first production tick. Resolve that
+        // reservation before repairs, base expansion or combat production.
+        bool reservingHarvester = MaintainHarvesterReserve(world, self, tick);
+        if (!reservingHarvester) ManageRepairs(world, self, tick);
         PlaceReadyStructures(world, snapshot, knownMap, self, tick);
         UpdateProducerRallyPoints(world, stagingTile, tick);
-        string? queuedBase = QueueNextBaseStructure(world, self, tick);
-        QueueNextDefense(world, self, queuedBase, tick);
-
-        // 2. Unit production (harvesters + mixed combat roster + bombers)
-        QueueUnits(world, self, baseUnderAttack, tick);
+        if (!reservingHarvester)
+        {
+            string? queuedBase = QueueNextBaseStructure(world, self, tick);
+            QueueNextDefense(world, self, queuedBase, tick);
+            QueueUnits(world, self, baseUnderAttack, tick);
+        }
 
         // 3. Tactical control: retreat damaged tanks (Brutal), defend base, scout, attack waves, air strikes
         if (Profile.RetreatsDamagedTanks)
@@ -170,7 +174,7 @@ public sealed class SkirmishAiController
         // 4. Anti-stall safeguard: never stay silent while able to spend or act.
         if (tick - _lastCommandTick >= AntiStallThresholdTicks)
         {
-            TryAntiStallAction(world, snapshot, knownMap, self, stagingTile, tick);
+            TryAntiStallAction(world, snapshot, knownMap, self, stagingTile, tick, allowProduction: !reservingHarvester);
         }
     }
 
@@ -664,27 +668,6 @@ public sealed class SkirmishAiController
 
     private void QueueUnits(SimWorld world, PlayerSnapshot self, bool baseUnderAttack, int tick)
     {
-        // 1. Replace lost harvesters first.
-        int refineries = CountOwnBuildings(RefineryId);
-        if (refineries > 0 && IsUnitUnlocked(self, HarvesterId))
-        {
-            int desiredHarvesters = refineries * Profile.HarvestersPerRefinery;
-            int queuedHarvesters = CountQueuedInTab(self.VehicleQueue, HarvesterId);
-            if (_ownHarvesters.Count == 0)
-            {
-                CancelProductionCompetingWithHarvester(world, self, tick);
-            }
-
-            if (_ownHarvesters.Count + queuedHarvesters < desiredHarvesters)
-            {
-                if (self.VehicleQueue.ActiveDefId is null)
-                {
-                    Enqueue(world, new QueueBuildCommand(PlayerId, HarvesterId), tick);
-                }
-                return;
-            }
-        }
-
         // Preserve funds for core War Factory unless under immediate attack or comfortably rich.
         bool coreReady = HasCoreBase();
         if (!coreReady && !baseUnderAttack && self.Credits < CoreBaseReserveCredits)
@@ -757,23 +740,119 @@ public sealed class SkirmishAiController
     }
 
     /// <summary>
-    /// With no harvester left there is no income, so whatever is half built would swallow the last credits and
-    /// leave nothing for a replacement. Cancelling it refunds what it has cost so far.
+    /// Reserve the outstanding price of one missing harvester using only the
+    /// player's visible assets and queue snapshots. No competing new spend is
+    /// started until the replacement exists. Existing fully fundable work can
+    /// finish; otherwise cancel unpaid commitments and pause costly repairs.
     /// </summary>
-    private void CancelProductionCompetingWithHarvester(SimWorld world, PlayerSnapshot self, int tick)
+    private bool MaintainHarvesterReserve(SimWorld world, PlayerSnapshot self, int tick)
     {
-        CancelActive(self.VehicleQueue);
-        CancelActive(self.InfantryQueue);
-        CancelActive(self.DefenseQueue);
-        CancelActive(self.AircraftQueue);
-
-        void CancelActive(ProductionQueueSnapshot queue)
+        int refineries = CountOwnBuildings(RefineryId);
+        if (refineries == 0 || !IsUnitUnlocked(self, HarvesterId) ||
+            _ownHarvesters.Count >= refineries * Profile.HarvestersPerRefinery)
         {
-            if (queue.ActiveDefId is { } defId && defId != HarvesterId && !queue.IsReady)
+            return false;
+        }
+
+        ProductionQueueSnapshot vehicle = self.VehicleQueue;
+        int cost = _rules.GetUnit(HarvesterId).Cost;
+        int remaining = cost - (vehicle.ActiveDefId == HarvesterId ? vehicle.SpentCredits : 0);
+        remaining = IntMath.Max(0, remaining);
+        long budget = self.Credits;
+        long committed = OtherCommitted(self.BuildingQueue) + OtherCommitted(self.VehicleQueue) +
+                         OtherCommitted(self.InfantryQueue) + OtherCommitted(self.DefenseQueue) +
+                         OtherCommitted(self.AircraftQueue);
+
+        // With no income, never make a replacement wait behind a combat vehicle.
+        // When one miner still works, allow already funded orders to complete.
+        bool vehicleCancelled = false;
+        if (vehicle.ActiveDefId is not null && vehicle.ActiveDefId != HarvesterId &&
+            (_ownHarvesters.Count == 0 || budget < remaining + committed))
+        {
+            vehicleCancelled = CancelCompeting(vehicle);
+        }
+
+        // Refund full paid progress only when other outstanding spending would
+        // eat the reservation. Ready structures can still be placed for free.
+        if (budget < remaining + committed) CancelCompeting(self.AircraftQueue);
+        if (budget < remaining + committed) CancelCompeting(self.InfantryQueue);
+        if (budget < remaining + committed) CancelCompeting(self.DefenseQueue);
+        if (budget < remaining + committed) CancelCompeting(self.BuildingQueue);
+
+        // Repairs are continuous spend, even if the AI doesn't issue another
+        // repair command. Keep already-active repairs only when fully fundable
+        // alongside the replacement; resume normal repairs after recovery.
+        long repairBudget = 0;
+        for (int i = 0; i < _ownBuildings.Count; i++)
+        {
+            BuildingSnapshot building = _ownBuildings[i];
+            if (building.IsRepairing && building.Hp < building.MaxHp)
             {
-                Enqueue(world, new CancelBuildCommand(PlayerId, defId), tick);
+                long denominator = 100L * building.MaxHp;
+                long numerator = (long)_rules.GetBuilding(building.DefId).Cost *
+                                 _rules.Base.RepairCostPct * (building.MaxHp - building.Hp);
+                repairBudget += (numerator + denominator - 1) / denominator;
             }
         }
+        if (budget < remaining + committed + repairBudget)
+        {
+            for (int i = 0; i < _ownBuildings.Count; i++)
+            {
+                if (_ownBuildings[i].IsRepairing)
+                {
+                    Enqueue(world, new RepairBuildingCommand(PlayerId, _ownBuildings[i].Id), tick);
+                }
+            }
+        }
+
+        if (CountQueuedInTab(vehicle, HarvesterId) == 0 &&
+            (vehicle.ActiveDefId is null || vehicleCancelled))
+        {
+            Enqueue(world, new QueueBuildCommand(PlayerId, HarvesterId), tick);
+        }
+        return true;
+
+        long OtherCommitted(ProductionQueueSnapshot queue)
+        {
+            long total = 0;
+            if (queue.ActiveDefId is { } active && active != HarvesterId && !queue.IsReady)
+            {
+                total += IntMath.Max(0, ProductionCost(active) - queue.SpentCredits);
+            }
+            for (int i = 0; i < queue.QueuedDefIds.Count; i++)
+            {
+                string queued = queue.QueuedDefIds[i];
+                if (queued != HarvesterId) total += ProductionCost(queued);
+            }
+            return total;
+        }
+
+        bool CancelCompeting(ProductionQueueSnapshot queue)
+        {
+            // Cancel waiting items first: TryCancel resolves queued duplicates
+            // before the active item. Do not discard a queued replacement.
+            for (int i = queue.QueuedDefIds.Count - 1; i >= 0; i--)
+            {
+                string queued = queue.QueuedDefIds[i];
+                if (queued == HarvesterId) continue;
+                Enqueue(world, new CancelBuildCommand(PlayerId, queued), tick);
+                committed -= ProductionCost(queued);
+            }
+            if (queue.ActiveDefId is not { } active || active == HarvesterId || queue.IsReady)
+            {
+                return false;
+            }
+            Enqueue(world, new CancelBuildCommand(PlayerId, active), tick);
+            budget += queue.SpentCredits;
+            committed -= IntMath.Max(0, ProductionCost(active) - queue.SpentCredits);
+            return true;
+        }
+    }
+
+    private int ProductionCost(string defId)
+    {
+        if (_rules.TryGetBuilding(defId, out var building) && building is not null) return building.Cost;
+        return _rules.GetUnit(defId).Cost;
     }
 
     private string? PickNextVehicle(PlayerSnapshot self)
@@ -1212,9 +1291,10 @@ public sealed class SkirmishAiController
         PlayerMap knownMap,
         PlayerSnapshot self,
         Int2 stagingTile,
-        int tick)
+        int tick,
+        bool allowProduction)
     {
-        if (self.VehicleQueue.ActiveDefId is null)
+        if (allowProduction && self.VehicleQueue.ActiveDefId is null)
         {
             string? veh = PickNextVehicle(self);
             if (veh is not null && _rules.TryGetUnit(veh, out var vd) && vd is not null && self.Credits >= vd.Cost)
@@ -1224,7 +1304,7 @@ public sealed class SkirmishAiController
             }
         }
 
-        if (self.InfantryQueue.ActiveDefId is null)
+        if (allowProduction && self.InfantryQueue.ActiveDefId is null)
         {
             string? inf = PickNextInfantry(self);
             if (inf is not null && _rules.TryGetUnit(inf, out var id) && id is not null && self.Credits >= id.Cost)
