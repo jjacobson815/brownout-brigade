@@ -121,7 +121,17 @@ public partial class SkirmishMenuSmoke : Node
         await Capture("d108-queue", size, "BB_D108_SCREENSHOTS");
 
         await Click(card.GetGlobalRect().GetCenter());
-        for (int n = 0; n < 600 && sim.CurrentSnapshot.GetPlayer(1)?.BuildingQueue.IsReady != true; n++) await Frames(1);
+        // Waiting for 100 simulation ticks at 60 rendered frames per second
+        // dominated software-rendered CI. Accelerate only the test wait;
+        // SimDriver still consumes every real deterministic tick, including
+        // opponent and queue updates. Restore normal timing before UI clicks.
+        double originalTimeScale = Engine.TimeScale;
+        try
+        {
+            Engine.TimeScale = 8.0;
+            for (int n = 0; n < 600 && sim.CurrentSnapshot.GetPlayer(1)?.BuildingQueue.IsReady != true; n++) await Frames(1);
+        }
+        finally { Engine.TimeScale = originalTimeScale; }
         Check(sim.CurrentSnapshot.GetPlayer(1)!.BuildingQueue is { ActiveDefId: "power_plant", IsReady: true }, "D108 actual power queue ready");
         await Frames();
         Check(hint.Text.Contains("READY", StringComparison.Ordinal) && hint.Text.Contains("click its card", StringComparison.OrdinalIgnoreCase), "D108 ready cue specifies second card click");
