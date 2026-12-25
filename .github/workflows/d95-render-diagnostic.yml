@@ -15,14 +15,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 3
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 8.0.x
       - name: Assert exact reviewed source
         run: |
-          test "$(git rev-parse HEAD^)" = "efaf7053dba790ffb20fe00d8055ff4066e7d1ea"
-          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/d95-render-diagnostic.yml"
+          test "$(git rev-parse HEAD~2)" = "efaf7053dba790ffb20fe00d8055ff4066e7d1ea"
+          test "$(git diff --name-only HEAD~2 HEAD)" = ".github/workflows/d95-render-diagnostic.yml"
       - name: Restore cached Godot
         id: godot-cache
         uses: actions/cache/restore@v6
@@ -52,7 +52,7 @@ jobs:
           "$godot" --headless --path src/Rts.Godot --import
           export BB_D95_SCREENSHOTS="$RUNNER_TEMP/bb-d95-1280x720"
           mkdir -p "$BB_D95_SCREENSHOTS" "$RUNNER_TEMP/bb-d95-isolated"
-          XDG_DATA_HOME="$RUNNER_TEMP/bb-d95-isolated" timeout 900 xvfb-run -a -s "1280x720x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/MissionLossSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/bb-d95-rendered.log"
+          XDG_DATA_HOME="$RUNNER_TEMP/bb-d95-isolated" timeout 900 xvfb-run -a -s "-screen 0 1280x720x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/MissionLossSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/bb-d95-rendered.log"
           grep -F "D95 mission loss smoke: 15 passed, 0 failed" "$RUNNER_TEMP/bb-d95-rendered.log"
           test "$(find "$BB_D95_SCREENSHOTS" -name '*.png' | wc -l)" -eq 15
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/bb-d95-rendered.log"; then exit 1; fi
