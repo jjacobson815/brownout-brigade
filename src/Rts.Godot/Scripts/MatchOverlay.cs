@@ -1,4 +1,5 @@
 using Godot;
+using Rts.Core.Missions;
 using Rts.Core.Simulation;
 
 namespace Rts.GodotApp;
@@ -13,6 +14,9 @@ public partial class MatchOverlay : CanvasLayer
     private SimDriver _sim = null!;
     private Label _title = null!;
     private Label _durationLabel = null!;
+    private Label _missionLossReason = null!;
+    private Label _missionLossTip = null!;
+    private string? _missionHint;
     private GridContainer _statsGrid = null!;
     private Label _biggestFightLabel = null!;
     private Button _nextMission = null!;
@@ -63,6 +67,28 @@ public partial class MatchOverlay : CanvasLayer
         _durationLabel.AddThemeFontSizeOverride("font_size", 16);
         _durationLabel.Modulate = new Color(0.78f, 0.88f, 0.92f);
         column.AddChild(_durationLabel);
+
+        _missionLossReason = new Label
+        {
+            Name = "MissionLossReason", Visible = false,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            CustomMinimumSize = new Vector2(460, 0)
+        };
+        _missionLossReason.AddThemeFontSizeOverride("font_size", 17);
+        _missionLossReason.Modulate = new Color(1f, 0.77f, 0.69f);
+        column.AddChild(_missionLossReason);
+
+        _missionLossTip = new Label
+        {
+            Name = "MissionLossTip", Visible = false,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            CustomMinimumSize = new Vector2(460, 0)
+        };
+        _missionLossTip.AddThemeFontSizeOverride("font_size", 15);
+        _missionLossTip.Modulate = new Color(0.82f, 0.91f, 0.94f);
+        column.AddChild(_missionLossTip);
 
         _statsGrid = new GridContainer { Columns = 3 };
         _statsGrid.AddThemeConstantOverride("h_separation", 28);
@@ -175,6 +201,7 @@ public partial class MatchOverlay : CanvasLayer
         int tickRate = System.Math.Max(1, _sim.Rules.Sim.TickRateHz);
         int endTick = snap.Match.EndedAtTick ?? snap.CurrentTick;
         _durationLabel.Text = $"Match time {FormatTicks(endTick, tickRate)}";
+        PopulateMissionLoss(snap);
 
         foreach (Node child in _statsGrid.GetChildren())
         {
@@ -215,6 +242,39 @@ public partial class MatchOverlay : CanvasLayer
         {
             _biggestFightLabel.Text = "Your opponent's numbers appear when the match ends.";
         }
+    }
+
+    private void PopulateMissionLoss(SimSnapshot snap)
+    {
+        var mission = snap.Mission;
+        bool lost = mission is not null && snap.Match.WinnerPlayerId != SimDriver.LocalPlayerId;
+        _missionLossReason.Visible = lost;
+        _missionLossTip.Visible = lost;
+        _again.Text = lost ? "Retry mission" : "Play again";
+        if (!lost || mission is null) return;
+
+        // Only explicitly failed goal snapshots justify a failed-goal statement.
+        // Pending win goals are not evidence of why a player lost.
+        var failed = mission.Goals.Where(goal =>
+            goal.Role == MissionGoalRole.Fail && goal.Status == MissionGoalStatus.Failed).ToArray();
+        _missionLossReason.Text = failed.Length > 0
+            ? string.Join("\n", failed.Select(goal => "Failed goal: " + goal.Description))
+            : snap.GetPlayer(SimDriver.LocalPlayerId)?.IsDefeated == true &&
+              !snap.Buildings.Any(b => b.OwnerId == SimDriver.LocalPlayerId)
+                ? "All of your buildings were lost."
+                : "The mission ended before all objectives were completed.";
+
+        // Results are populated only when the overlay opens or the match ends.
+        // Reuse the validated, existing mission hint; do not add Core state or
+        // do file work in the per-frame path.
+        if (_missionHint is null)
+        {
+            string data = SkirmishLaunch.DataDirectory();
+            var maps = SkirmishLaunch.LoadMaps(data, _sim.Rules);
+            var missions = SkirmishLaunch.LoadMissions(data, _sim.Rules, maps);
+            _missionHint = SkirmishLaunch.ResolveMission(missions, mission.MissionId).Hint;
+        }
+        _missionLossTip.Text = "Tip: " + _missionHint;
     }
 
     private void AddRow(string metric, int yourValue, int? opponentValue)
