@@ -16,6 +16,19 @@ public partial class MissionLossSmoke : Node
         for (int i = 0; i < count; i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
     }
 
+    // Fixed-fps smoke frames can run much faster than the real-time audio
+    // mixer. After scene teardown the stopped voices still have native playback
+    // references until the mixer has processed the stop. Let it drain in wall
+    // time before opening another fixture or quitting; no game delay or change.
+    internal static async Task DrainStoppedAudio(Node owner)
+    {
+        ulong until = Time.GetTicksMsec() + 200;
+        do
+        {
+            await owner.ToSignal(owner.GetTree(), SceneTree.SignalName.ProcessFrame);
+        } while (Time.GetTicksMsec() < until);
+    }
+
     private static void Check(bool condition, string message)
     {
         if (!condition) throw new InvalidOperationException(message);
@@ -139,6 +152,7 @@ public partial class MissionLossSmoke : Node
                             GetTree().Root.RemoveChild(sim);
                             sim.QueueFree();
                             await Frames(2);
+                            await DrainStoppedAudio(this);
                         }
                     }
                 }
