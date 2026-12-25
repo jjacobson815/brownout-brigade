@@ -11,16 +11,20 @@ def log(event,**fields):
 def norm(s):return " ".join(re.findall(r"[a-z0-9]+",s.lower()))
 def ocr(image,bounds=None):
     x0,y0,x1,y1=bounds or (0,0,*image.size)
-    crop=image.crop((x0,y0,x1,y1));crop=crop.resize((crop.width*2,crop.height*2))
+    scale=2 if bounds else 1
+    crop=image.crop((x0,y0,x1,y1));crop=crop.resize((crop.width*scale,crop.height*scale))
     buf=io.BytesIO();crop.save(buf,format="PNG")
-    r=subprocess.run(["tesseract","stdin","stdout","--psm","11","tsv"],input=buf.getvalue(),capture_output=True,timeout=8,check=True)
+    try:
+        r=subprocess.run(["tesseract","stdin","stdout","--psm","11","tsv"],input=buf.getvalue(),capture_output=True,timeout=4,check=True)
+    except (subprocess.TimeoutExpired,subprocess.CalledProcessError) as exc:
+        log("OCR_UNAVAILABLE",bounds=bounds,reason=type(exc).__name__);return []
     groups={}
     for row in csv.DictReader(io.StringIO(r.stdout.decode(errors="replace")),delimiter="\t"):
         s=(row.get("text") or "").strip()
         if not s:continue
         key=tuple(row[k] for k in ("block_num","par_num","line_num"))
         x,y,w,h=(int(row[k]) for k in ("left","top","width","height"))
-        groups.setdefault(key,[]).append((s,x0+x/2,y0+y/2,w/2,h/2))
+        groups.setdefault(key,[]).append((s,x0+x/scale,y0+y/scale,w/scale,h/scale))
     lines=[]
     for words in groups.values():
         x=min(w[1] for w in words);y=min(w[2] for w in words)
@@ -42,10 +46,10 @@ def click_line(r,why):
     click(r["x"],r["y"],why,r["text"]);return True
 def launch(direct=False):
     global proc
-    args=[str(Path(exe).resolve()),"--rendering-method","gl_compatibility","--audio-driver","Dummy","--resolution","1280x720","--position","0,0"]
+    args=[str(Path(exe).resolve()),"--rendering-method","gl_compatibility","--audio-driver","Dummy","--resolution","1280x720","--position","0,0","--max-fps","30"]
     if direct:args+=["--","--mission",mission,"--seed","10205"]
     proc=subprocess.Popen(args,cwd=str(Path(exe).resolve().parent),stdout=game,stderr=subprocess.STDOUT)
-    time.sleep(5)
+    time.sleep(2)
     if proc.poll() is not None:raise RuntimeError("Packaged game exited on launch")
     log("LAUNCH",mode="direct test entry" if direct else "normal menu",mission=mission)
 def stop():
@@ -69,20 +73,40 @@ def ground(image):
             score=sum(1 for r,g,b in pixels if 35<r<160 and 42<g<170 and 30<b<140 and abs(r-g)<50 and abs(g-b)<65)/len(pixels)
             if score>.94:choices.append((abs(x-w*.56)+abs(y-h*.60),x,y))
     return min(choices)[1:] if choices else None
+def menu_visible(lines):
+    return bool(find(lines,"BROWNOUT BRIGADE") and (find(lines,"MISSION BRIEFING") or find(lines,"START MATCH")))
+def wait_screen(prefix, predicate, seconds=90, hud=False):
+    until=time.monotonic()+seconds; n=0; im=None; lines=[]
+    while time.monotonic()<until and proc.poll() is None:
+        im,lines=snap(f"{prefix}-{n:02d}")
+        if hud:
+            w,h=im.size
+            side=ocr(im,(int(w*.81),0,w,h))
+            lines=lines+side
+        if predicate(lines):return im,lines,True
+        n+=1;time.sleep(2)
+    log("SCREEN_WAIT_EXPIRED",prefix=prefix,attempts=n,seconds=seconds)
+    return im,lines,False
 try:
-    launch();im,lines=snap("menu-00");log("MENU",ocr=" ".join(r["text"] for r in lines))
-    if click_line(find(lines,label),"select requested visible mission"):
-        time.sleep(2);im,lines=snap("menu-01-selected")
+    launch();im,lines,menu=wait_screen("menu",menu_visible)
+    log("MENU",verified=menu,ocr=" ".join(r["text"] for r in lines))
+    started=False
+    if menu and click_line(find(lines,label) or find(lines,label.split(": ",1)[-1]),"select requested visible mission"):
+        time.sleep(2);im,lines=snap("menu-selected")
         if click_line(find(lines,"MISSION BRIEFING"),"open visible briefing"):
-            time.sleep(2);im,lines=snap("menu-02-briefing");log("BRIEFING",ocr=" ".join(r["text"] for r in lines))
-            if click_line(start_control(lines),"begin as labeled"):
-                time.sleep(4);im,lines=snap("menu-03-started")
-    if not match_visible(lines):
+            im,lines,brief=wait_screen("briefing",lambda r:bool(start_control(r)),30)
+            log("BRIEFING",start_visible=brief,ocr=" ".join(r["text"] for r in lines))
+            # If briefing start is OCR-verifiable, use the visible button.
+            if brief and click_line(start_control(lines),"begin as labeled"):
+                im,lines,started=wait_screen("menu-started",match_visible,90,True)
+    if not started:
         log("ENTRY_NOT_VERIFIED",reason="menu or briefing start not OCR-verifiable; use documented command line solely to enter requested mission")
-        stop();launch(True);im,lines=snap("direct-00")
-        if not match_visible(lines) and click_line(start_control(lines),"begin visible direct-entry briefing"):
-            time.sleep(3);im,lines=snap("direct-01")
-    if not match_visible(lines):
+        stop();launch(True)
+        im,lines,visible=wait_screen("direct-entry",lambda r:match_visible(r) or bool(start_control(r)),90,True)
+        if visible and not match_visible(lines) and click_line(start_control(lines),"begin visible direct-entry briefing"):
+            im,lines,visible=wait_screen("direct-started",match_visible,90,True)
+        started=visible and match_visible(lines)
+    if not started:
         log("MISSION_UNVERIFIED",ocr=" ".join(r["text"] for r in lines));sys.exit(2)
     log("MISSION_VISIBLE",mission=mission,ocr=" ".join(r["text"] for r in lines))
     start=time.monotonic();last_action=0;last_idle=-20;queued=set();placed=set();terminal=False
@@ -119,7 +143,7 @@ try:
                     click(*spot,"visible READY and place instruction; clear-looking terrain only",hint+" / "+card_text);placed.add(key);action=True
         if action:
             last_action=elapsed;time.sleep(1);snap(f"click-{i*10:03d}-after")
-        elif elapsed-last_action>=20 and elapsed-last_idle>=20:
+        elif elapsed-last_action>=20 and elapsed-last_idle>=20 and sidebar:
             last_idle=elapsed;log("NO_CONFIDENT_NEXT_STEP_20S",mission_seconds=elapsed,hint=hint,cards=card_text,screen=name+".png",note="No action found in visible OCR; not proof simulation was idle.")
     log("END",mission=mission,terminal_visible=terminal,mission_seconds=round(time.monotonic()-start,2))
 finally:
