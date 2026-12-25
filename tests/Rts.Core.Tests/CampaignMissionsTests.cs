@@ -48,7 +48,7 @@ public sealed class CampaignMissionsTests
     }
 
     [Fact]
-    public void AllSixMissions_HaveThreeSentenceBriefingsAndHints()
+    public void AllMissions_HaveThreeSentenceBriefingsAndHints()
     {
         var rules = TestRules.Load();
         var maps = LoadMaps(rules);
@@ -57,7 +57,7 @@ public sealed class CampaignMissionsTests
             rules,
             maps);
 
-        Assert.Equal(10, missions.Length);
+        Assert.Equal(12, missions.Length);
         for (int i = 0; i < missions.Length; i++)
         {
             Assert.Equal(i + 1, missions[i].Order);

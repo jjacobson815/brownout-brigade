@@ -10,7 +10,7 @@ using Xunit;
 namespace Rts.Core.Tests;
 
 /// <summary>
-/// C10 playability tests for extended campaign missions 7 to 10.
+/// C10 playability tests for extended campaign missions 7 to 12.
 /// Every winning test uses ONLY legal player ISimCommands (no teleporting, no direct damage, no state edits).
 /// Every mission also has a do-nothing test proving that an inactive player loses or never wins.
 /// </summary>
@@ -21,7 +21,9 @@ public sealed class ExtendedCampaignPlayabilityTests
         "causeway_raid",
         "causeway_hold",
         "lock_breach",
-        "ring_runner"
+        "ring_runner",
+        "corridor_blackout",
+        "reservoir_siege"
     ];
 
     private static Dictionary<string, MapDefinition> LoadMaps(RulesDatabase rules)
@@ -193,7 +195,7 @@ public sealed class ExtendedCampaignPlayabilityTests
     }
 
     [Fact]
-    public void ExtendedMissions_07To10_LoadValidateAndHaveThreeSentenceBriefings()
+    public void ExtendedMissions_07To12_LoadValidateAndHaveThreeSentenceBriefings()
     {
         var rules = TestRules.Load();
         var maps = LoadMaps(rules);
@@ -203,7 +205,7 @@ public sealed class ExtendedCampaignPlayabilityTests
             rules,
             maps);
 
-        Assert.Equal(10, missions.Length);
+        Assert.Equal(12, missions.Length);
         for (int i = 0; i < ExtendedMissionIds.Length; i++)
         {
             MissionDefinition m = missions[6 + i];
@@ -458,6 +460,96 @@ public sealed class ExtendedCampaignPlayabilityTests
     {
         var (world, _, _) = CreateMissionWorld("ring_runner", seed: 10002);
         world.Run(3000);
+        Assert.NotEqual(1, world.Match.WinnerPlayerId);
+    }
+    [Theory]
+    [InlineData(11001UL)]
+    [InlineData(11003UL)]
+    [InlineData(11004UL)]
+    public void Mission11_CorridorBlackout_ScriptedPlayerWins(ulong seed)
+    {
+        var (world, mission, _) = CreateMissionWorld("corridor_blackout", seed);
+        var p1Ai = new SkirmishAiController(1, world.Rules, LoadAi().GetProfile("brutal"), seed + 10);
+        var p2Ai = CreateEnemyAi(world, mission, seed + 21)!;
+
+        // The proposed script repeatedly replaced the controller's legal orders before
+        // its army was assembled, preventing its normal defense/staging behavior.
+        // Keep the mission data and its actual goals; let the legal command controller
+        // manage all orders, including its own airfield construction.
+        // Same bounded horizon as mission 12: independent seed 11003 completed
+        // its final goal at tick 24153, without any rule or order change.
+        for (int t = 0; t < 26000 && world.Match.Phase == MatchPhase.InProgress; t++)
+        {
+            p1Ai.Think(world);
+            p2Ai.Think(world);
+            world.Step();
+        }
+
+        Assert.Equal(MatchPhase.Ended, world.Match.Phase);
+        Assert.Equal(1, world.Match.WinnerPlayerId);
+        AssertCompletedWinGoals(world, "build_airfield", "destroy_relay_north", "destroy_relay_mid", "destroy_relay_south");
+        Assert.NotNull(FindTaggedBuildingTile(world, "player_conyard"));
+    }
+
+    [Fact]
+    public void Mission11_CorridorBlackout_DoNothingLosesOrNeverWins()
+    {
+        var (world, mission, _) = CreateMissionWorld("corridor_blackout", seed: 11002);
+        var p2Ai = CreateEnemyAi(world, mission, seed: 11023)!;
+
+        for (int t = 0; t < 12000 && world.Match.Phase == MatchPhase.InProgress; t++)
+        {
+            p2Ai.Think(world);
+            world.Step();
+        }
+
+        Assert.NotEqual(1, world.Match.WinnerPlayerId);
+    }
+
+    [Theory]
+    [InlineData(12001UL)]
+    [InlineData(12003UL)]
+    [InlineData(12004UL)]
+    public void Mission12_ReservoirSiege_ScriptedPlayerWins(ulong seed)
+    {
+        var (world, mission, _) = CreateMissionWorld("reservoir_siege", seed);
+        var p1Ai = new SkirmishAiController(1, world.Rules, LoadAi().GetProfile("brutal"), seed + 10);
+        var p2Ai = CreateEnemyAi(world, mission, seed + 21)!;
+
+        // Do not replace the fair controller's own orders with a repeated global
+        // command. It must win through the real campaign simulation and objectives.
+        for (int t = 0; t < 26000 && world.Match.Phase == MatchPhase.InProgress; t++)
+        {
+            p1Ai.Think(world);
+            p2Ai.Think(world);
+            world.Step();
+        }
+
+        Assert.Equal(MatchPhase.Ended, world.Match.Phase);
+        Assert.Equal(1, world.Match.WinnerPlayerId);
+        AssertCompletedWinGoals(world, "destroy_airfield", "eliminate_enemy_base");
+        Assert.DoesNotContain(world.Buildings, b => b.OwnerId == 2 && !b.IsDestroyed);
+    }
+
+    private static void AssertCompletedWinGoals(SimWorld world, params string[] expectedIds)
+    {
+        var goals = world.CreateSnapshotForPlayer(1).Mission!.Goals.Where(g => g.Role == MissionGoalRole.Win).ToArray();
+        Assert.Equal(expectedIds, goals.Select(g => g.Id));
+        Assert.All(goals, g => Assert.Equal(MissionGoalStatus.Completed, g.Status));
+    }
+
+    [Fact]
+    public void Mission12_ReservoirSiege_DoNothingLosesOrNeverWins()
+    {
+        var (world, mission, _) = CreateMissionWorld("reservoir_siege", seed: 12002);
+        var p2Ai = CreateEnemyAi(world, mission, seed: 12023)!;
+
+        for (int t = 0; t < 12000 && world.Match.Phase == MatchPhase.InProgress; t++)
+        {
+            p2Ai.Think(world);
+            world.Step();
+        }
+
         Assert.NotEqual(1, world.Match.WinnerPlayerId);
     }
 }

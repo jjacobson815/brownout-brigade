@@ -1,0 +1,193 @@
+{
+  "id": "corridor_blackout",
+  "order": 11,
+  "name": "Mission 11: Corridor Blackout",
+  "summary": "Build an Airfield and knock out all three enemy Relay Power Plants along Relay Corridor.",
+  "briefing": "Three high-voltage Relay Power Plants line the fortified canyons of Relay Corridor, feeding a dense network of Gun and Flak Turrets. Direct frontal assaults through the canyon baffles will bleed your armor dry. Construct an Airfield, coordinate Vulture Bomber runs with ground flankers, and destroy all three relay stations.",
+  "hint": "Clear outer Flak Turrets with ground armor before sending Vulture Bombers in to finish the Relay Power Plants.",
+  "mapId": "relay_corridor",
+  "difficulty": "normal",
+  "enemyAiEnabled": true,
+  "useStandardMatchEnd": false,
+  "clearStartsForPlayers": [],
+  "startingCredits": {
+    "1": 6000,
+    "2": 5000
+  },
+  "tagExistingBuildings": [
+    {
+      "playerId": 1,
+      "defId": "conyard",
+      "tag": "player_conyard"
+    }
+  ],
+  "initialPlacements": [
+    {
+      "kind": "building",
+      "playerId": 1,
+      "defId": "power_plant",
+      "tile": [
+        4,
+        8
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 1,
+      "defId": "refinery",
+      "tile": [
+        12,
+        8
+      ],
+      "spawnAttachedUnit": true
+    },
+    {
+      "kind": "building",
+      "playerId": 1,
+      "defId": "barracks",
+      "tile": [
+        8,
+        13
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "power_plant",
+      "tile": [
+        66,
+        24
+      ],
+      "tag": "relay_north"
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "flak_turret",
+      "tile": [
+        65,
+        23
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "gun_turret",
+      "tile": [
+        68,
+        25
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "power_plant",
+      "tile": [
+        47,
+        54
+      ],
+      "tag": "relay_mid"
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "gun_turret",
+      "tile": [
+        46,
+        53
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "pillbox",
+      "tile": [
+        49,
+        53
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "power_plant",
+      "tile": [
+        24,
+        68
+      ],
+      "tag": "relay_south"
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "flak_turret",
+      "tile": [
+        23,
+        67
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "gun_turret",
+      "tile": [
+        26,
+        67
+      ]
+    }
+  ],
+  "goals": [
+    {
+      "id": "build_airfield",
+      "description": "Construct an Airfield",
+      "role": "win",
+      "condition": {
+        "type": "building_built",
+        "playerId": 1,
+        "defId": "airfield",
+        "count": 1
+      },
+      "showProgress": true
+    },
+    {
+      "id": "destroy_relay_north",
+      "description": "Destroy the northern Relay Power Plant",
+      "role": "win",
+      "condition": {
+        "type": "building_destroyed",
+        "buildingTag": "relay_north"
+      },
+      "showProgress": false
+    },
+    {
+      "id": "destroy_relay_mid",
+      "description": "Destroy the central Relay Power Plant",
+      "role": "win",
+      "condition": {
+        "type": "building_destroyed",
+        "buildingTag": "relay_mid"
+      },
+      "showProgress": false
+    },
+    {
+      "id": "destroy_relay_south",
+      "description": "Destroy the southern Relay Power Plant",
+      "role": "win",
+      "condition": {
+        "type": "building_destroyed",
+        "buildingTag": "relay_south"
+      },
+      "showProgress": false
+    },
+    {
+      "id": "keep_conyard",
+      "description": "Keep your Construction Yard standing",
+      "role": "fail",
+      "condition": {
+        "type": "building_destroyed",
+        "buildingTag": "player_conyard"
+      },
+      "showProgress": false
+    }
+  ],
+  "triggers": []
+}

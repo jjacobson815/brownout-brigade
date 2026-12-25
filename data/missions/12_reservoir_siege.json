@@ -1,0 +1,169 @@
+{
+  "id": "reservoir_siege",
+  "order": 12,
+  "name": "Mission 12: Reservoir Siege",
+  "summary": "Destroy the enemy Airfield and eliminate every enemy structure across Twin Reservoirs to win the campaign.",
+  "briefing": "The opposition's final command complex sits across Twin Reservoirs, backed by an operational Airfield and layered defenses. Secure your nearby ore fields early and expand toward the center basin before their bombers strip your base. Demolish their Airfield and wipe out every remaining enemy building to end the blackout campaign.",
+  "hint": "Place two Flak Turrets near your Ore Refineries early to punish Vulture Bomber raids while you build a heavy combined-arms push.",
+  "mapId": "twin_reservoirs",
+  "difficulty": "normal",
+  "enemyAiEnabled": true,
+  "useStandardMatchEnd": true,
+  "clearStartsForPlayers": [],
+  "startingCredits": {
+    "1": 6000,
+    "2": 6000
+  },
+  "tagExistingBuildings": [
+    {
+      "playerId": 1,
+      "defId": "conyard",
+      "tag": "player_conyard"
+    }
+  ],
+  "initialPlacements": [
+    {
+      "kind": "building",
+      "playerId": 1,
+      "defId": "power_plant",
+      "tile": [
+        4,
+        8
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 1,
+      "defId": "refinery",
+      "tile": [
+        12,
+        8
+      ],
+      "spawnAttachedUnit": true
+    },
+    {
+      "kind": "building",
+      "playerId": 1,
+      "defId": "barracks",
+      "tile": [
+        8,
+        13
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "light_tank",
+      "tile": [
+        12,
+        13
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 1,
+      "defId": "light_tank",
+      "tile": [
+        13,
+        13
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "power_plant",
+      "tile": [
+        89,
+        85
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "power_plant",
+      "tile": [
+        89,
+        88
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "airfield",
+      "tile": [
+        80,
+        77
+      ],
+      "tag": "enemy_airfield"
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "flak_turret",
+      "tile": [
+        79,
+        76
+      ]
+    },
+    {
+      "kind": "building",
+      "playerId": 2,
+      "defId": "gun_turret",
+      "tile": [
+        79,
+        80
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 2,
+      "defId": "bomber",
+      "tile": [
+        80,
+        77
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 2,
+      "defId": "heavy_tank",
+      "tile": [
+        77,
+        81
+      ]
+    },
+    {
+      "kind": "unit",
+      "playerId": 2,
+      "defId": "heavy_tank",
+      "tile": [
+        78,
+        82
+      ]
+    }
+  ],
+  "goals": [
+    {
+      "id": "destroy_airfield",
+      "description": "Destroy the enemy Airfield",
+      "role": "win",
+      "condition": {
+        "type": "building_destroyed",
+        "buildingTag": "enemy_airfield"
+      },
+      "showProgress": false
+    },
+    {
+      "id": "eliminate_enemy_base",
+      "description": "Destroy all remaining enemy structures",
+      "role": "win",
+      "condition": {
+        "type": "buildings_left",
+        "playerId": 2,
+        "maxCount": 0
+      },
+      "showProgress": true
+    }
+  ],
+  "triggers": []
+}

@@ -87,13 +87,13 @@ public sealed class MissionSystemTests
     }
 
     [Fact]
-    public void MissionCatalog_LoadsAllThreeMissions_AgainstExistingMaps()
+    public void MissionCatalog_LoadsAllTwelveMissions_AgainstExistingMaps()
     {
         var rules = TestRules.Load();
         var maps = LoadMaps(rules);
         var missions = MissionCatalog.LoadFromDirectory(Path.Combine(ResolveDataDirectory(), "missions"), rules, maps);
 
-        Assert.Equal(10, missions.Length);
+        Assert.Equal(12, missions.Length);
         Assert.Equal("first_shift", missions[0].Id);
         Assert.Equal("blackout_watch", missions[1].Id);
         Assert.Equal("substation_strike", missions[2].Id);
