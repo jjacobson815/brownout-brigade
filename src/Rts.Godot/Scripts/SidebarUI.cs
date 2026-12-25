@@ -16,6 +16,7 @@ public partial class SidebarUI : PanelContainer
         public required Button Button { get; init; }
         public required ProgressBar Progress { get; init; }
         public required Label StatusLabel { get; init; }
+        public required Panel HintHighlight { get; init; }
         public required string DefId { get; init; }
     }
 
@@ -74,7 +75,9 @@ public partial class SidebarUI : PanelContainer
 
         _powerFill = new ColorRect
         {
+            Name = "PowerFill",
             Color = new Color(0.2f, 0.85f, 0.25f),
+            Visible = false,
             AnchorLeft = 0f,
             AnchorRight = 1f,
             AnchorTop = 0.5f,
@@ -84,7 +87,9 @@ public partial class SidebarUI : PanelContainer
 
         _powerLabel = new Label
         {
-            Text = "0/0",
+            Name = "PowerTotals",
+            Text = "Gen 0\nUse 0",
+            TooltipText = "Power generated / power used",
             HorizontalAlignment = HorizontalAlignment.Center
         };
         _powerLabel.AddThemeFontSizeOverride("font_size", 11);
@@ -339,6 +344,7 @@ public partial class SidebarUI : PanelContainer
 
         foreach (var slot in _slots)
         {
+            slot.HintHighlight.Visible = _sim.HintBuildingCard == slot.DefId;
             bool isActive = queue.ActiveDefId == slot.DefId;
             int queuedCount = queue.QueuedDefIds.Count(id => id == slot.DefId);
 
@@ -402,8 +408,11 @@ public partial class SidebarUI : PanelContainer
             _powerFill.Color = new Color(0.2f, 0.88f, 0.28f);
         }
 
+        // A surplus bar is meaningful only when power is actually generated
+        // or consumed. No-capacity (0/0) is neither surplus nor low power.
+        _powerFill.Visible = player.PowerProduced != 0 || player.PowerConsumed != 0;
         _powerFill.AnchorTop = 1f - ratio;
-        _powerLabel.Text = $"{player.PowerProduced}/{player.PowerConsumed}";
+        _powerLabel.Text = $"Gen {player.PowerProduced}\nUse {player.PowerConsumed}";
     }
 
     private void RebuildBuildGrid(IReadOnlyList<TechItemSnapshot> items)
@@ -461,6 +470,24 @@ public partial class SidebarUI : PanelContainer
             statusLabel.AddThemeColorOverride("font_outline_color", Colors.Black);
             btn.AddChild(statusLabel);
 
+            // A transparent outline outside the icon/text; never intercept
+            // mouse input, never force a tab or alter production eligibility.
+            var highlight = new Panel
+            {
+                Name = "TutorialHighlight",
+                MouseFilter = MouseFilterEnum.Ignore,
+                Visible = false
+            };
+            highlight.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+            highlight.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+            {
+                BgColor = Colors.Transparent,
+                BorderColor = new Color("#f9db8a"),
+                BorderWidthLeft = 2, BorderWidthRight = 2,
+                BorderWidthTop = 2, BorderWidthBottom = 2
+            });
+            btn.AddChild(highlight);
+
             string defId = item.DefId;
             btn.GuiInput += (@event) => OnTileGuiInput(@event, defId);
 
@@ -470,6 +497,7 @@ public partial class SidebarUI : PanelContainer
                 Button = btn,
                 Progress = progress,
                 StatusLabel = statusLabel,
+                HintHighlight = highlight,
                 DefId = defId
             });
         }

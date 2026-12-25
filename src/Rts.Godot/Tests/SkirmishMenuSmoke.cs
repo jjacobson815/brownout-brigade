@@ -92,7 +92,9 @@ public partial class SkirmishMenuSmoke : Node
         Check(Step(view with { Buildings = [local, enemy] }) is null, "D11 visible enemy yard finishes hints");
         Check(Step(view) is null, "D11 finished hints do not return after losing sight");
 
-        Check(new TutorialHints().Observe(view with { Buildings = [], Units = [soldier] }, [], 1, true)?.StartsWith("Left-click or drag") == true, "No build hints without a Construction Yard");
+        var strikeHints = new TutorialHints();
+        Check(strikeHints.Observe(view with { Buildings = [], Units = [soldier] }, [], 1, true)?.StartsWith("Left-click or drag") == true, "No build hints without a Construction Yard");
+        Check(strikeHints.BuildingCardHint is null, "D108 strike-force-only mission has no build card highlight");
 
         var early = new TutorialHints();
         Check(early.Observe(view with { Buildings = [local, refinery, enemy], Units = [ordered] }, [], 1, false) is null, "D11 off hides hints");
@@ -101,6 +103,73 @@ public partial class SkirmishMenuSmoke : Node
         var ended = view with { Match = new MatchSnapshot(MatchPhase.Ended, 1, 1) };
         Check(new TutorialHints().Observe(ended, [], 1, true) is null, "D11 no hint after match ends");
         Check(ControlsPage.Rows.Length == 24, "D11 controls reference has all README rows");
+    }
+
+    private async Task VerifyD108(SimDriver sim, Vector2I size)
+    {
+        var sidebar = (Control)sim.FindChild("SidebarPanel", true, false)!;
+        var hint = (Label)sim.FindChild("TutorialHint", true, false)!;
+        var card = sidebar.FindChildren("*", "Button", true, false).OfType<Button>()
+            .Single(b => b.Text.StartsWith("Power Plant"));
+        Check(hint.Text.Contains("click its card", StringComparison.OrdinalIgnoreCase), "D108 initial cue names the card click");
+        var highlight = card.FindChild("TutorialHighlight", true, false) as Control;
+        var powerFill = sidebar.FindChild("PowerFill", true, false) as ColorRect;
+        var totals = sidebar.FindChild("PowerTotals", true, false) as Label;
+        Check(highlight is { Visible: true }, "D108 actual power card highlighted");
+        Check(powerFill is { Visible: false } && totals?.Text == "Gen 0\nUse 0", "D108 zero generated/used is neutral");
+        Check(sidebar.GetGlobalRect().Encloses(hint.GetGlobalRect()) && sidebar.GetGlobalRect().Encloses(totals!.GetGlobalRect()), "D108 hint and totals fit");
+        await Capture("d108-queue", size, "BB_D108_SCREENSHOTS");
+
+        await Click(card.GetGlobalRect().GetCenter());
+        // Waiting for 100 simulation ticks at 60 rendered frames per second
+        // dominated software-rendered CI. Accelerate only the test wait;
+        // SimDriver still consumes every real deterministic tick, including
+        // opponent and queue updates. Restore normal timing before UI clicks.
+        double originalTimeScale = Engine.TimeScale;
+        try
+        {
+            Engine.TimeScale = 8.0;
+            for (int n = 0; n < 600 && sim.CurrentSnapshot.GetPlayer(1)?.BuildingQueue.IsReady != true; n++) await Frames(1);
+        }
+        finally { Engine.TimeScale = originalTimeScale; }
+        Check(sim.CurrentSnapshot.GetPlayer(1)!.BuildingQueue is { ActiveDefId: "power_plant", IsReady: true }, "D108 actual power queue ready");
+        await Frames();
+        Check(hint.Text.Contains("READY", StringComparison.Ordinal) && hint.Text.Contains("click its card", StringComparison.OrdinalIgnoreCase), "D108 ready cue specifies second card click");
+        Check(highlight!.Visible && sim.PlacingBuildingDefId is null, "D108 READY is not yet placement mode");
+        await Capture("d108-ready", size, "BB_D108_SCREENSHOTS");
+
+        var yard = sim.CurrentSnapshot.Buildings.First(b => b.OwnerId == 1 && b.DefId == "conyard");
+        var camera = sim.GetNode<OrthoCamera>("Camera3D");
+        Vector2? target = null;
+        for (int dy = -8; dy <= 8 && target is null; dy++)
+        for (int dx = -8; dx <= 8 && target is null; dx++)
+        {
+            var tile = new Int2(yard.OriginTile.X + dx, yard.OriginTile.Y + dy);
+            if (!sim.CanPlaceBuilding("power_plant", tile)) continue;
+            var projected = camera.UnprojectPosition(new Vector3(tile.X + .5f, 0f, tile.Y + .5f));
+            if (projected.X > 150 && projected.X < sidebar.GetGlobalRect().Position.X - 30 &&
+                projected.Y > 80 && projected.Y < size.Y - 30) target = projected;
+        }
+        Check(target.HasValue, "D108 test has visible legal placement tile");
+        await Click(target!.Value);
+        Check(sim.CurrentSnapshot.GetPlayer(1)!.BuildingQueue.IsReady && sim.PlacingBuildingDefId is null, "D108 premature ground click cannot place");
+        Check(hint.Text.Contains("click its card", StringComparison.OrdinalIgnoreCase), "D108 next step still explicit after premature click");
+        await Click(card.GetGlobalRect().GetCenter());
+        await Frames();
+        Check(sim.PlacingBuildingDefId == "power_plant" && hint.Text.Contains("left-click", StringComparison.OrdinalIgnoreCase), "D108 READY card enters real placement and shows next instruction");
+        await Capture("d108-place", size, "BB_D108_SCREENSHOTS");
+        await Click(target.Value);
+        for (int n = 0; n < 60 && !sim.CurrentSnapshot.Buildings.Any(b => b.OwnerId == 1 && b.DefId == "power_plant"); n++) await Frames(1);
+        Check(sim.CurrentSnapshot.Buildings.Any(b => b.OwnerId == 1 && b.DefId == "power_plant"), "D108 actual legal power plant placed");
+        await Frames();
+        var player = sim.CurrentSnapshot.GetPlayer(1)!;
+        Check(powerFill!.Visible && totals!.Text == $"Gen {player.PowerProduced}\nUse {player.PowerConsumed}", "D108 power label agrees with actual snapshot");
+        Check(hint.Text.StartsWith("HINT") && hint.Text.Contains("Ore Refinery"), "D108 refinery cue after plant");
+        var newPowerCard = sidebar.FindChildren("*", "Button", true, false).OfType<Button>()
+            .SingleOrDefault(b => b.Text.StartsWith("Power Plant"));
+        Check(newPowerCard?.FindChild("TutorialHighlight", true, false) is not Control { Visible: true },
+            "D108 old power card highlight cleared");
+        await Capture("d108-placed", size, "BB_D108_SCREENSHOTS");
     }
 
     private async void Run()
@@ -187,6 +256,7 @@ public partial class SkirmishMenuSmoke : Node
                 Check(sidebar.GetGlobalRect().Encloses(tutorial.GetGlobalRect()) &&
                       !tutorial.GetGlobalRect().Intersects(minimap.GetGlobalRect()), "D11 hint contained in reserved sidebar layout");
                 await Capture("hint-match", size, "BB_D11_SCREENSHOTS");
+                await VerifyD108(first, size);
 
                 var pauseOverlay = first.GetNode<PauseOverlay>("PauseOverlay");
                 first.BeginPlacementMode("power_plant");
@@ -218,6 +288,7 @@ public partial class SkirmishMenuSmoke : Node
                 var hintToggle = (CheckButton)pauseOverlay.FindChild("Hints", true, false)!;
                 await Click(hintToggle.GetGlobalRect().GetCenter());
                 Check(!first.HintsEnabled && first.CurrentHint is null && !HintPreferences.Load(), "D11 pause toggle off and persisted");
+                Check(first.HintBuildingCard is null, "D108 disabled hints clear target card");
                 await Click(hintToggle.GetGlobalRect().GetCenter());
                 Check(first.HintsEnabled && HintPreferences.Load(), "D11 pause toggle back on and persisted");
                 var pauseControls = (Button)pauseOverlay.FindChild("Controls", true, false)!;
