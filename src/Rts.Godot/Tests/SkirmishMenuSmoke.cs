@@ -140,7 +140,7 @@ public partial class SkirmishMenuSmoke : Node
                 string[] mapFiles = Directory.GetFiles(Path.Combine(SkirmishLaunch.DataDirectory(), "maps"), "*.json")
                     .Select(f => Path.GetFileNameWithoutExtension(f)!).ToArray();
                 Check(list.ItemCount == mapFiles.Length && preview.Map is not null, $"all {mapFiles.Length} actual map files shown");
-                foreach (string id in new[] { "switchyard", "spillway", "gridiron_basin", "proving_ground", "rail_causeway", "relay_corridor", "ring_road", "three_locks", "twin_reservoirs" })
+                foreach (string id in new[] { "switchyard", "spillway", "gridiron_basin", "proving_ground", "rail_causeway", "relay_corridor", "ring_road", "three_locks", "twin_reservoirs", "iron_beltway" })
                     Check(mapFiles.Contains(id), "map present: " + id);
                 Check(list.GetGlobalRect().End.X <= size.X && start.GetGlobalRect().End.Y <= size.Y, "menu controls fit viewport");
                 Check(((Button)menu.FindChild("Quit", true, false)!).GetGlobalRect().End.Y <= size.Y, "start Quit fits viewport");

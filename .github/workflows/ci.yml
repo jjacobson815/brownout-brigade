@@ -138,8 +138,8 @@ jobs:
           timeout 420 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/TerrainComparisonSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/terrain-smoke.log"
           grep -F "BB-D09 TERRAIN SCREENSHOTS OK" "$RUNNER_TEMP/terrain-smoke.log"
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/terrain-smoke.log"; then exit 1; fi
-          # Nine maps: an edge view each, and a view beside blocked and opaque ground on the eight that have both.
-          test "$(find "$BB_D09_SCREENSHOTS" -name '*.png' | wc -l)" -eq 25
+          # Ten maps: an edge view each, and a view beside blocked and opaque ground on the nine that have both.
+          test "$(find "$BB_D09_SCREENSHOTS" -name '*.png' | wc -l)" -eq 28
       - uses: actions/upload-artifact@v7
         with:
           name: BB-D09-terrain-screenshots
