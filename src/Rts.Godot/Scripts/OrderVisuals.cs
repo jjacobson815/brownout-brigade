@@ -19,9 +19,11 @@ public partial class OrderVisuals : Node3D
     {
         _move = Mark("MoveOrder", new Color("#74f199"), mesh =>
         {
-            Stroke(mesh, new(0, .86f), new(0, -.86f), .13f);
-            Stroke(mesh, new(-.58f, -.25f), new(0, -.86f), .13f);
-            Stroke(mesh, new(0, -.86f), new(.58f, -.25f), .13f);
+            // Four equal strokes converge on an open center: a destination, not a travel direction.
+            Stroke(mesh, new(0, .90f), new(0, .30f), .13f);
+            Stroke(mesh, new(0, -.90f), new(0, -.30f), .13f);
+            Stroke(mesh, new(.90f, 0), new(.30f, 0), .13f);
+            Stroke(mesh, new(-.90f, 0), new(-.30f, 0), .13f);
         });
         _attackMove = Mark("AttackMoveOrder", new Color("#ffd36d"), mesh =>
         {
