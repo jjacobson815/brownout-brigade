@@ -188,7 +188,7 @@ locations from the local player's snapshot; they never affect the simulation.
 ### Sound effects
 
 The Settings page (from the start screen or pause menu) holds Sound volume, Mute,
-Hints, Reduced effects, Game speed and Team colors. Esc or Back returns to the previous menu.
+Hints, Reduced effects, Game speed, Team colors and Text size (Normal / Large 125%). Text size is remembered; only interface fonts and scrollable layouts change, not the match view. Esc or Back returns to the previous menu.
 The Sound volume slider and Mute switch are remembered in the local
 `user://settings.cfg` audio section. All audio is generated in `art/build_sounds.py`
 (Python standard library); no recorded sound, voice lines or music. Regenerate with

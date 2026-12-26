@@ -52,9 +52,10 @@ public partial class MissionGoalOverlay : CanvasLayer
         _titleLabel = new Label
         {
             Name = "MissionTitle",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
-        _titleLabel.AddThemeFontSizeOverride("font_size", 15);
+        _titleLabel.AddThemeFontSizeOverride("font_size", 16);
         _titleLabel.AddThemeColorOverride("font_color", new Color("#e4f2e9"));
         col.AddChild(_titleLabel);
 
@@ -103,7 +104,7 @@ public partial class MissionGoalOverlay : CanvasLayer
                 CustomMinimumSize = new Vector2(282, 0),
                 Text = FormatGoalLine(goal, tickRate)
             };
-            label.AddThemeFontSizeOverride("font_size", 13);
+            label.AddThemeFontSizeOverride("font_size", 14);
             label.AddThemeColorOverride("font_color", goal.Status switch
             {
                 MissionGoalStatus.Completed => new Color(0.45f, 0.95f, 0.55f),
@@ -111,6 +112,7 @@ public partial class MissionGoalOverlay : CanvasLayer
                 _ => new Color(0.88f, 0.93f, 0.95f)
             });
             _goalsBox.AddChild(label);
+            TextSizePreferences.ApplyTree(label);
         }
     }
 

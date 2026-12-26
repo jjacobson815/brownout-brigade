@@ -198,6 +198,17 @@ public partial class FieldGuidePage : Control
         return btn;
     }
 
+    public void ApplyTextLayout()
+    {
+        if (_list is null) return;
+        bool large = TextSizePreferences.Current == UiTextSize.Large;
+        var left = (VBoxContainer)_list.GetParent();
+        left.CustomMinimumSize = new Vector2(large ? 360 : 270, 0);
+        _list.CustomMinimumSize = new Vector2(large ? 360 : 270, 0);
+        if (_detailBox.FindChild("WarheadGrid", true, false) is GridContainer wh)
+            wh.Columns = large ? 2 : 5;
+    }
+
     private void RebuildEntries()
     {
         _allEntries.Clear();
@@ -319,8 +330,10 @@ public partial class FieldGuidePage : Control
             whTitle.AddThemeColorOverride("font_color", new Color("#f9db8a"));
             _detailBox.AddChild(whTitle);
 
-            var whRow = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-            whRow.AddThemeConstantOverride("separation", 12);
+            var whRow = new GridContainer { Name = "WarheadGrid", Columns = TextSizePreferences.Current == UiTextSize.Large ? 2 : 5,
+                SizeFlagsHorizontal = SizeFlags.ExpandFill };
+            whRow.AddThemeConstantOverride("h_separation", 12);
+            whRow.AddThemeConstantOverride("v_separation", 4);
             _detailBox.AddChild(whRow);
 
             foreach (var (armor, pct) in FieldGuideData.BuildWarheadMultipliers(_rules, warhead))
@@ -347,6 +360,7 @@ public partial class FieldGuidePage : Control
             AutowrapMode = TextServer.AutowrapMode.WordSmart
         };
         _detailBox.AddChild(notesLabel);
+        TextSizePreferences.ApplyTree(_detailBox);
     }
 
     private void ClearDetail()
