@@ -48,6 +48,7 @@ public partial class SidebarUI : PanelContainer
     private Button _fullScreenBtn = null!;
     private DisplaySettings _display = null!;
     private GridContainer _grid = null!, _tabGrid = null!, _toolGrid = null!;
+    private VBoxContainer _mainCol = null!;
     private ScrollContainer _mainScroll = null!, _cardScroll = null!;
     private Control _powerWarningSlot = null!, _mapLabelSlot = null!;
     private Label _hintLabel = null!;
@@ -217,7 +218,8 @@ public partial class SidebarUI : PanelContainer
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             SizeFlagsVertical = SizeFlags.ExpandFill
         };
-        mainCol.AddThemeConstantOverride("separation", 6);
+        _mainCol = mainCol;
+        mainCol.AddThemeConstantOverride("separation", 3);
         _mainScroll = new ScrollContainer { Name = "SidebarScroll", SizeFlagsHorizontal = SizeFlags.ExpandFill,
             SizeFlagsVertical = SizeFlags.ExpandFill, HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
             VerticalScrollMode = ScrollContainer.ScrollMode.Disabled, FollowFocus = true };
@@ -360,11 +362,12 @@ public partial class SidebarUI : PanelContainer
         if (!large) _mainScroll.ScrollVertical = 0;
         _tabGrid.Columns = large ? 2 : 3;
         _toolGrid.Columns = large ? 2 : 3;
-        foreach (var btn in _tabButtons.Values) btn.CustomMinimumSize = new Vector2(0, large ? 48 : 38);
-        _idleMinerBtn.CustomMinimumSize = new Vector2(0, large ? 48 : 38);
+        _mainCol.AddThemeConstantOverride("separation", large ? 6 : 3);
+        foreach (var btn in _tabButtons.Values) btn.CustomMinimumSize = new Vector2(0, large ? 48 : 32);
+        _idleMinerBtn.CustomMinimumSize = new Vector2(0, large ? 48 : 32);
         _powerWarningSlot.CustomMinimumSize = new Vector2(0, large ? 92 : 54);
         _mapLabelSlot.CustomMinimumSize = new Vector2(0, large ? 58 : 32);
-        _minimap.CustomMinimumSize = new Vector2(0, large ? 110 : 142);
+        _minimap.CustomMinimumSize = new Vector2(0, large ? 110 : 104);
         _grid.Columns = large ? 1 : 2;
         // Two 80px cards plus the inner scrollbar must fit the fixed 240px sidebar.
         _grid.AddThemeConstantOverride("h_separation", large ? 6 : 4);
@@ -375,7 +378,7 @@ public partial class SidebarUI : PanelContainer
 
     private static void ApplyCardTextLayout(TileSlot slot, bool large)
     {
-        slot.Button.CustomMinimumSize = new Vector2(80, large ? 160 : 124);
+        slot.Button.CustomMinimumSize = new Vector2(80, large ? 160 : 96);
         slot.HotkeyBadge.Size = large ? new Vector2(22, 24) : new Vector2(17, 18);
         slot.HotkeyLabel.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
     }
@@ -617,14 +620,26 @@ public partial class SidebarUI : PanelContainer
         RefreshExplanation();
     }
 
-    // Use the same ordering for visible wrappers, badges and shortcut activation. Updating
-    // synchronously also handles a tab key followed by a card key before the next frame.
+    // The early-tech path comes first, independent of current unlocks. Any future catalog
+    // entry follows the known entries in stable ordinal ID order. Core retains its own order.
+    private static int CardPriority(string id) => id switch
+    {
+        "power_plant" or "pillbox" or "infantry" or "harvester" or "bomber" => 0,
+        "refinery" or "gun_turret" or "rocket_infantry" or "light_tank" => 1,
+        "barracks" or "flak_turret" or "heavy_tank" => 2,
+        "war_factory" => 3,
+        "airfield" => 4,
+        _ => int.MaxValue
+    };
+
+    // Use the same fixed ordering for visible wrappers, badges and shortcut activation.
+    // Updating synchronously also handles a tab key followed by a card key before the next frame.
     private TechItemSnapshot[] RefreshCatalog(PlayerSnapshot player)
     {
         if (ReferenceEquals(_catalogPlayer, player) && _catalogTab == _activeTab && _lastCatalogKey.Length > 0)
             return _orderedCatalog;
         var catalog = player.AvailableBuildings.Concat(player.AvailableUnits).Where(i => i.Tab == _activeTab).ToArray();
-        var items = catalog.OrderByDescending(i => i.IsUnlocked).ToArray();
+        var items = catalog.OrderBy(i => CardPriority(i.DefId)).ThenBy(i => i.DefId, StringComparer.Ordinal).ToArray();
         string catalogKey = $"{_activeTab}:{string.Join(",", catalog.Select(i => i.DefId))}";
         if (catalogKey != _lastCatalogKey)
         {
@@ -735,7 +750,7 @@ public partial class SidebarUI : PanelContainer
         {
             var btn = new Button
             {
-                CustomMinimumSize = new Vector2(80, 124),
+                CustomMinimumSize = new Vector2(80, 96),
                 Icon = ModelLibrary.Icon(item.DefId),
                 ExpandIcon = true,
                 IconAlignment = HorizontalAlignment.Center,
