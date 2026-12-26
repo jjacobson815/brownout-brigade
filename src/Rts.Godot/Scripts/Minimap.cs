@@ -17,6 +17,7 @@ public partial class Minimap : Control
     private static readonly Color Enemy = new(1f, 0.30f, 0.28f);
 
     private SimSnapshot? _snapshot;
+    private AttackAlertTracker? _attackAlerts;
     private OrthoCamera _camera = null!;
     private bool _dragging;
 
@@ -31,10 +32,11 @@ public partial class Minimap : Control
         TooltipText = "Minimap: click or drag to move the camera.";
     }
 
-    public void SetSnapshot(SimSnapshot snapshot)
+    public void SetSnapshot(SimSnapshot snapshot, AttackAlertTracker? attackAlerts = null)
     {
-        if (ReferenceEquals(snapshot, _snapshot)) return;
+        if (ReferenceEquals(snapshot, _snapshot) && ReferenceEquals(attackAlerts, _attackAlerts)) return;
         _snapshot = snapshot;
+        _attackAlerts = attackAlerts;
         QueueRedraw();
     }
 
@@ -48,6 +50,11 @@ public partial class Minimap : Control
         snapshot.ViewerPlayerId == SimDriver.LocalPlayerId
             ? snapshot.Units.Where(u => u.Hp > 0)
             : Enumerable.Empty<UnitSnapshot>();
+
+    internal static IEnumerable<AttackAlert> VisibleAttackAlerts(SimSnapshot snapshot, AttackAlertTracker tracker) =>
+        snapshot.ViewerPlayerId == SimDriver.LocalPlayerId && snapshot.Visibility is { } visibility
+            ? tracker.Active(snapshot.CurrentTick).Where(a => visibility.GetState(a.Position.ToTile(snapshot.MilliPerTile)) == VisibilityState.Visible)
+            : Enumerable.Empty<AttackAlert>();
 
     private Rect2 MapRect(SimSnapshot snap)
     {
@@ -103,6 +110,19 @@ public partial class Minimap : Control
         {
             Vector2 center = map.Position + new Vector2(unit.Pos.X / (float)snap.MilliPerTile * tile.X, unit.Pos.Y / (float)snap.MilliPerTile * tile.Y);
             DrawCircle(center, Mathf.Clamp(tile.X * 0.7f, 2f, 4f), unit.OwnerId == SimDriver.LocalPlayerId ? OwnUnit : Enemy);
+        }
+        if (_attackAlerts is { } alerts)
+        {
+            // Never paint a marker in current fog; its own-victim location remains available to the camera shortcut.
+            foreach (var alert in VisibleAttackAlerts(snap, alerts))
+            {
+                Vector2 center = map.Position + new Vector2(alert.Position.X / (float)snap.MilliPerTile * tile.X,
+                    alert.Position.Y / (float)snap.MilliPerTile * tile.Y);
+                bool bright = ((snap.CurrentTick - alert.Tick) / 5) % 2 == 0;
+                // A stroke changes size as well as brightness; color is not the only cue.
+                DrawArc(center, bright ? 9f : 6f, 0, Mathf.Tau, 24,
+                    bright ? new Color("#ffbf54") : new Color("#ff8750"), 2f, true);
+            }
         }
         DrawRect(map, new Color(0.57f, 0.62f, 0.64f), filled: false, width: 1f);
     }

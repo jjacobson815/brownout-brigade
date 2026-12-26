@@ -109,6 +109,8 @@ seed is retained on restart.
 | **Arrow Keys / Screen Edges / Middle-Drag** | Pan the 45° orthographic camera |
 | **WASD** | Pan the camera while no units are selected |
 | **Mouse Wheel** | Zoom orthographic camera in/out |
+| **Space / Home** | Return to starting view / center the living own Construction Yard (starting view if none) |
+| **L** | Center the last own building or Ore Miner attack alert, if any |
 | **Minimap Left-Click / Drag** | Move the camera to a map location; ground and known ore, own forces, and currently visible enemies only |
 | **Ctrl+1–9** | Save the selected living units to a control group (overwrites that group) |
 | **1–9** | Recall a nonempty group (dead units are removed); press the same number twice quickly to center the camera on the group |

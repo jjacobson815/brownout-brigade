@@ -99,6 +99,9 @@ jobs:
           grep -F "BB-D04 SMOKE OK" "$RUNNER_TEMP/menu-smoke.log"
           timeout 60 "$godot" --headless --path src/Rts.Godot --audio-driver Dummy --fixed-fps 60 res://Tests/UnitSelectionSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/selection-smoke.log"
           grep -F "BB-D13 SELECTION SMOKE OK" "$RUNNER_TEMP/selection-smoke.log"
+          timeout 90 "$godot" --headless --path src/Rts.Godot --audio-driver Dummy --fixed-fps 60 res://Tests/AttackAlertSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/attack-alert-smoke.log"
+          grep -F "BB-D14 ALERT SMOKE OK" "$RUNNER_TEMP/attack-alert-smoke.log"
+          if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/attack-alert-smoke.log"; then exit 1; fi
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/selection-smoke.log"; then exit 1; fi
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/menu-smoke.log"; then exit 1; fi
           test "$(find "$BB_D04_SCREENSHOTS" -name '*.png' | wc -l)" -eq 6

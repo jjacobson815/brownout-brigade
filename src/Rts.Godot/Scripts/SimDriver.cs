@@ -131,6 +131,7 @@ public partial class SimDriver : Node3D
 
     public SimSnapshot CurrentSnapshot => _snapshot;
     public RulesDatabase Rules => _rules;
+    public AttackAlertTracker AttackAlerts { get; private set; } = null!;
     public MatchStatsReport GetMatchResults() => _matchRecorder.GetReportForViewer(LocalPlayerId);
     public string? PlacingBuildingDefId => _placingBuildingDefId;
     public IReadOnlyCollection<int> SelectedUnitIds => _selectedUnitIds;
@@ -156,6 +157,7 @@ public partial class SimDriver : Node3D
         string data = SkirmishLaunch.DataDirectory();
         _rules = RulesDatabase.LoadFromFile(Path.Combine(data, "rules.json"));
         _tickIntervalSeconds = 1.0 / _rules.Sim.TickRateHz;
+        AttackAlerts = new AttackAlertTracker(_rules, LocalPlayerId);
 
         MatchChoice = SkirmishLaunch.Choice ?? new SkirmishChoice("proving_ground", "normal");
         var maps = SkirmishLaunch.LoadMaps(data, _rules);
@@ -291,6 +293,7 @@ public partial class SimDriver : Node3D
             _matchRecorder.RecordTick(_world);
             _snapshot = _world.CreateSnapshotForPlayer(LocalPlayerId);
             SkirmishSoundCues.Observe(previous, _snapshot, LocalPlayerId, sound => Audio.TryPlay(sound, _snapshot.CurrentTick));
+            AttackAlerts.Observe(previous, _snapshot);
             PlayTickEvents();
             PruneDeadSelections();
             RefreshTutorialHint();

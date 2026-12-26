@@ -24,6 +24,7 @@ public partial class SidebarUI : PanelContainer
     private ProductionTab _activeTab = ProductionTab.Buildings;
 
     private Minimap _minimap = null!;
+    private Label _mapLabel = null!;
     private Label _creditsLabel = null!;
     private Label _powerLabel = null!;
     private ColorRect _powerFill = null!;
@@ -112,9 +113,10 @@ public partial class SidebarUI : PanelContainer
         _creditsLabel.AddThemeFontSizeOverride("font_size", 20);
         mainCol.AddChild(_creditsLabel);
 
-        var mapLabel = new Label { Text = "MINIMAP · click / drag", HorizontalAlignment = HorizontalAlignment.Center };
-        mapLabel.AddThemeFontSizeOverride("font_size", 11);
-        mainCol.AddChild(mapLabel);
+        _mapLabel = new Label { Name = "AttackAlertLabel", Text = "MINIMAP · click / drag",
+            HorizontalAlignment = HorizontalAlignment.Center, TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis };
+        _mapLabel.AddThemeFontSizeOverride("font_size", 11);
+        mainCol.AddChild(_mapLabel);
         _minimap = new Minimap { Name = "Minimap" };
         _minimap.Initialize(_sim.GetNode<OrthoCamera>("Camera3D"));
         mainCol.AddChild(_minimap);
@@ -320,7 +322,16 @@ public partial class SidebarUI : PanelContainer
     public override void _Process(double delta)
     {
         var snap = _sim.CurrentSnapshot;
-        _minimap.SetSnapshot(snap);
+        _minimap.SetSnapshot(snap, _sim.AttackAlerts);
+        string? alert = _sim.AttackAlerts.CurrentText(snap.CurrentTick);
+        string mapText = alert ?? "MINIMAP · click / drag";
+        if (_mapLabel.Text != mapText)
+        {
+            _mapLabel.Text = mapText;
+            _mapLabel.TooltipText = alert is null ? "Minimap: click or drag." : alert + " — L to go there";
+            if (alert is null) _mapLabel.RemoveThemeColorOverride("font_color");
+            else _mapLabel.AddThemeColorOverride("font_color", new Color("#ffbf54"));
+        }
         var player = snap.GetPlayer(SimDriver.LocalPlayerId);
         if (player is null) return;
 
