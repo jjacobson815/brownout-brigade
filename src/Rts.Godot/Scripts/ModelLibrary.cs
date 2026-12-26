@@ -17,6 +17,13 @@ public static class ModelLibrary
     public static Node3D Instantiate(string defId, Color teamColor)
     {
         Node3D model = Instantiate(defId);
+        ApplyTeamColor(model, teamColor);
+        return model;
+    }
+
+    /// <summary>Only the SetSurfaceOverrideMaterial team slots change; the mesh and other materials stay intact.</summary>
+    public static void ApplyTeamColor(Node3D model, Color teamColor)
+    {
         foreach (MeshInstance3D part in Meshes(model))
         {
             for (int i = 0; i < part.Mesh.GetSurfaceCount(); i++)
@@ -36,7 +43,6 @@ public static class ModelLibrary
                 part.SetSurfaceOverrideMaterial(i, material);
             }
         }
-        return model;
     }
 
     public static IEnumerable<MeshInstance3D> Meshes(Node3D model) =>
