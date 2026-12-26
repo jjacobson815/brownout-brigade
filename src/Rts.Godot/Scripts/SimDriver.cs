@@ -113,6 +113,7 @@ public partial class SimDriver : Node3D
     private MeshInstance3D _placementGhost = null!;
     private StandardMaterial3D _ghostMaterial = null!;
     private Node3D _rallyMarker = null!;
+    private OrderVisuals _orderVisuals = null!;
     private StandardMaterial3D? _strikeMaterial;
 
     private readonly Dictionary<int, BuildingVisual> _buildingVisuals = new();
@@ -219,6 +220,8 @@ public partial class SimDriver : Node3D
 
         CreatePlacementGhost();
         CreateRallyMarker();
+        _orderVisuals = new OrderVisuals { Name = "OrderVisuals" };
+        AddChild(_orderVisuals);
         AddChild(new MissionGoalOverlay { Name = "MissionGoalOverlay" });
         AddChild(new MatchOverlay { Name = "MatchOverlay" });
         AddChild(new PauseOverlay { Name = "PauseOverlay" });
@@ -303,6 +306,8 @@ public partial class SimDriver : Node3D
         SyncVisuals((float)(_accumulator / _tickIntervalSeconds), (float)delta);
         UpdatePlacementGhost();
         UpdateRallyMarker();
+        UpdateDefenseRange();
+        _orderVisuals.Advance(delta, _snapshot);
         UpdateStrikeMarkers();
         _effects.Advance((float)delta);
     }
@@ -312,6 +317,7 @@ public partial class SimDriver : Node3D
     public void SubmitCommand(ISimCommand command)
     {
         _world.EnqueueCommand(command);
+        _orderVisuals.ObserveSubmission(command, _snapshot);
         // The acknowledgement says the local UI submitted an order, not that
         // a hidden target was hit or that the command succeeded.
         if (command.PlayerId == LocalPlayerId && command is (MoveUnitsCommand or AttackTargetCommand or
@@ -1097,12 +1103,51 @@ public partial class SimDriver : Node3D
 
     private void UpdateRallyMarker()
     {
-        var rallyPoint = SelectedBuilding?.RallyPoint;
+        var building = SelectedBuilding;
+        var rallyPoint = building is { OwnerId: LocalPlayerId, Hp: > 0 } &&
+            _snapshot.Match.Phase != MatchPhase.Ended ? building.RallyPoint : null;
         _rallyMarker.Visible = rallyPoint is not null;
-        if (rallyPoint is { } tile)
+        _orderVisuals.SetRallyLine(null, null);
+        if (rallyPoint is { } tile && building is not null)
         {
             _rallyMarker.Position = new Vector3(tile.X + 0.5f, 0f, tile.Y + 0.5f);
+            // The flag already existed; connect only the selected own Barracks/War Factory.
+            if (building.DefId is "barracks" or "war_factory")
+            {
+                var from = new Vector3(building.OriginTile.X + building.Footprint.X * .5f, 0,
+                    building.OriginTile.Y + building.Footprint.Y * .5f);
+                _orderVisuals.SetRallyLine(from, _rallyMarker.Position);
+            }
         }
+    }
+
+    private void UpdateDefenseRange()
+    {
+        if (_snapshot.Match.Phase == MatchPhase.Ended)
+        {
+            _orderVisuals.SetDefenseRange(null, default, 0);
+            return;
+        }
+
+        BuildingDef? def = null;
+        Int2 origin = default;
+        if (_placingBuildingDefId is { } placing)
+        {
+            if (_hoveredTile is { } tile && _rules.TryGetBuilding(placing, out def)) origin = tile;
+            else def = null;
+        }
+        else if (SelectedBuilding is { OwnerId: LocalPlayerId, Hp: > 0, IsRemembered: false } building)
+        {
+            def = _rules.GetBuilding(building.DefId);
+            origin = building.OriginTile;
+        }
+        if (def is not { Category: "defense", IsArmed: true })
+        {
+            _orderVisuals.SetDefenseRange(null, default, 0);
+            return;
+        }
+        var center = new Vector3(origin.X + def.Footprint.X * .5f, 0, origin.Y + def.Footprint.Y * .5f);
+        _orderVisuals.SetDefenseRange(center, def.Footprint, def.AttackRangeMilli / (float)_snapshot.MilliPerTile);
     }
 
     /// <summary>Marks where the selected jets are about to drop their bombs.</summary>

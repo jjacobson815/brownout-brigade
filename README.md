@@ -137,6 +137,11 @@ seed is retained on restart.
 | **Playfield Left-Click (Placement)** | Place `READY` building when ghost is green (within 6-tile build radius) |
 | **Playfield Right-Click (Placement)** | Exit building placement mode |
 
+Order feedback on currently visible ground uses a brief arrow for move, diamond-arrow for attack-move,
+and crossed ring for attack. A selected Barracks or War Factory shows its rally flag and straight indicator
+(not a predicted path). A selected or placing defense shows its rules-based range measured from the footprint edge.
+These are local indicators, not guarantees that an order or shot will succeed.
+
 > The match ends with a Victory, Defeat, or Draw banner. The selected computer opponent plays the match at its chosen difficulty.
 
 ### Quick Skirmish Smoke Test
