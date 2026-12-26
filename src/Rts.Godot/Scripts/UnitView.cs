@@ -119,7 +119,7 @@ public sealed class UnitView
     }
 
     /// <summary>Places the unit for this frame, <paramref name="alpha"/> of the way from the previous tick to the latest.</summary>
-    public void Update(UnitSnapshot u, float milliPerTile, float alpha, float delta, bool isSelected, BattleEffects effects)
+    public void Update(UnitSnapshot u, float milliPerTile, float alpha, float delta, bool isSelected, BattleEffects effects, bool highContrastHealth = false)
     {
         Vector3 prev = Position(u.PrevPos, u.PrevAltitudeMilli, milliPerTile);
         Vector3 current = Position(u.Pos, u.AltitudeMilli, milliPerTile);
@@ -158,11 +158,18 @@ public sealed class UnitView
             _cargo.Visible = u.Cargo > 0;
             _cargo.Scale = new Vector3(1f, 0.25f + fill * 0.75f, 1f);
         }
-        HealthBar.Update(_hpFill, _hpMaterial, u.MaxHp > 0 ? (float)u.Hp / u.MaxHp : 1f, 0.85f);
+        HealthBar.Update(_hpFill, _hpMaterial, u.MaxHp > 0 ? (float)u.Hp / u.MaxHp : 1f, 0.85f, highContrastHealth);
         for (int i = 0; i < _pips.Count; i++)
         {
             _pips[i].AlbedoColor = i < (u.Aircraft?.Ammo ?? 0) ? FullPip : EmptyPip;
         }
+    }
+
+    public void ApplyTeamPalette(UnitSnapshot unit, Color color, bool highContrastHealth)
+    {
+        ModelLibrary.ApplyTeamColor(Model, color);
+        HealthBar.Update(_hpFill, _hpMaterial, unit.MaxHp > 0 ? (float)unit.Hp / unit.MaxHp : 1f,
+            .85f, highContrastHealth);
     }
 
     /// <summary>Kicks the gun back and rocks the hull. Returns where the shots leave from.</summary>

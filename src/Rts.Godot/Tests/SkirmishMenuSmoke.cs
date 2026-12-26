@@ -262,6 +262,19 @@ public partial class SkirmishMenuSmoke : Node
                 await KeyPress(priorSpeed == 3 ? Key.Up : Key.Down);
                 await KeyPress(Key.Enter);
                 Check(speed.Selected != priorSpeed, "keyboard changes game speed in Settings");
+                await KeyPress(Key.Tab);
+                var palette = (OptionButton)settingsPage.FindChild("TeamPalette", true, false)!;
+                Check(palette.HasFocus() && palette.ItemCount == 3, "Tab reaches team palette in Settings");
+                int priorPalette = palette.Selected;
+                await KeyPress(Key.Enter);
+                await KeyPress(priorPalette == 2 ? Key.Up : Key.Down);
+                await KeyPress(Key.Enter);
+                Check(palette.Selected != priorPalette && (int)TeamPalettePreferences.Load() == palette.Selected,
+                    "keyboard selects and remembers team palette");
+                await KeyPress(Key.Enter);
+                await KeyPress(priorPalette == 2 ? Key.Down : Key.Up);
+                await KeyPress(Key.Enter);
+                Check(palette.Selected == priorPalette, "keyboard restores prior palette");
                 var audioPref = SkirmishAudio.ReadSettings();
                 Check(Mathf.IsEqualApprox(audioPref.Volume, (float)(volume.Value / 100)) && audioPref.Muted != priorMute &&
                     HintPreferences.Load() != priorHints && EffectsPreferences.Load() != priorReduced &&
