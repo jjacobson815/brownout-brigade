@@ -174,7 +174,8 @@ jobs:
           test "$(find "$BB_D30_SCREENSHOTS" -name '*.png' | wc -l)" -eq 14
           (cd "$BB_D30_SCREENSHOTS" && sha256sum *.png > image-sha256.txt)
           export BB_D29_SCREENSHOTS="$RUNNER_TEMP/bb-d29-screenshots"
-          mkdir -p "$BB_D29_SCREENSHOTS"
+          export BB_D34_SCREENSHOTS="$RUNNER_TEMP/bb-d34-screenshots"
+          mkdir -p "$BB_D29_SCREENSHOTS" "$BB_D34_SCREENSHOTS"
           XDG_DATA_HOME="$RUNNER_TEMP/bb-d29-settings" BB_D29_ISOLATED_SETTINGS=1 timeout 600 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/TextSizeSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/text-size-smoke.log"
           grep -F "BB-D29 TEXT SIZE SMOKE OK" "$RUNNER_TEMP/text-size-smoke.log"
           if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL|ObjectDB instances were leaked' "$RUNNER_TEMP/text-size-smoke.log"; then exit 1; fi
@@ -183,6 +184,9 @@ jobs:
               folder="$BB_D29_SCREENSHOTS/$mode-$dims"
               test "$(find "$folder" -name '*.png' | wc -l)" -eq 17
               (cd "$folder" && sha256sum *.png > image-sha256.txt)
+              d34="$BB_D34_SCREENSHOTS/$mode-$dims"
+              test "$(find "$d34" -name '*.png' | wc -l)" -eq 2
+              (cd "$d34" && sha256sum *.png > image-sha256.txt)
             done
           done
           for mode in write read; do
@@ -330,6 +334,15 @@ jobs:
             ${{ runner.temp }}/text-size-smoke.log
             ${{ runner.temp }}/d29-settings-write.log
             ${{ runner.temp }}/d29-settings-read.log
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: BB-D34-ui-polish
+          path: |
+            ${{ runner.temp }}/bb-d34-screenshots
+            ${{ runner.temp }}/text-size-smoke.log
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v7

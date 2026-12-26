@@ -1,5 +1,6 @@
 using Godot;
 using Rts.Core.Rules;
+using Rts.Core.Simulation;
 
 namespace Rts.GodotApp;
 
@@ -12,7 +13,7 @@ public partial class FieldGuidePage : Control
 {
     private enum EntryKind { Unit, Building }
     private enum FilterKind { All, Units, Buildings }
-    private sealed record GuideEntry(EntryKind Kind, string Id, string DisplayName, string Tag);
+    private sealed record GuideEntry(EntryKind Kind, string Id, string DisplayName, string Tag, ProductionTab Tab);
 
     private RulesDatabase? _rules;
     private readonly List<GuideEntry> _allEntries = [];
@@ -217,16 +218,34 @@ public partial class FieldGuidePage : Control
         foreach (string id in _rules.UnitIds)
         {
             UnitDef u = _rules.GetUnit(id);
-            _allEntries.Add(new GuideEntry(EntryKind.Unit, id, u.DisplayName, "Unit"));
+            var tab = ProductionQueue.TabForUnitCategory(u.Category);
+            string tag = tab switch { ProductionTab.Infantry => "Infantry", ProductionTab.Vehicles => "Vehicle", _ => "Aircraft" };
+            _allEntries.Add(new GuideEntry(EntryKind.Unit, id, u.DisplayName, tag, tab));
         }
 
         foreach (string id in _rules.BuildingIds)
         {
             BuildingDef b = _rules.GetBuilding(id);
             string tag = b.Category == BuildingCategories.Defense ? "Defense" : "Building";
-            _allEntries.Add(new GuideEntry(EntryKind.Building, id, b.DisplayName, tag));
+            _allEntries.Add(new GuideEntry(EntryKind.Building, id, b.DisplayName, tag, ProductionQueue.TabForBuilding(b)));
         }
+        // Same five categories and priority as the production sidebar. The
+        // Construction Yard is not buildable, but belongs first in Buildings.
+        _allEntries.Sort((a, b) =>
+        {
+            int category = GuideTabOrder(a.Tab).CompareTo(GuideTabOrder(b.Tab));
+            if (category != 0) return category;
+            int priority = (a.Id == "conyard" ? -1 : SidebarUI.CardPriority(a.Id))
+                .CompareTo(b.Id == "conyard" ? -1 : SidebarUI.CardPriority(b.Id));
+            return priority != 0 ? priority : StringComparer.Ordinal.Compare(a.Id, b.Id);
+        });
     }
+
+    private static int GuideTabOrder(ProductionTab tab) => tab switch
+    {
+        ProductionTab.Buildings => 0, ProductionTab.Defenses => 1, ProductionTab.Infantry => 2,
+        ProductionTab.Vehicles => 3, _ => 4
+    };
 
     private void ApplyFilter(FilterKind kind)
     {
