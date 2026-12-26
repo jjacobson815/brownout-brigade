@@ -25,6 +25,11 @@ public sealed class CommandQueue
         _pending.Add((command, _nextSequence++));
     }
 
+    /// <summary>Returns a snapshot without draining or changing pending arrival order.</summary>
+    internal ISimCommand[] SnapshotPending() => Count == 0 ? [] : KeepsArrivalOrder
+        ? _pending.Select(x => x.Command).ToArray()
+        : _pending.OrderBy(x => x.Command.PlayerId).ThenBy(x => x.Sequence).Select(x => x.Command).ToArray();
+
     public void DrainInto(List<ISimCommand> destination)
     {
         ArgumentNullException.ThrowIfNull(destination);

@@ -308,6 +308,19 @@ public sealed record ReplayData(
             throw new ReplayValidationException("Queued ground commands require replay format version 3.");
     }
 
+    // Compare serialized command content, including list contents instead of array identity.
+    internal static bool CommandsEqual(IReadOnlyList<ISimCommand> a, IReadOnlyList<ISimCommand> b)
+    {
+        if (a.Count != b.Count) return false;
+        for (int i = 0; i < a.Count; i++)
+        {
+            if (!string.Equals(JsonSerializer.Serialize(ToCommandDto(a[i]), CompactJsonOptions),
+                JsonSerializer.Serialize(ToCommandDto(b[i]), CompactJsonOptions), StringComparison.Ordinal))
+                return false;
+        }
+        return true;
+    }
+
     private static CommandDto ToCommandDto(ISimCommand command) => command switch
     {
         QueueBuildCommand c => new CommandDto
