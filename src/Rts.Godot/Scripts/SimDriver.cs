@@ -462,10 +462,15 @@ public partial class SimDriver : Node3D
         u.HarvesterState is null && (_rules.GetUnit(u.DefId).IsArmed || _rules.GetUnit(u.DefId).Bomb is not null))
         .Select(u => u.Id);
 
+    // One definition serves both the I shortcut and the sidebar count.
+    private IEnumerable<UnitSnapshot> StandingIdleMiners() =>
+        _snapshot.Units.Where(u => IsLivingOwnUnit(u) && u.HarvesterState == HarvesterFsmState.Idle && u.Pos == u.PrevPos);
+
+    public int IdleMinerCount => StandingIdleMiners().Count();
+
     public UnitSnapshot? NextIdleMiner(int previousId)
     {
-        var idle = _snapshot.Units.Where(u => IsLivingOwnUnit(u) && u.HarvesterState == HarvesterFsmState.Idle &&
-            u.Pos == u.PrevPos).OrderBy(u => u.Id).ToArray();
+        var idle = StandingIdleMiners().OrderBy(u => u.Id).ToArray();
         return idle.FirstOrDefault(u => u.Id > previousId) ?? idle.FirstOrDefault();
     }
 

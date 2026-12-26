@@ -334,16 +334,22 @@ public partial class BoxSelector : Control
                 _sim.SetSelectedUnits(_sim.FightingUnitIds());
                 return true;
             case Key.I:
-                if (_sim.NextIdleMiner(_lastIdleMinerId) is not { } miner) return true;
-                ResetSelectionGesture();
-                _lastIdleMinerId = miner.Id;
-                _sim.SetSelectedUnits([miner.Id]);
-                int milli = _sim.CurrentSnapshot.MilliPerTile;
-                _camera.FocusOnWorldPosition(new Vector3(miner.Pos.X / (float)milli, 0, miner.Pos.Y / (float)milli), setAsHome: false);
+                SelectNextIdleMiner();
                 return true;
             default:
                 return false;
         }
+    }
+
+    /// <summary>Both the I shortcut and the sidebar button use the same selection cycle.</summary>
+    public void SelectNextIdleMiner()
+    {
+        if (_sim.NextIdleMiner(_lastIdleMinerId) is not { } miner) return;
+        ResetSelectionGesture();
+        _lastIdleMinerId = miner.Id;
+        _sim.SetSelectedUnits([miner.Id]);
+        int milli = _sim.CurrentSnapshot.MilliPerTile;
+        _camera.FocusOnWorldPosition(new Vector3(miner.Pos.X / (float)milli, 0, miner.Pos.Y / (float)milli), setAsHome: false);
     }
 
     private void ResetSelectionGesture()

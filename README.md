@@ -131,7 +131,7 @@ seed is retained on restart.
 | **Double-click (own unit)** | Select living own units of that type in the visible playfield |
 | **Shift+Left-click (own unit) / Shift+Left-drag** | Add or remove one unit / add box members to the selection |
 | **F** | Select all living fighting units (not Ore Miners) |
-| **I** | Select and center the next standing-idle Ore Miner |
+| **I** | Select and center the next standing-idle Ore Miner (or click the sidebar Miners count) |
 | **Left-Click (Ground)** | Issue `MoveUnitsCommand` to selected units (green cursor) |
 | **Left-Click (Enemy)** | Issue `AttackTargetCommand` to selected units (red cursor, shown if any of them can hurt it) |
 | **Left-Click (Ground, Barracks / War Factory selected)** | Set its rally point |
