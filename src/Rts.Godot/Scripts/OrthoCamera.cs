@@ -11,8 +11,8 @@ public partial class OrthoCamera : Camera3D
 {
     private const float BasePanSpeed = 24f;
     private const float DefaultZoom = 24f;
-    private const float DeadzoneHorizontalMarginRatio = 0.22f;
-    private const float DeadzoneVerticalMarginRatio = 0.18f;
+    private const float EdgePanMarginPx = 20f;
+    private const float MaxEdgePanRatio = 0.04f;
     private const float RightEdgePanDelaySeconds = 0.25f;
     private const float SidebarWidthPx = 240f;
     private const float WindowEdgePx = 4f;
@@ -30,7 +30,7 @@ public partial class OrthoCamera : Camera3D
     private bool _hasZoomAnchor;
     private bool _isMiddleDragging;
     private float _rightEdgeHoverTimer;
-    private bool _isMouseTrapEnabled = true;
+    private bool? _mouseTrapOverride;
     private SimDriver _sim = null!;
 
     public override void _Ready()
@@ -49,17 +49,34 @@ public partial class OrthoCamera : Camera3D
     {
         if (what == NotificationWMWindowFocusOut)
         {
+            _isMiddleDragging = false;
+            _rightEdgeHoverTimer = 0f;
             Input.MouseMode = Input.MouseModeEnum.Visible;
         }
     }
 
+    private bool IsMouseTrapActive()
+    {
+        if (_mouseTrapOverride is { } explicitChoice) return explicitChoice;
+        Window window = GetWindow();
+        return window.Mode is Window.ModeEnum.Fullscreen or Window.ModeEnum.ExclusiveFullscreen;
+    }
+
     /// <summary>
-    /// Traps the mouse once it is inside the focused window. Trapping it on focus alone would snatch it away from a player who
-    /// is moving or resizing the window by its frame.
+    /// Traps the mouse once it is inside the focused window (by default in Full Screen, or whenever toggled via F10).
+    /// Trapping it on focus alone would snatch it away from a player who is moving or resizing the window by its frame.
     /// </summary>
     private void UpdateMouseTrap()
     {
-        if (!_isMouseTrapEnabled || Input.MouseMode == Input.MouseModeEnum.Confined) return;
+        if (!IsMouseTrapActive())
+        {
+            if (Input.MouseMode == Input.MouseModeEnum.Confined)
+            {
+                Input.MouseMode = Input.MouseModeEnum.Visible;
+            }
+            return;
+        }
+        if (Input.MouseMode == Input.MouseModeEnum.Confined) return;
 
         Window window = GetWindow();
         if (window.HasFocus() &&
@@ -96,7 +113,8 @@ public partial class OrthoCamera : Camera3D
                 return;
             }
 
-            if (key.Keycode == Key.Space || key.Keycode == Key.Home)
+            if ((key.Keycode == Key.Space || key.Keycode == Key.Home) &&
+                !key.CtrlPressed && !key.AltPressed && !key.MetaPressed && !key.ShiftPressed)
             {
                 if (GetTree().Paused) return;
                 var yard = key.Keycode == Key.Home
@@ -115,9 +133,10 @@ public partial class OrthoCamera : Camera3D
                 return;
             }
 
-            if (key.Keycode == Key.F10)
+            if (key.Keycode == Key.F10 &&
+                !key.CtrlPressed && !key.AltPressed && !key.MetaPressed && !key.ShiftPressed)
             {
-                _isMouseTrapEnabled = !_isMouseTrapEnabled;
+                _mouseTrapOverride = !IsMouseTrapActive();
                 Input.MouseMode = Input.MouseModeEnum.Visible; // UpdateMouseTrap takes it from here
                 GetViewport().SetInputAsHandled();
                 return;
@@ -206,6 +225,14 @@ public partial class OrthoCamera : Camera3D
             transformDirty = true;
         }
 
+        if (!GetWindow().HasFocus())
+        {
+            _isMiddleDragging = false;
+            _rightEdgeHoverTimer = 0f;
+            if (transformDirty) UpdateTransform();
+            return;
+        }
+
         Vector2 input = Vector2.Zero;
 
         // With units selected, A and S are orders (see BoxSelector), so the letter keys stop panning.
@@ -232,13 +259,13 @@ public partial class OrthoCamera : Camera3D
             mouse.X = playWidth - 1f;
         }
 
-        // Pan whenever the cursor leaves the centered deadzone box inside the gameplay area.
+        // Pan only when the cursor reaches the narrow screen-edge strip (never across the inner playfield).
         if (!_isMiddleDragging &&
             mouse.X >= 0f && mouse.X < playWidth &&
             mouse.Y >= 0f && mouse.Y <= viewSize.Y)
         {
-            float marginX = playWidth * DeadzoneHorizontalMarginRatio;
-            float marginY = viewSize.Y * DeadzoneVerticalMarginRatio;
+            float marginX = Mathf.Min(EdgePanMarginPx, playWidth * MaxEdgePanRatio);
+            float marginY = Mathf.Min(EdgePanMarginPx, viewSize.Y * MaxEdgePanRatio);
 
             if (mouse.X < marginX)
             {
@@ -295,6 +322,18 @@ public partial class OrthoCamera : Camera3D
             Mathf.Clamp(pos.X, MapMin, _sim.CurrentSnapshot.MapWidth),
             0f,
             Mathf.Clamp(pos.Z, MapMin, _sim.CurrentSnapshot.MapHeight));
+    }
+
+    internal bool TryGetGroundViewCorners(Vector3[] corners)
+    {
+        if (corners.Length < 4 || GetViewport() is not { } viewport) return false;
+        Vector2 viewSize = viewport.GetVisibleRect().Size;
+        float playWidth = Mathf.Max(1f, viewSize.X - SidebarWidthPx);
+        if (viewSize.Y <= 1f) return false;
+        return TryProjectScreenToGround(new Vector2(0f, 0f), out corners[0]) &&
+               TryProjectScreenToGround(new Vector2(playWidth, 0f), out corners[1]) &&
+               TryProjectScreenToGround(new Vector2(playWidth, viewSize.Y), out corners[2]) &&
+               TryProjectScreenToGround(new Vector2(0f, viewSize.Y), out corners[3]);
     }
 
     private bool TryProjectScreenToGround(Vector2 screenPos, out Vector3 groundPos)

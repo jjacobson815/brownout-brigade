@@ -8,7 +8,7 @@ public partial class SettingsPage : Control
     private readonly SimDriver? _sim;
     private readonly Action<TeamPalette>? _paletteChanged;
     private HSlider _volume = null!;
-    private CheckButton _mute = null!, _hints = null!, _reduced = null!;
+    private CheckButton _mute = null!, _hints = null!, _reduced = null!, _fullScreen = null!;
     private OptionButton _speed = null!, _palette = null!, _textSize = null!;
     private Control? _returnFocus, _previousPanel;
 
@@ -33,11 +33,11 @@ public partial class SettingsPage : Control
         {
             BgColor = new Color("#1c2a30"), BorderColor = new Color("#68848b"),
             BorderWidthLeft = 1, BorderWidthRight = 1, BorderWidthTop = 1, BorderWidthBottom = 1,
-            ContentMarginLeft = 28, ContentMarginRight = 28, ContentMarginTop = 24, ContentMarginBottom = 24
+            ContentMarginLeft = 28, ContentMarginRight = 28, ContentMarginTop = 20, ContentMarginBottom = 20
         });
         center.AddChild(panel);
         var col = new VBoxContainer();
-        col.AddThemeConstantOverride("separation", 16);
+        col.AddThemeConstantOverride("separation", 12);
         panel.AddChild(col);
         var title = new Label { Text = "SETTINGS", HorizontalAlignment = HorizontalAlignment.Center };
         title.AddThemeFontSizeOverride("font_size", 28);
@@ -104,6 +104,22 @@ public partial class SettingsPage : Control
         };
         textRow.AddChild(_textSize);
         col.AddChild(textRow);
+        _fullScreen = new CheckButton { Name = "FullScreenToggle", Text = "Full screen  (F11)" };
+        _fullScreen.Toggled += enabled =>
+        {
+            if (FindDisplaySettings() is { } display)
+            {
+                display.SetFullScreen(enabled);
+            }
+            else
+            {
+                using var cfg = new ConfigFile();
+                cfg.Load("user://settings.cfg");
+                cfg.SetValue("display", "full_screen", enabled);
+                cfg.Save("user://settings.cfg");
+            }
+        };
+        col.AddChild(_fullScreen);
         var back = new Button { Name = "SettingsBack", Text = "Back  (Esc)", CustomMinimumSize = new Vector2(0, 42) };
         back.Pressed += Close;
         col.AddChild(back);
@@ -121,6 +137,7 @@ public partial class SettingsPage : Control
         _speed.Select((int)(_sim?.Speed ?? MatchSpeedPreferences.Load()));
         _palette.Select((int)(_sim?.Palette ?? TeamPalettePreferences.Load()));
         _textSize.Select((int)TextSizePreferences.Current);
+        _fullScreen.SetPressedNoSignal(ReadFullScreenState());
         previousPanel.Visible = false;
         Visible = true;
         _volume.GrabFocus();
@@ -131,5 +148,16 @@ public partial class SettingsPage : Control
         Visible = false;
         if (_previousPanel is not null) _previousPanel.Visible = true;
         _returnFocus?.GrabFocus();
+    }
+
+    private DisplaySettings? FindDisplaySettings() =>
+        _sim?.GetNodeOrNull<DisplaySettings>("DisplaySettings")
+        ?? GetTree().CurrentScene?.GetNodeOrNull<DisplaySettings>("DisplaySettings");
+
+    private bool ReadFullScreenState()
+    {
+        if (FindDisplaySettings() is { } display) return display.IsFullScreen;
+        using var cfg = new ConfigFile();
+        return cfg.Load("user://settings.cfg") == Error.Ok && cfg.GetValue("display", "full_screen", false).AsBool();
     }
 }

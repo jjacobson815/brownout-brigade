@@ -369,6 +369,26 @@ jobs:
           path: ${{ runner.temp }}/bb-d11-screenshots
           if-no-files-found: error
           retention-days: 14
+      - name: Run AG04 play-test regression smoke
+        run: |
+          set -euo pipefail
+          godot="$(ls ~/godot/*/Godot_v*_linux.x86_64)"
+          export AG04_FAULTS_SCREENSHOTS="$RUNNER_TEMP/ag04-faults-screenshots"
+          mkdir -p "$AG04_FAULTS_SCREENSHOTS" "$RUNNER_TEMP/ag04-faults-settings"
+          XDG_DATA_HOME="$RUNNER_TEMP/ag04-faults-settings" timeout 180 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/Ag04FaultsSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/ag04-faults-smoke.log"
+          grep -F "AG04_FAULTS_SMOKE_OK" "$RUNNER_TEMP/ag04-faults-smoke.log"
+          if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL|ObjectDB instances were leaked' "$RUNNER_TEMP/ag04-faults-smoke.log"; then exit 1; fi
+          test "$(find "$AG04_FAULTS_SCREENSHOTS" -name '*.png' | wc -l)" -eq 5
+          (cd "$AG04_FAULTS_SCREENSHOTS" && sha256sum *.png > image-sha256.txt)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: AG04-faults-screenshots
+          path: |
+            ${{ runner.temp }}/ag04-faults-screenshots
+            ${{ runner.temp }}/ag04-faults-smoke.log
+          if-no-files-found: error
+          retention-days: 14
       - name: Capture actual map edges and terrain
         run: |
           set -euo pipefail

@@ -92,6 +92,7 @@ public partial class SimDriver : Node3D
     private double _presentationTicks;
     private Label _speedBadge = null!;
     private PanelContainer _speedPanel = null!;
+    private Button _menuButton = null!;
     public MatchSpeed Speed { get; private set; } = MatchSpeed.Normal;
     public int PresentationTick => (int)_presentationTicks;
 
@@ -120,6 +121,24 @@ public partial class SimDriver : Node3D
             MouseFilter = Control.MouseFilterEnum.Ignore };
         _speedPanel.AddChild(_speedBadge);
         layer.AddChild(_speedPanel);
+        _menuButton = new Button
+        {
+            Name = "HudMenuButton",
+            Text = "Menu (Esc)",
+            TooltipText = "Pause match, open Settings, Controls, or Field Guide (Esc)",
+            FocusMode = Control.FocusModeEnum.None,
+            GrowHorizontal = Control.GrowDirection.Begin,
+            GrowVertical = Control.GrowDirection.End,
+            AnchorLeft = 1f,
+            AnchorRight = 1f,
+            OffsetLeft = -362,
+            OffsetRight = -250,
+            OffsetTop = 9,
+            OffsetBottom = 38
+        };
+        _menuButton.AddThemeFontSizeOverride("font_size", 12);
+        _menuButton.Pressed += OpenPauseMenu;
+        layer.AddChild(_menuButton);
         SetMatchSpeed(MatchSpeedPreferences.Load(), remember: false);
     }
 
@@ -386,6 +405,12 @@ public partial class SimDriver : Node3D
         }
         RefreshTutorialHint();
 
+        if (_menuButton is not null)
+        {
+            bool canPause = _snapshot.Match.Phase != MatchPhase.Ended &&
+                            _snapshot.GetPlayer(LocalPlayerId)?.IsDefeated != true;
+            if (_menuButton.Visible != canPause) _menuButton.Visible = canPause;
+        }
         SyncVisuals((float)(_accumulator / _tickIntervalSeconds), (float)matchDelta);
         UpdatePlacementGhost();
         UpdateRallyMarker();

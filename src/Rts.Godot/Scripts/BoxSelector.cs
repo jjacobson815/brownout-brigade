@@ -97,8 +97,9 @@ public partial class BoxSelector : Control
     {
         if (@event is InputEventKey { Pressed: true, Echo: false } key)
         {
+            bool noCommandModifier = !key.CtrlPressed && !key.AltPressed && !key.MetaPressed;
             if (_sim.GetNode<SidebarUI>("Sidebar/SidebarPanel").TryHandleProductionHotkey(key) ||
-                TryHandleGroupHotkey(key) || TryHandleSelectionHotkey(key) || TryHandleHotkey(key.Keycode))
+                TryHandleGroupHotkey(key) || TryHandleSelectionHotkey(key) || (noCommandModifier && TryHandleHotkey(key.Keycode)))
             {
                 _lastSelectedClickId = 0;
                 GetViewport().SetInputAsHandled();

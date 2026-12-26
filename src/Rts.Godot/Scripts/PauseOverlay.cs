@@ -36,12 +36,13 @@ public partial class PauseOverlay : CanvasLayer
         var column = new VBoxContainer();
         panel.AddChild(column);
         column.AddThemeConstantOverride("separation", 12);
-        var title = new Label { Text = "SKIRMISH PAUSED", HorizontalAlignment = HorizontalAlignment.Center };
+        bool isMission = _sim.MatchChoice.MissionId is not null;
+        var title = new Label { Text = isMission ? "MISSION PAUSED" : "SKIRMISH PAUSED", HorizontalAlignment = HorizontalAlignment.Center };
         title.AddThemeFontSizeOverride("font_size", 28);
         column.AddChild(title);
         _resume = AddButton(column, "Resume", "Resume", Resume);
-        AddButton(column, "Restart", "Restart match", () => Leave(SkirmishLaunch.MatchScene));
-        AddButton(column, "ChangeMap", "Change map / difficulty", () => Leave(SkirmishLaunch.MenuScene));
+        AddButton(column, "Restart", isMission ? "Restart mission" : "Restart match", () => Leave(SkirmishLaunch.MatchScene));
+        AddButton(column, "ChangeMap", isMission ? "Mission select" : "Change map / difficulty", () => Leave(SkirmishLaunch.MenuScene));
         AddButton(column, "Quit", "Quit to desktop", () =>
         {
             if (_leaving) return;

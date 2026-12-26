@@ -15,6 +15,10 @@ public partial class Minimap : Control
     private TeamPalette _palette = TeamPalette.Standard;
     private readonly Vector2[] _diamond = new Vector2[4];
     private readonly Vector2[] _outline = new Vector2[5];
+    private readonly Vector3[] _viewCornersWorld = new Vector3[4];
+    private readonly Vector2[] _viewFrame = new Vector2[5];
+    private Vector3 _lastCameraPos;
+    private float _lastCameraSize;
 
     public void SetPalette(TeamPalette palette)
     {
@@ -49,6 +53,17 @@ public partial class Minimap : Control
         MouseDefaultCursorShape = CursorShape.PointingHand;
         FocusMode = FocusModeEnum.None;
         SetPalette(TeamPalette.Standard);
+    }
+
+    public override void _Process(double delta)
+    {
+        if (_camera is null || _snapshot is null) return;
+        if (_camera.GlobalPosition != _lastCameraPos || !Mathf.IsEqualApprox(_camera.Size, _lastCameraSize))
+        {
+            _lastCameraPos = _camera.GlobalPosition;
+            _lastCameraSize = _camera.Size;
+            QueueRedraw();
+        }
     }
 
     public void SetSnapshot(SimSnapshot snapshot, AttackAlertTracker? attackAlerts = null)
@@ -157,6 +172,18 @@ public partial class Minimap : Control
                 DrawArc(center, bright ? 9f : 6f, 0, Mathf.Tau, 24,
                     bright ? new Color("#ffbf54") : new Color("#ff8750"), 2f, true);
             }
+        }
+        if (_camera is not null && _camera.TryGetGroundViewCorners(_viewCornersWorld))
+        {
+            Vector2 minBound = map.Position;
+            Vector2 maxBound = map.End;
+            for (int i = 0; i < 4; i++)
+            {
+                Vector2 pt = map.Position + new Vector2(_viewCornersWorld[i].X * tile.X, _viewCornersWorld[i].Z * tile.Y);
+                _viewFrame[i] = pt.Clamp(minBound, maxBound);
+            }
+            _viewFrame[4] = _viewFrame[0];
+            DrawPolyline(_viewFrame, new Color(0.95f, 0.98f, 1f, 0.85f), 1.4f, true);
         }
         DrawRect(map, new Color(0.57f, 0.62f, 0.64f), filled: false, width: 1f);
     }

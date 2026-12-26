@@ -47,5 +47,5 @@ void fragment() {
 	float unexplored = 1.0 - smoothstep(0.3, 0.75, known.r + cloud);
 	float unseen = 1.0 - smoothstep(0.25, 0.8, known.g + cloud * 0.6);
 	ALBEDO = mix(vec3(0.025, 0.035, 0.055), vec3(0.012, 0.015, 0.02), unexplored);
-	ALPHA = max(unexplored * 0.97, unseen * 0.52);
+	ALPHA = max(unexplored, unseen * 0.52);
 }
