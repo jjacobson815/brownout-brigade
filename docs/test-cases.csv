@@ -137,7 +137,8 @@ BRB-51,Settings,Should,Any match,Full screen,"1. Press F11, then Alt+Enter.
 2. Use the Full Screen button in the sidebar and the switch in Settings.
 3. Alt+Tab to another program and back.","Every way switches between full screen and window, and nothing is cut off. After Alt+Tab the map doesn't scroll by itself, and the game reacts normally.",2026-12-26
 BRB-52,Settings,Should,"Large text, start screen and a match",Large text,"1. Set Text size to Large (125%).
-2. Look at the start screen, a mission briefing, the sidebar, the pause menu and the field guide.","All text is larger, nothing overlaps, and everything can still be reached by scrolling. Known fault: in a small window only one production card fits at a time (task BB-D33).",2026-12-26
+2. Look at the start screen, a mission briefing, the sidebar, the pause menu and the field guide.
+3. In a 1280x720 window, open each production tab and look at the first cards. Try a card with the mouse and its letter key; switch back to Normal.","All text is larger and readable; the first two full cards fit without scrolling when the tab has at least two (Aircraft has one), with an image to the left and name, cost and key to the right. The power and attack alert spaces remain fixed. Remaining cards and controls can be reached by scrolling. Mouse and key give the same action; Normal keeps the original layout.",2026-12-26
 BRB-53,Settings,Should,Any match,Team colors,"1. In Settings try Sky blue / orange and Yellow / deep blue.
 2. Look at units, buildings, health bars and the minimap.","Units, buildings and minimap change at once. You can always tell your side from the enemy, also by shape on the minimap: circles and squares are yours, diamonds are the enemy.",2026-12-26
 BRB-54,Keys,Should,"Skirmish: Switchyard, Easy",Sidebar keys,"1. Press F1 to F5.

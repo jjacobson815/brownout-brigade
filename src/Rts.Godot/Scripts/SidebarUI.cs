@@ -19,6 +19,8 @@ public partial class SidebarUI : PanelContainer
         public required Panel HintHighlight { get; init; }
         public required Panel HotkeyBadge { get; init; }
         public required Label HotkeyLabel { get; init; }
+        public required Control LargeContent { get; init; }
+        public required TextureRect LargeIcon { get; init; }
         public required string DefId { get; init; }
     }
 
@@ -361,26 +363,51 @@ public partial class SidebarUI : PanelContainer
         _mainScroll.VerticalScrollMode = large ? ScrollContainer.ScrollMode.Auto : ScrollContainer.ScrollMode.Disabled;
         if (!large) _mainScroll.ScrollVertical = 0;
         _tabGrid.Columns = large ? 2 : 3;
-        _toolGrid.Columns = large ? 2 : 3;
-        _mainCol.AddThemeConstantOverride("separation", large ? 6 : 3);
-        foreach (var btn in _tabButtons.Values) btn.CustomMinimumSize = new Vector2(0, large ? 48 : 32);
-        _idleMinerBtn.CustomMinimumSize = new Vector2(0, large ? 48 : 32);
+        // Keep full tab names. The narrower three-tool row only fits if the
+        // actual scaled button minima fit alongside both possible scrollbars.
+        _toolGrid.Columns = large && _repairBtn.GetCombinedMinimumSize().X +
+            _sellBtn.GetCombinedMinimumSize().X + _primaryBtn.GetCombinedMinimumSize().X + 8 > 166 ? 2 : 3;
+        _mainCol.AddThemeConstantOverride("separation", 3);
+        foreach (var btn in _tabButtons.Values) btn.CustomMinimumSize = new Vector2(0, large ? 40 : 32);
+        _idleMinerBtn.CustomMinimumSize = new Vector2(0, large ? 40 : 32);
         _powerWarningSlot.CustomMinimumSize = new Vector2(0, large ? 92 : 54);
         _mapLabelSlot.CustomMinimumSize = new Vector2(0, large ? 58 : 32);
         _minimap.CustomMinimumSize = new Vector2(0, large ? 110 : 104);
         _grid.Columns = large ? 1 : 2;
         // Two 80px cards plus the inner scrollbar must fit the fixed 240px sidebar.
         _grid.AddThemeConstantOverride("h_separation", large ? 6 : 4);
-        _cardScroll.CustomMinimumSize = new Vector2(0, large ? 176 : 0);
+        _cardScroll.CustomMinimumSize = new Vector2(0, large ? 190 : 0);
         _explanationText.CustomMinimumSize = new Vector2(large ? 320 : 282, 0);
         foreach (var slot in _slotById.Values) ApplyCardTextLayout(slot, large);
     }
 
     private static void ApplyCardTextLayout(TileSlot slot, bool large)
     {
-        slot.Button.CustomMinimumSize = new Vector2(80, large ? 160 : 96);
-        slot.HotkeyBadge.Size = large ? new Vector2(22, 24) : new Vector2(17, 18);
+        slot.Button.CustomMinimumSize = new Vector2(80, large ? 88 : 96);
+        slot.LargeContent.Visible = large;
+        slot.Button.Icon = large ? null : slot.LargeIcon.Texture;
+        // Keep the real button text for tooltips, focus, accessibility and
+        // existing shortcuts; only its painting is replaced in large mode.
+        foreach (string color in new[] { "font_color", "font_hover_color", "font_pressed_color",
+            "font_hover_pressed_color", "font_focus_color", "font_disabled_color", "font_outline_color" })
+        {
+            if (large) slot.Button.AddThemeColorOverride(color, Colors.Transparent);
+            else slot.Button.RemoveThemeColorOverride(color);
+        }
+        slot.HotkeyBadge.AnchorLeft = slot.HotkeyBadge.AnchorRight = large ? 1 : 0;
+        slot.HotkeyBadge.OffsetLeft = large ? -26 : 2;
+        slot.HotkeyBadge.OffsetRight = large ? -4 : 19;
+        slot.HotkeyBadge.OffsetTop = large ? 52 : 2;
+        slot.HotkeyBadge.OffsetBottom = large ? 76 : 20;
         slot.HotkeyLabel.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        slot.StatusLabel.AnchorRight = large ? 0 : 1;
+        slot.StatusLabel.AnchorBottom = large ? 0 : .25f;
+        slot.StatusLabel.OffsetRight = large ? 57 : 0;
+        slot.StatusLabel.OffsetTop = large ? 52 : 0;
+        slot.StatusLabel.OffsetBottom = large ? 76 : 0;
+        slot.StatusLabel.VerticalAlignment = large ? VerticalAlignment.Center : VerticalAlignment.Top;
+        slot.Progress.AnchorTop = large ? .9f : .82f;
+        slot.Progress.OffsetTop = 0;
     }
 
     private void SwitchTab(ProductionTab tab)
@@ -576,6 +603,7 @@ public partial class SidebarUI : PanelContainer
             var slot = _slotById[item.DefId];
             slot.HintHighlight.Visible = _sim.HintBuildingCard == slot.DefId;
             slot.Button.SelfModulate = item.IsUnlocked ? Colors.White : new Color(.58f, .62f, .65f);
+            if (slot.LargeContent.Visible) slot.LargeContent.Modulate = slot.Button.SelfModulate;
             bool isActive = queue.ActiveDefId == slot.DefId;
             int queuedCount = queue.QueuedDefIds.Count(id => id == slot.DefId);
 
@@ -761,6 +789,32 @@ public partial class SidebarUI : PanelContainer
                 Text = $"{item.DisplayName}\n${item.Cost}"
             };
 
+            // Large mode gets an explicit compact, sideways layout. All
+            // presentation children ignore input; the original button remains
+            // the single click/focus/action target for either text size.
+            var largeContent = new Control { Name = "LargeCardContent", Visible = false,
+                MouseFilter = MouseFilterEnum.Ignore };
+            btn.AddChild(largeContent);
+            largeContent.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+            var largeIcon = new TextureRect { Name = "LargeCardIcon", Texture = btn.Icon,
+                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+                MouseFilter = MouseFilterEnum.Ignore, Position = new Vector2(4, 4), Size = new Vector2(49, 46) };
+            largeContent.AddChild(largeIcon);
+            var largeName = new Label { Name = "LargeCardName", Text = item.DisplayName,
+                AutowrapMode = TextServer.AutowrapMode.WordSmart,
+                VerticalAlignment = VerticalAlignment.Center,
+                MouseFilter = MouseFilterEnum.Ignore, AnchorRight = 1,
+                OffsetLeft = 58, OffsetRight = -4, OffsetTop = 1, OffsetBottom = 51 };
+            largeName.AddThemeFontSizeOverride("font_size", 13);
+            largeContent.AddChild(largeName);
+            var largePrice = new Label { Name = "LargeCardPrice", Text = $"${item.Cost}",
+                VerticalAlignment = VerticalAlignment.Center,
+                MouseFilter = MouseFilterEnum.Ignore, AnchorRight = 1,
+                OffsetLeft = 58, OffsetRight = -30, OffsetTop = 52, OffsetBottom = 76 };
+            largePrice.AddThemeFontSizeOverride("font_size", 13);
+            largeContent.AddChild(largePrice);
+
             var progress = new ProgressBar
             {
                 MinValue = 0,
@@ -836,6 +890,8 @@ public partial class SidebarUI : PanelContainer
                 HintHighlight = highlight,
                 HotkeyBadge = badge,
                 HotkeyLabel = hotkeyLabel,
+                LargeContent = largeContent,
+                LargeIcon = largeIcon,
                 DefId = defId
             };
             _slotById.Add(defId, slot);
