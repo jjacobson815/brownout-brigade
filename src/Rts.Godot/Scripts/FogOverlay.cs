@@ -40,6 +40,24 @@ public partial class FogOverlay : MeshInstance3D
         CustomAabb = new Aabb(new Vector3(-1000f, -1000f, -1000f), new Vector3(2000f, 2000f, 2000f));
     }
 
+    public override void _ExitTree()
+    {
+        // These resources belong to this one match, not the shared asset cache. Release the texture
+        // binding before its wrapper so a restarted match does not depend on finalizer timing.
+        var material = MaterialOverride as ShaderMaterial;
+        var mesh = Mesh;
+        MaterialOverride = null;
+        Mesh = null;
+        if (material is not null)
+        {
+            material.SetShaderParameter("knowledge", default);
+            material.Dispose();
+        }
+        mesh?.Dispose();
+        _texture.Dispose();
+        _image.Dispose();
+    }
+
     public void Advance(VisibilitySnapshot visibility, float delta)
     {
         float step = FadePerSecond * delta;

@@ -1,4 +1,7 @@
 using Godot;
+using Rts.Core.Math;
+using Rts.Core.Simulation;
+using Rts.Core.Vision;
 
 namespace Rts.GodotApp;
 
@@ -14,6 +17,9 @@ public partial class BattleEffects : Node3D
     private const float AbyssDepth = 15f;
     private const float WreckSeconds = 14f;
     private const float WreckSinkSeconds = 3f;
+    private const int MaxVehicleWrecks = 48;
+    private const int MaxBuildingRemains = 24;
+    private const int MaxBodies = 48;
 
     private static readonly Color FireCore = new(2.3f, 1.55f, 0.6f);
     private static readonly Color FireBody = new(1.7f, 0.66f, 0.13f);
@@ -46,12 +52,24 @@ public partial class BattleEffects : Node3D
         public float Size { get; init; } = 1f;
         public float Age { get; set; }
         public float SmokeTimer { get; set; }
+        public StandardMaterial3D? FadeMaterial { get; set; }
 
         /// <summary>A turret thrown off by the blast, spinning until it lands.</summary>
         public Node3D? Loose { get; init; }
         public Vector3 LooseVelocity { get; set; }
         public Vector3 LooseSpin { get; set; }
         public float LooseRestHeight { get; init; }
+    }
+
+    private sealed class Remains
+    {
+        public required Node3D Root { get; init; }
+        public required Tween Tween { get; init; }
+        public required float Life { get; init; }
+        public Vector3? SmokeOrigin { get; init; }
+        public float Age { get; set; }
+        public float SmokeTimer { get; set; } = 0.8f;
+        public StandardMaterial3D? FadeMaterial { get; set; }
     }
 
     private sealed class FallingJet
@@ -73,6 +91,8 @@ public partial class BattleEffects : Node3D
     private readonly List<FlashLight> _lights = new();
     private readonly List<Rocket> _rockets = new();
     private readonly List<Wreck> _wrecks = new();
+    private readonly List<Remains> _buildingRemains = new();
+    private readonly List<Remains> _bodies = new();
     private readonly List<FallingJet> _fallingJets = new();
 
     private ParticleLayer _scorch = null!;
@@ -89,11 +109,14 @@ public partial class BattleEffects : Node3D
     private StandardMaterial3D _rocketMaterial = null!;
     private float _time;
     private float _shake;
+    private VisibilitySnapshot? _visibility;
+    private Func<Vector3, bool> _showAftermath = null!;
 
     public void Initialize(Camera3D camera, Vector2 mapSize)
     {
         _camera = camera;
         _mapArea = new Rect2(Vector2.Zero, mapSize);
+        _showAftermath = CanShowAt;
 
         var scorchMaterial = LoadShader("smoke");
         scorchMaterial.SetShaderParameter("lighting", 0f);
@@ -125,6 +148,13 @@ public partial class BattleEffects : Node3D
 
     private static ShaderMaterial LoadShader(string name) => new() { Shader = GD.Load<Shader>($"res://Shaders/{name}.gdshader") };
 
+    /// <summary>Only local-view visibility can authorize drawing persistent effects.</summary>
+    public void SetViewerSnapshot(SimSnapshot view) =>
+        _visibility = view.ViewerPlayerId == SimDriver.LocalPlayerId ? view.Visibility : null;
+
+    private bool CanShowAt(Vector3 point) => _visibility?.GetState(
+        new Int2(Mathf.FloorToInt(point.X), Mathf.FloorToInt(point.Z))) == VisibilityState.Visible;
+
     public void Advance(float delta)
     {
         _time += delta;
@@ -139,12 +169,15 @@ public partial class BattleEffects : Node3D
         AdvanceRockets(delta);
         AdvanceFallingJets(delta);
         AdvanceWrecks(delta);
+        AdvanceRemains(_buildingRemains, delta);
+        AdvanceRemains(_bodies, delta);
         AdvanceLights(delta);
 
         Basis cameraBasis = _camera.GlobalBasis;
         foreach (var layer in new[] { _scorch, _pocks, _rings, _smoke, _fire, _streaks, _trails, _chunks })
         {
-            layer.Advance(delta, cameraBasis);
+            bool aftermath = layer == _scorch || layer == _pocks || layer == _smoke || layer == _fire || layer == _chunks;
+            layer.Advance(delta, cameraBasis, aftermath ? _showAftermath : null);
         }
 
         _shake = Mathf.Max(0f, _shake - delta * 1.6f);
@@ -443,23 +476,28 @@ public partial class BattleEffects : Node3D
 
     private void Pock(Vector3 at, float size, float darkness) => Mark(_pocks, at, size, darkness, 12f);
 
-    private void Mark(ParticleLayer layer, Vector3 at, float size, float darkness, float seconds) => layer.Emit(new Particle
+    private void Mark(ParticleLayer layer, Vector3 at, float size, float darkness, float seconds)
     {
-        // Slightly different heights keep overlapping marks from flickering.
-        Position = new Vector3(at.X, 0.02f + Range(0f, 0.012f), at.Z),
-        Life = seconds,
-        StartSize = size,
-        EndSize = size * 1.05f,
-        Angle = Range(0f, 6.28f),
-        StartColor = new Color(0.03f, 0.028f, 0.025f, darkness),
-        EndColor = new Color(0.03f, 0.028f, 0.025f, 0f)
-    });
+        if (!CanShowAt(at)) return;
+        layer.Emit(new Particle
+        {
+            // Slightly different heights keep overlapping marks from flickering.
+            Position = new Vector3(at.X, 0.02f + Range(0f, 0.012f), at.Z),
+            Life = seconds,
+            StartSize = size,
+            EndSize = size * 1.05f,
+            Angle = Range(0f, 6.28f),
+            StartColor = new Color(0.03f, 0.028f, 0.025f, darkness),
+            EndColor = new Color(0.03f, 0.028f, 0.025f, 0f)
+        });
+    }
 
     // --- Ongoing smoke and engines -----------------------------------------
 
     /// <summary>Smoke, and flames when it is bad, from something damaged. Call about ten times a second.</summary>
     public void DamageSmoke(Vector3 at, float spread, bool burning)
     {
+        if (!CanShowAt(at)) return;
         float shade = burning ? 0.08f : 0.28f;
         Puff(_smoke, at + Scatter(spread * 0.4f), Vector3.Up * Range(0.6f, 1.1f) + Scatter(0.15f), Range(0.9f, 1.6f), 0.14f,
             Range(0.4f, 0.7f), new Color(shade, shade, shade, 0.5f), new Color(shade, shade, shade, 0f), gravity: -0.2f);
@@ -527,6 +565,13 @@ public partial class BattleEffects : Node3D
         model.GlobalTransform = place;
         Char(model);
 
+        model.Visible = CanShowAt(model.GlobalPosition);
+        if (_wrecks.Count == MaxVehicleWrecks)
+        {
+            _wrecks[0].Root.Visible = false;
+            _wrecks[0].Root.QueueFree();
+            _wrecks.RemoveAt(0);
+        }
         var turret = model.GetNodeOrNull<Node3D>("Turret");
         _wrecks.Add(new Wreck
         {
@@ -551,7 +596,7 @@ public partial class BattleEffects : Node3D
         tween.TweenProperty(model, "rotation:x", -Mathf.Pi / 2f, 0.32f).SetEase(Tween.EaseType.In).SetTrans(Tween.TransitionType.Quad);
         tween.TweenInterval(3.5);
         tween.TweenProperty(model, "position:y", -0.6f, 1.2f);
-        tween.TweenCallback(Callable.From(model.QueueFree));
+        AddRemains(_bodies, MaxBodies, new Remains { Root = model, Tween = tween, Life = 5.02f });
     }
 
     /// <summary>A building caves in: its charred model sinks into its own dust.</summary>
@@ -568,11 +613,11 @@ public partial class BattleEffects : Node3D
         tween.Parallel().TweenProperty(model, "rotation:z", Range(-0.1f, 0.1f), 0.9f);
         tween.TweenInterval(12.0);
         tween.TweenProperty(model, "position:y", -height * 1.2f, 3f);
-        tween.TweenCallback(Callable.From(model.QueueFree));
-        for (int i = 0; i < 40; i++)
+        // The bounded ruin owns its remaining smoke instead of scheduling 40 callbacks that can survive eviction.
+        AddRemains(_buildingRemains, MaxBuildingRemains, new Remains
         {
-            Schedule(0.8f + i * 0.2f, () => DamageSmoke(place.Origin + Scatter(0.5f) with { Y = 0.2f }, 0.8f, burning: _random.Next(3) == 0));
-        }
+            Root = model, Tween = tween, Life = 16.25f, SmokeOrigin = place.Origin
+        });
     }
 
     /// <summary>A jet shot out of the sky: it keeps going, rolling and burning, until it hits the ground.</summary>
@@ -637,6 +682,7 @@ public partial class BattleEffects : Node3D
         for (int i = _wrecks.Count - 1; i >= 0; i--)
         {
             var wreck = _wrecks[i];
+            wreck.Root.Visible = CanShowAt(wreck.Root.GlobalPosition);
             wreck.Age += delta;
             if (wreck.Age >= wreck.Life)
             {
@@ -662,6 +708,7 @@ public partial class BattleEffects : Node3D
             if (sinking > 0f)
             {
                 wreck.Root.Position += Vector3.Down * 0.4f * delta;
+                wreck.FadeMaterial = FadeCharred(wreck.Root, wreck.FadeMaterial, (wreck.Life - wreck.Age) / WreckSinkSeconds);
             }
 
             wreck.SmokeTimer -= delta;
@@ -672,6 +719,63 @@ public partial class BattleEffects : Node3D
                 DamageSmoke(wreck.Root.GlobalPosition + Vector3.Up * 0.3f, 0.45f * wreck.Size, burning: heat > 0.45f);
             }
         }
+    }
+
+    private void AddRemains(List<Remains> group, int maximum, Remains remains)
+    {
+        remains.Root.Visible = CanShowAt(remains.Root.GlobalPosition);
+        if (group.Count == maximum)
+        {
+            RemoveRemains(group[0]);
+            group.RemoveAt(0);
+        }
+        group.Add(remains);
+    }
+
+    private static void RemoveRemains(Remains remains)
+    {
+        if (remains.Tween.IsValid()) remains.Tween.Kill();
+        if (!GodotObject.IsInstanceValid(remains.Root)) return;
+        remains.Root.Visible = false;
+        remains.Root.QueueFree();
+    }
+
+    private void AdvanceRemains(List<Remains> group, float delta)
+    {
+        for (int i = group.Count - 1; i >= 0; i--)
+        {
+            var remains = group[i];
+            remains.Age += delta;
+            if (remains.Age >= remains.Life || !GodotObject.IsInstanceValid(remains.Root))
+            {
+                RemoveRemains(remains);
+                group.RemoveAt(i);
+                continue;
+            }
+            remains.Root.Visible = CanShowAt(remains.Root.GlobalPosition);
+            if (remains.SmokeOrigin is not { } origin) continue;
+            remains.SmokeTimer -= delta;
+            if (remains.SmokeTimer <= 0f && remains.Age < 8.8f)
+            {
+                remains.SmokeTimer = 0.2f;
+                if (CanShowAt(origin))
+                    DamageSmoke(origin + Scatter(0.5f) with { Y = 0.2f }, 0.8f, burning: _random.Next(3) == 0);
+            }
+            if (remains.Life - remains.Age < WreckSinkSeconds)
+                remains.FadeMaterial = FadeCharred(remains.Root, remains.FadeMaterial, (remains.Life - remains.Age) / WreckSinkSeconds);
+        }
+    }
+
+    private StandardMaterial3D FadeCharred(Node3D model, StandardMaterial3D? material, float alpha)
+    {
+        if (material is null)
+        {
+            material = (StandardMaterial3D)_burnt.Duplicate();
+            material.Transparency = BaseMaterial3D.TransparencyEnum.Alpha;
+            foreach (var part in ModelLibrary.Meshes(model)) part.MaterialOverride = material;
+        }
+        material.AlbedoColor = _burnt.AlbedoColor with { A = Mathf.Clamp(alpha, 0f, 1f) };
+        return material;
     }
 
     private void Char(Node3D model)

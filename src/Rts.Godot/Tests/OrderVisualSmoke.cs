@@ -179,6 +179,9 @@ public partial class OrderVisualSmoke : Node
             var fresh = restart.GetNodeOrNull<Node3D>("OrderVisuals");
             Check(OrdersClear(fresh) && !Visible(fresh, "DefenseRange") && !Visible(fresh, "RallyLine") &&
                 !restart.GetNode<Node3D>("RallyMarker").Visible, "fresh match has no leftover order/range/rally visuals");
+            restart.QueueFree();
+            await Frames();
+            await SmokeSceneCleanup.Finish(this);
             if (_failures != 0) throw new InvalidOperationException($"{_failures} order visual checks failed");
             GD.Print($"BB-D15 {(_baseline ? "BASELINE" : "MARKER")} SMOKE OK");
             GetTree().Quit(0);
