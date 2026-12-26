@@ -4,6 +4,7 @@ using CryptoRandom = System.Security.Cryptography.RandomNumberGenerator;
 using Rts.Core.AI;
 using Rts.Core.Missions;
 using Rts.Core.Rules;
+using Rts.Core.Replay;
 using Rts.Core.World;
 
 namespace Rts.GodotApp;
@@ -21,7 +22,25 @@ public static class SkirmishLaunch
     public const string MenuScene = "res://Scenes/StartScreen.tscn";
     public const string MatchScene = "res://Scenes/Main.tscn";
     public static SkirmishChoice? Choice { get; private set; }
-    public static void Select(SkirmishChoice choice) => Choice = choice;
+    private static MatchSaveSession? _restored;
+    public static void Select(SkirmishChoice choice)
+    {
+        Choice = choice;
+        _restored = null;
+    }
+
+    public static void SelectRestored(MatchSaveSession session)
+    {
+        Choice = new SkirmishChoice(session.Map.Id, session.Difficulty, MissionId: session.Mission?.Id);
+        _restored = session;
+    }
+
+    public static MatchSaveSession? TakeRestored()
+    {
+        var session = _restored;
+        _restored = null;
+        return session;
+    }
     private static ulong? _lastRandomSeed;
 
     public static ulong NewSeed()

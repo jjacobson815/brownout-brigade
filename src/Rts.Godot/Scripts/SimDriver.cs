@@ -1,6 +1,6 @@
 using Godot;
 using Rts.Core.Math;
-using Rts.Core.AI;
+using Rts.Core.Replay;
 using Rts.Core.Missions;
 using Rts.Core.World;
 using Rts.Core.Rules;
@@ -82,7 +82,8 @@ public partial class SimDriver : Node3D
     private RulesDatabase _rules = null!;
     private SimWorld _world = null!;
     private MatchStatsRecorder _matchRecorder = null!;
-    private SkirmishAiController? _opponent;
+    private MatchSaveSession _saveSession = null!;
+    private bool _completedSlotHandled;
     public SkirmishChoice MatchChoice { get; private set; } = null!;
     public MissionDefinition? NextMission { get; private set; }
     public ulong MatchSeed { get; private set; }
@@ -248,37 +249,24 @@ public partial class SimDriver : Node3D
     {
         _camera = GetNode<Camera3D>("Camera3D");
         string data = SkirmishLaunch.DataDirectory();
-        _rules = RulesDatabase.LoadFromFile(Path.Combine(data, "rules.json"));
+        MatchChoice = SkirmishLaunch.Choice ?? new SkirmishChoice("proving_ground", "normal");
+        _saveSession = SkirmishLaunch.TakeRestored() ?? MatchSaveSession.Create(data,
+            MatchChoice.MapId, MatchChoice.Difficulty, MatchChoice.Seed ?? SkirmishLaunch.NewSeed(), MatchChoice.MissionId);
+        _world = _saveSession.World;
+        _matchRecorder = _saveSession.Stats;
+        _rules = _world.Rules;
         _tickIntervalSeconds = 1.0 / _rules.Sim.TickRateHz;
         AttackAlerts = new AttackAlertTracker(_rules, LocalPlayerId);
-
-        MatchChoice = SkirmishLaunch.Choice ?? new SkirmishChoice("proving_ground", "normal");
-        var maps = SkirmishLaunch.LoadMaps(data, _rules);
-        MissionDefinition? mission = null;
+        var map = _saveSession.Map;
+        var mission = _saveSession.Mission;
+        MatchSeed = _saveSession.Seed;
         NextMission = null;
-        if (MatchChoice.MissionId is { } missionId)
-        {
-            var missions = SkirmishLaunch.LoadMissions(data, _rules, maps);
-            mission = SkirmishLaunch.ResolveMission(missions, missionId);
-            int idx = Array.FindIndex(missions, m => string.Equals(m.Id, mission.Id, StringComparison.Ordinal));
-            if (idx >= 0 && idx + 1 < missions.Length)
-            {
-                NextMission = missions[idx + 1];
-            }
-        }
-        var map = SkirmishLaunch.ResolveMap(maps, mission?.MapId ?? MatchChoice.MapId);
-        var profile = AiDatabase.LoadFromFile(Path.Combine(data, "ai.json")).GetProfile(mission?.Difficulty ?? MatchChoice.Difficulty);
-        MatchSeed = MatchChoice.Seed ?? SkirmishLaunch.NewSeed();
-        _world = new SimWorld(_rules, seed: MatchSeed, mapWidth: map.Width, mapHeight: map.Height, 1, 2);
-        map.ApplyTo(_world);
         if (mission is not null)
         {
-            _world.AttachMission(mission);
+            var missions = SkirmishLaunch.LoadMissions(data, _rules, SkirmishLaunch.LoadMaps(data, _rules));
+            int idx = Array.FindIndex(missions, m => m.Id == mission.Id);
+            if (idx >= 0 && idx + 1 < missions.Length) NextMission = missions[idx + 1];
         }
-        _matchRecorder = new MatchStatsRecorder(_world);
-        _opponent = mission is null || mission.EnemyAiEnabled
-            ? new SkirmishAiController(2, _rules, profile, seed: unchecked(MatchSeed + 1))
-            : null;
         BuildTerrain(map);
         if (mission is not null)
         {
@@ -286,7 +274,7 @@ public partial class SimDriver : Node3D
         }
         else
         {
-            GD.Print($"SKIRMISH READY map={map.Id} difficulty={profile.Id} size={map.Width}x{map.Height} seed={MatchSeed}");
+            GD.Print($"SKIRMISH READY map={map.Id} difficulty={_saveSession.Difficulty} size={map.Width}x{map.Height} seed={MatchSeed}");
         }
         _snapshot = _world.CreateSnapshotForPlayer(LocalPlayerId);
         HintsEnabled = HintPreferences.Load();
@@ -391,11 +379,15 @@ public partial class SimDriver : Node3D
         while (_accumulator >= _tickIntervalSeconds)
         {
             _accumulator -= _tickIntervalSeconds;
-            if (_snapshot.Match.Phase != MatchPhase.Ended) _opponent?.Think(_world);
             var previous = _snapshot;
-            _world.Step();
-            _matchRecorder.RecordTick(_world);
+            _saveSession.Step();
             _snapshot = _world.CreateSnapshotForPlayer(LocalPlayerId);
+            if (!_completedSlotHandled && _saveSession.RestoredSaveDigest is { } digest &&
+                (_snapshot.Match.Phase == MatchPhase.Ended || _snapshot.GetPlayer(LocalPlayerId)?.IsDefeated == true))
+            {
+                _completedSlotHandled = true;
+                MatchSaveSlot.MarkFinished(digest);
+            }
             SkirmishSoundCues.Observe(previous, _snapshot, LocalPlayerId, sound => Audio.TryPlay(sound, PresentationTick));
             AttackAlerts.Observe(previous, _snapshot, PresentationTick);
             _effects.SetViewerSnapshot(_snapshot);
@@ -420,6 +412,8 @@ public partial class SimDriver : Node3D
         UpdateStrikeMarkers();
         _effects.Advance((float)matchDelta);
     }
+
+    public void SaveMatch(string path) => _saveSession.Save(path);
 
     public void OpenPauseMenu() => GetNode<PauseOverlay>("PauseOverlay").Open();
 

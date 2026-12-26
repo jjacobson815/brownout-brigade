@@ -64,6 +64,44 @@ public sealed class MatchSaveSessionTests(ITestOutputHelper output) : IDisposabl
         File.WriteAllText(path, envelope.ToJsonString());
     }
 
+    private sealed class CaptureProgress(Action<MatchSaveSession.RestoreProgress> report) :
+        IProgress<MatchSaveSession.RestoreProgress>
+    {
+        public void Report(MatchSaveSession.RestoreProgress value) => report(value);
+    }
+
+    [Fact]
+    public void MenuInspectionProgressCancellationAndExactFileIdentity()
+    {
+        var live = MatchSaveSession.Create(Data, "iron_beltway", "normal", 501);
+        for (int i = 0; i < 600; i++) live.Step();
+        live.Save(Slot);
+        byte[] original = File.ReadAllBytes(Slot);
+        var info = MatchSaveSession.Inspect(Slot, Data);
+        Assert.Equal(live.Map.Name, info.ScenarioName);
+        Assert.Equal("normal", info.Difficulty);
+        Assert.Equal(600, info.TotalTicks);
+        Assert.Equal(live.World.Rules.Sim.TickRateHz, info.TickRateHz);
+        var reports = new List<MatchSaveSession.RestoreProgress>();
+        using var cancellation = new CancellationTokenSource();
+        Assert.Throws<OperationCanceledException>(() =>
+            MatchSaveSession.Restore(Slot, Data, cancellation.Token,
+                new CaptureProgress(p => { reports.Add(p); if (p.CompletedTicks >= 256) cancellation.Cancel(); })));
+        Assert.NotEmpty(reports);
+        Assert.All(reports, p => Assert.Equal(600, p.TotalTicks));
+        Assert.DoesNotContain(reports, p => p.CompletedTicks == p.TotalTicks);
+        Assert.Equal(original, File.ReadAllBytes(Slot));
+
+        reports.Clear();
+        var restored = MatchSaveSession.Restore(Slot, Data, progress: new CaptureProgress(reports.Add));
+        Assert.Equal(new MatchSaveSession.RestoreProgress(0, 600), reports[0]);
+        Assert.Equal(new MatchSaveSession.RestoreProgress(600, 600), reports[^1]);
+        Assert.True(reports.Select(p => p.CompletedTicks).SequenceEqual(reports.Select(p => p.CompletedTicks).Order()));
+        Assert.Equal(Convert.ToHexString(SHA256.HashData(original)), restored.RestoredSaveDigest);
+        Verify(live.World, live.Stats, restored);
+        Assert.Equal(original, File.ReadAllBytes(Slot));
+    }
+
     [Theory]
     [InlineData("easy")]
     [InlineData("normal")]

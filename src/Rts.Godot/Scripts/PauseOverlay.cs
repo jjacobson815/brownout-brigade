@@ -10,6 +10,9 @@ public partial class PauseOverlay : CanvasLayer
     private Button _resume = null!;
     private SettingsPage _settings = null!;
     private bool _leaving;
+    private MatchSaveDialog _saveDialog = null!;
+    private PanelContainer _panel = null!;
+    private Button _save = null!;
     private ControlsPage _controls = null!;
     private FieldGuidePage _fieldGuide = null!;
 
@@ -25,7 +28,7 @@ public partial class PauseOverlay : CanvasLayer
         var center = new CenterContainer();
         center.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         dim.AddChild(center);
-        var panel = new PanelContainer();
+        var panel = _panel = new PanelContainer();
         panel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
         {
             BgColor = new Color("#1c2a30"), BorderColor = new Color("#68848b"),
@@ -43,6 +46,7 @@ public partial class PauseOverlay : CanvasLayer
         _resume = AddButton(column, "Resume", "Resume", Resume);
         AddButton(column, "Restart", isMission ? "Restart mission" : "Restart match", () => Leave(SkirmishLaunch.MatchScene));
         AddButton(column, "ChangeMap", isMission ? "Mission select" : "Change map / difficulty", () => Leave(SkirmishLaunch.MenuScene));
+        _save = AddButton(column, "SaveAndQuit", "Save and quit", ConfirmSave);
         AddButton(column, "Quit", "Quit to desktop", () =>
         {
             if (_leaving) return;
@@ -68,6 +72,8 @@ public partial class PauseOverlay : CanvasLayer
         AddChild(_controls);
         _fieldGuide = new FieldGuidePage(_sim.Rules);
         AddChild(_fieldGuide);
+        _saveDialog = new MatchSaveDialog();
+        AddChild(_saveDialog);
     }
 
     private static Button AddButton(VBoxContainer parent, string name, string text, Action action)
@@ -96,11 +102,50 @@ public partial class PauseOverlay : CanvasLayer
         if (Visible && @event is InputEventKey { Keycode: Key.Escape, Pressed: true, Echo: false })
         {
             GetViewport().SetInputAsHandled();
-            if (_settings.Visible) _settings.Close();
+            if (_saveDialog.Visible) _saveDialog.Cancel();
+            else if (_settings.Visible) _settings.Close();
             else if (_fieldGuide.Visible) _fieldGuide.Close();
             else if (_controls.Visible) _controls.Close();
             else Resume();
         }
+    }
+
+    private void ConfirmSave()
+    {
+        if (_leaving || !Visible) return;
+        if (!File.Exists(MatchSaveSlot.Path))
+        {
+            WriteSave();
+            return;
+        }
+        _panel.Hide();
+        _saveDialog.Open("Saving will replace your previous saved match. Continue?",
+            "Replace saved match", WriteSave, "Cancel", CloseSaveDialog);
+    }
+
+    private void CloseSaveDialog()
+    {
+        _saveDialog.Close();
+        _panel.Show();
+        _save.GrabFocus();
+    }
+
+    private void WriteSave()
+    {
+        if (_leaving || !Visible) return;
+        try
+        {
+            _sim.SaveMatch(MatchSaveSlot.Path);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or Rts.Core.Replay.ReplayValidationException)
+        {
+            _panel.Hide();
+            _saveDialog.Open("Could not save your match. Check free disk space and folder permissions, then try again. Your match is still open.",
+                "Try again", ConfirmSave, "Keep playing", () => { CloseSaveDialog(); Resume(); });
+            return;
+        }
+        // Save and quit returns to the menu, retaining the slot for Continue.
+        Leave(SkirmishLaunch.MenuScene);
     }
 
     private void Resume()

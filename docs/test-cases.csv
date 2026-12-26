@@ -1,6 +1,6 @@
 ID,Area,Priority,Where,Test,Steps,What you should see,Changed
 BRB-01,Start,Must,Desktop,Start the newest build,"1. Open the folder user_test on the desktop and run the Brownout Brigade script.
-2. Wait until the game window opens.","The script finishes without a red error. The start screen shows BROWNOUT BRIGADE, a list of maps, an opponent choice, START MATCH, a list of missions, and the buttons Controls, Field guide, Settings and Quit.",2026-12-26
+2. Wait until the game window opens.","The script finishes without a red error. The start screen shows BROWNOUT BRIGADE, a list of maps, an opponent choice, START MATCH, a list of missions, Continue if a saved match exists, and the buttons Controls, Field guide, Settings and Quit.",2026-12-26
 BRB-02,Start screen,Must,Start screen,Choose a map and an opponent,"1. Click three different maps in SKIRMISH MAP.
 2. Open the choice under OPPONENT.","The preview picture and the description change with each map. The opponent list offers Easy, Normal and Brutal.",2026-12-26
 BRB-03,Missions,Must,"Start screen, Mission 1",Win Mission 1: First Shift,"1. In MISSIONS click Mission 1: First Shift, then MISSION BRIEFING.
@@ -43,7 +43,7 @@ BRB-13,Power,Must,"New match: Switchyard, Easy",Low power,"1. Build a Power Plan
 BRB-14,Menu,Must,Same match,Pause and resume,"1. Press Esc.
 2. Wait 10 seconds and look at the units and credits.
 3. Press Esc again.
-4. Click Menu (Esc) at the top right, then Resume.","SKIRMISH PAUSED appears with Resume, Restart match, Change map / difficulty, Quit to desktop, Settings, Controls and Field guide. Nothing moves and no sound plays while paused. The match goes on exactly where it was.",2026-12-26
+4. Click Menu (Esc) at the top right, then Resume.","SKIRMISH PAUSED appears with Resume, Restart match, Change map / difficulty, Save and quit, Quit to desktop, Settings, Controls and Field guide. Nothing moves and no sound plays while paused. The match goes on exactly where it was.",2026-12-26
 BRB-15,Results,Must,Same match,Lose a match,"1. Click Sell in the sidebar.
 2. Click every building you own, the Construction Yard last.","Selling gives back half the price each time. When the last building is gone, DEFEAT appears with the results. Play again starts a new match on the same map with the same opponent.",2026-12-26
 BRB-16,Air,Must,"Skirmish: Proving Ground, Easy",Bomb a target with jets,"1. Start Proving Ground with Easy.
@@ -191,3 +191,25 @@ BRB-78,Results,Extra,Any long match,Numbers on the results screen,"1. Count your
 2. Compare with the results at the end.",Your built and lost numbers fit what happened. One line names the biggest fight with its time.,2026-12-26
 BRB-79,Window,Extra,Window mode,Change the window size,"1. Make the window small, very wide and full height.
 2. Open the start screen and a match in each.","The picture always fills the window. Sidebar and menus stay complete and readable, and clicks hit what you point at.",2026-12-26
+BRB-80,Save,Must,Skirmish,Save and continue a match,"1. Start a match, build or move a unit, then press Esc and click Save and quit.
+2. At the start screen, read the details under Continue and click Continue.","The map, opponent, elapsed time and save date are shown. The match resumes at the same situation, with orders and credits kept. The loading screen shows progress and can be canceled.",2026-12-26
+BRB-81,Save,Should,With a saved match,Keep a saved match when starting a new one,"1. Save a match on one map.
+2. Start a different map, press Esc and click Save and quit.
+3. Click Cancel, then Change map / difficulty.",The old save is still offered with its original map and details. The confirmation prevents overwriting it by accident.,2026-12-26
+BRB-82,Save,Should,With a saved match,Replace the saved match,"1. Save a match.
+2. Start a different map, press Esc and click Save and quit.
+3. Click Replace saved match.",Continue now names and loads the second match.,2026-12-26
+BRB-83,Save,Should,With a saved match,Cancel loading,"1. Save a long match.
+2. Click Continue, then Cancel while loading.
+3. Click Continue again.",The menu stays responsive. Cancel returns to the menu and the saved match stays available. The next Continue loads normally.,2026-12-26
+BRB-84,Save,Should,With an older build’s save,Reject an incompatible saved match,"1. Make a save in an earlier build, then start the newest build.
+2. Click Continue.
+3. Click Back to menu, or Start new match.","A clear message says the file is from an earlier version or different rules. No Try loading anyway button appears, the saved file stays on disk, and other matches can start.",2026-12-26
+BRB-85,Save,Should,Mission or skirmish,Completed saved match is no longer offered,"1. Save an unfinished match or mission.
+2. Continue it and win or lose.
+3. Return to the start screen.",Continue no longer offers the completed match. A different saved match is not removed when a new match ends.,2026-12-26
+BRB-86,Save,Extra,Isolated test profile only,Handle a damaged save,"1. In a throwaway profile, save a match and replace match.save with a small invalid file.
+2. Open the start screen and click Continue.",A damaged-file message appears. Back to menu and Start new match work; the invalid file is not deleted. Never do this to a real save.,2026-12-26
+BRB-87,Save,Extra,Isolated test profile only,Handle a save write failure,"1. In a throwaway profile with no saved match, make a directory named match.save in the game user folder.
+2. Open a match, pause and click Save and quit.
+3. Click Keep playing.",A clear write-failure message appears and Keep playing resumes the same match. No crash or lost progress. Remove only the throwaway directory after testing.,2026-12-26

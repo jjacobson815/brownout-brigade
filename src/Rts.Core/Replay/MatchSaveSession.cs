@@ -47,6 +47,11 @@ public sealed class MatchSaveSession
     public MissionDefinition? Mission { get; }
     public string Difficulty { get; }
     public ulong Seed { get; }
+    // Identity of the exact file reconstructed by Restore, never a path or a game rule.
+    public string? RestoredSaveDigest { get; private set; }
+
+    public sealed record SaveInfo(string ScenarioName, string Difficulty, int TotalTicks, int TickRateHz);
+    public readonly record struct RestoreProgress(int CompletedTicks, int TotalTicks);
 
     private MatchSaveSession(Content content, ulong seed)
     {
@@ -149,21 +154,19 @@ public sealed class MatchSaveSession
         }
     }
 
-    /// <summary>
-    /// Fully checks and reconstructs a save in isolation before returning it. No files
-    /// are changed. A caller can use this as its Continue eligibility check and retain
-    /// the resulting session, instead of warming the AI a second time.
-    /// </summary>
-    public static MatchSaveSession Restore(string path, string dataDirectory, CancellationToken cancellationToken = default)
+    private static (Payload Payload, ReplayData Replay, string Digest) ReadSave(string path)
     {
         Envelope envelope;
         Payload payload;
         ReplayData replay;
+        string digest;
         try
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             if (stream.Length <= 0 || stream.Length > MaxSaveBytes)
                 throw new ReplayValidationException("Invalid saved match file length.");
+            digest = Convert.ToHexString(SHA256.HashData(stream));
+            stream.Position = 0;
             envelope = JsonSerializer.Deserialize<Envelope>(stream, JsonOptions)
                 ?? throw new ReplayValidationException("Saved match envelope is missing.");
             if (envelope.Version != CurrentVersion)
@@ -187,7 +190,11 @@ public sealed class MatchSaveSession
             throw new ReplayValidationException("Saved match JSON is damaged.", ex);
         }
 
-        cancellationToken.ThrowIfCancellationRequested();
+        return (payload, replay, digest);
+    }
+
+    private static Content ResolveSaveContent(string dataDirectory, Payload payload, ReplayData replay)
+    {
         Content content;
         try { content = LoadContent(dataDirectory, payload.MapId, payload.Difficulty, payload.MissionId); }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or KeyNotFoundException or
@@ -203,6 +210,31 @@ public sealed class MatchSaveSession
             !replay.PlayerIds.SequenceEqual(new[] { LocalPlayer, OpponentPlayer }) ||
             !string.Equals(replay.RulesHash, RulesHasher.ComputeHexHash(content.Rules), StringComparison.Ordinal))
             throw new ReplayValidationException("Saved match replay metadata is incompatible.");
+
+        return content;
+    }
+
+    /// <summary>Inspect the saved scenario without advancing simulation or warming AI.</summary>
+    public static SaveInfo Inspect(string path, string dataDirectory)
+    {
+        var (payload, replay, _) = ReadSave(path);
+        var content = ResolveSaveContent(dataDirectory, payload, replay);
+        return new SaveInfo(content.Mission?.Name ?? content.Map.Name, content.Ai.Id,
+            replay.TotalTicks, content.Rules.Sim.TickRateHz);
+    }
+
+    /// <summary>
+    /// Fully checks and reconstructs a save in isolation before returning it. No files
+    /// are changed. Progress is delivered from the calling thread, with final completion
+    /// reported only after validating checkpoints and pending commands.
+    /// </summary>
+    public static MatchSaveSession Restore(string path, string dataDirectory,
+        CancellationToken cancellationToken = default, IProgress<RestoreProgress>? progress = null)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var (payload, replay, digest) = ReadSave(path);
+        cancellationToken.ThrowIfCancellationRequested();
+        Content content = ResolveSaveContent(dataDirectory, payload, replay);
 
         var frames = replay.TickCommands.ToDictionary(f => f.Tick, f => f.Commands);
         var checkpoints = replay.Checkpoints.ToDictionary(c => c.Tick, c => c.StateHash);
@@ -229,10 +261,15 @@ public sealed class MatchSaveSession
             session._recorder.RecordCheckpoint(session.World.CurrentTick, actual);
         }
         VerifyCheckpoint();
+        progress?.Report(new RestoreProgress(0, replay.TotalTicks));
         while (session.World.CurrentTick < replay.TotalTicks)
         {
             int tick = session.World.CurrentTick;
-            if ((tick & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
+            if ((tick & 255) == 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (tick > 0) progress?.Report(new RestoreProgress(tick, replay.TotalTicks));
+            }
             if (session.World.Match.Phase == MatchPhase.Ended)
                 throw new ReplayValidationException("Saved match ended before the saved tick.");
             var expected = frames.TryGetValue(tick, out var commands) ? commands : Array.Empty<ISimCommand>();
@@ -257,6 +294,8 @@ public sealed class MatchSaveSession
         if (!ReplayData.CommandsEqual(session.World.CommandQueue.SnapshotPending(), pending))
             throw new ReplayValidationException("Saved match pending commands diverged.");
         cancellationToken.ThrowIfCancellationRequested();
+        session.RestoredSaveDigest = digest;
+        progress?.Report(new RestoreProgress(replay.TotalTicks, replay.TotalTicks));
         return session;
     }
 

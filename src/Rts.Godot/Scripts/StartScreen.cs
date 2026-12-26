@@ -2,6 +2,7 @@ using Godot;
 using Rts.Core.AI;
 using Rts.Core.Missions;
 using Rts.Core.Rules;
+using Rts.Core.Replay;
 using Rts.Core.World;
 
 namespace Rts.GodotApp;
@@ -22,6 +23,23 @@ public partial class StartScreen : Control
     private Button _start = null!;
     private Button _startMission = null!;
     private bool _starting;
+    private Button _continue = null!;
+    private Label _savedInfo = null!;
+    private MatchSaveDialog _saveDialog = null!;
+    private Task<(string Text, bool Available)>? _inspection;
+    private Task<MatchSaveSession>? _restore;
+    private CancellationTokenSource? _restoreCancellation;
+    private RestoreReporter? _restoreProgress;
+
+    // Only managed data crosses the worker boundary. All Godot calls remain on the drawing thread.
+    private sealed class RestoreReporter : IProgress<MatchSaveSession.RestoreProgress>
+    {
+        private int _percent;
+        public int Percent => Volatile.Read(ref _percent);
+        public void Report(MatchSaveSession.RestoreProgress value) =>
+            Volatile.Write(ref _percent, value.TotalTicks == 0 ? 100 :
+                (int)(100L * value.CompletedTicks / value.TotalTicks));
+    }
     private RulesDatabase _rules = null!;
     private SettingsPage _settings = null!;
     private ControlsPage _controls = null!;
@@ -99,6 +117,13 @@ public partial class StartScreen : Control
         var options = new VBoxContainer { CustomMinimumSize = new Vector2(320, 0) };
         options.AddThemeConstantOverride("separation", 10);
         row.AddChild(options);
+        _continue = new Button { Name = "ContinueMatch", Text = "Continue", CustomMinimumSize = new Vector2(0, 42),
+            Visible = File.Exists(MatchSaveSlot.Path), Disabled = true };
+        _savedInfo = new Label { Name = "SavedMatchInfo", Text = "Checking saved match…",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart, Visible = _continue.Visible };
+        options.AddChild(_continue);
+        options.AddChild(_savedInfo);
+        _continue.Pressed += ContinueSaved;
         options.AddChild(new Label { Text = "SKIRMISH MAP" });
         _list = new ItemList { Name = "MapList", CustomMinimumSize = new Vector2(320, 146), SizeFlagsVertical = SizeFlags.ExpandFill };
         foreach (var map in _maps) _list.AddItem($"{map.Name}  ·  {map.Width} × {map.Height}");
@@ -173,6 +198,11 @@ public partial class StartScreen : Control
         _start.FocusNeighborTop = _difficulty.GetPath();
         _start.FocusNeighborBottom = quit.GetPath();
         quit.FocusNeighborTop = _start.GetPath();
+        if (_continue.Visible)
+        {
+            _list.FocusNeighborTop = _continue.GetPath();
+            _continue.FocusNeighborBottom = _list.GetPath();
+        }
 
         _settings = new SettingsPage(palette => { _palette = palette; UpdatePalettePreview(); });
         AddChild(_settings);
@@ -182,6 +212,26 @@ public partial class StartScreen : Control
         AddChild(_fieldGuide);
         _briefing = new MissionBriefingOverlay();
         AddChild(_briefing);
+        _saveDialog = new MatchSaveDialog();
+        AddChild(_saveDialog);
+        if (_continue.Visible)
+        {
+            string path = MatchSaveSlot.Path;
+            string data = SkirmishLaunch.DataDirectory();
+            _inspection = Task.Run(() =>
+            {
+                try
+                {
+                    var info = MatchSaveSession.Inspect(path, data);
+                    int seconds = info.TotalTicks / info.TickRateHz;
+                    return ($"{info.ScenarioName} · {char.ToUpperInvariant(info.Difficulty[0]) + info.Difficulty[1..]} · {seconds / 60:D2}:{seconds % 60:D2} elapsed\nSaved {File.GetLastWriteTime(path):g}", true);
+                }
+                catch (Exception)
+                {
+                    return ("Saved match could not be checked.", File.Exists(path));
+                }
+            });
+        }
 
         if (SkirmishLaunch.Choice?.MissionId is { } lastMissionId && _missions.Length > 0)
         {
@@ -213,7 +263,12 @@ public partial class StartScreen : Control
     public override void _Input(InputEvent @event)
     {
         if (@event is not InputEventKey { Keycode: Key.Escape, Pressed: true, Echo: false }) return;
-        if (_briefing is { Visible: true })
+        if (_saveDialog is { Visible: true })
+        {
+            GetViewport().SetInputAsHandled();
+            _saveDialog.Cancel();
+        }
+        else if (_briefing is { Visible: true })
         {
             GetViewport().SetInputAsHandled();
             _briefing.Close();
@@ -232,6 +287,78 @@ public partial class StartScreen : Control
         {
             GetViewport().SetInputAsHandled();
             _controls.Close();
+        }
+    }
+
+    public override void _Process(double delta)
+    {
+        if (_inspection is { IsCompleted: true })
+        {
+            var result = _inspection.GetAwaiter().GetResult();
+            _inspection = null;
+            _savedInfo.Text = result.Text;
+            _continue.Visible = _savedInfo.Visible = result.Available;
+            _continue.Disabled = !result.Available;
+            if (!result.Available) _list.FocusNeighborTop = new NodePath("");
+        }
+        if (_restore is null) return;
+        _saveDialog.UpdateProgress(_restoreProgress!.Percent);
+        if (!_restore.IsCompleted) return;
+        var finished = _restore;
+        _restore = null;
+        bool canceled = _restoreCancellation!.IsCancellationRequested;
+        _restoreCancellation.Dispose();
+        _restoreCancellation = null;
+        _restoreProgress = null;
+        try
+        {
+            var session = finished.GetAwaiter().GetResult();
+            if (canceled) { BackToMenu(); return; }
+            SkirmishLaunch.SelectRestored(session);
+            OpenMatch();
+        }
+        catch (OperationCanceledException) { BackToMenu(); }
+        catch (Exception error)
+        {
+            if (canceled) { BackToMenu(); return; }
+            _saveDialog.Open(MatchSaveSlot.FailureText(error), "Start new match",
+                () => { BackToMenu(); StartSelected(); }, "Back to menu", BackToMenu);
+        }
+    }
+
+    private void ContinueSaved()
+    {
+        if (_starting || _restore is not null || _continue.Disabled) return;
+        _mainPanel.Hide();
+        _saveDialog.Open("Loading saved match…", null, null, "Cancel", () =>
+        {
+            _restoreCancellation?.Cancel();
+            _saveDialog.Canceling();
+        }, loading: true);
+        string path = MatchSaveSlot.Path;
+        string data = SkirmishLaunch.DataDirectory();
+        var cancellation = _restoreCancellation = new CancellationTokenSource();
+        var reporter = _restoreProgress = new RestoreReporter();
+        _restore = Task.Run(() => MatchSaveSession.Restore(path, data, cancellation.Token, reporter));
+    }
+
+    private void BackToMenu()
+    {
+        _saveDialog.Close();
+        _mainPanel.Show();
+        _continue.GrabFocus();
+    }
+
+    public override void _ExitTree()
+    {
+        if (_restoreCancellation is { } cancellation && _restore is { } restore)
+        {
+            cancellation.Cancel();
+            _ = restore.ContinueWith(task =>
+            {
+                _ = task.Exception;
+                cancellation.Dispose();
+            }, TaskScheduler.Default);
         }
     }
 
@@ -263,14 +390,14 @@ public partial class StartScreen : Control
     private void StartSelected()
     {
         int[] selected = _list.GetSelectedItems();
-        if (_starting || selected.Length != 1 || _difficulty.Selected < 0) return;
+        if (_starting || _saveDialog.Visible || selected.Length != 1 || _difficulty.Selected < 0) return;
         SkirmishLaunch.Select(new SkirmishChoice(_maps[selected[0]].Id, Difficulties[_difficulty.Selected]));
         OpenMatch();
     }
 
     private void OpenSelectedMissionBriefing()
     {
-        if (_starting || _missions.Length == 0) return;
+        if (_starting || _saveDialog.Visible || _missions.Length == 0) return;
         int[] selected = _missionList.GetSelectedItems();
         if (selected.Length != 1) return;
         var mission = _missions[selected[0]];
@@ -279,7 +406,7 @@ public partial class StartScreen : Control
 
     private void LaunchMission(MissionDefinition mission)
     {
-        if (_starting) return;
+        if (_starting || _saveDialog.Visible) return;
         SkirmishLaunch.Select(new SkirmishChoice(mission.MapId, mission.Difficulty, Seed: null, MissionId: mission.Id));
         OpenMatch();
     }

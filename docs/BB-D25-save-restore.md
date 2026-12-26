@@ -35,3 +35,35 @@ All three matched prior measurement hashes, viewer statistics at save, and the u
 Mission boundary regression: initial save rejected the real scripted pending enemy AttackMove order at Blackout Watch tick 600. The final implementation validates regenerated pending order(s) and preserves local pending commands without stepping or duplicates. Separately, the existing generic ReplayPlayer (unchanged, not used for warm restore) replayed the 1301-tick Blackout Watch stream with a duplicate internal order and mismatched at checkpoint 660: live and warm restore both `E978EB54B18BD002`; generic player at mismatch `A3D05980D4414D52`. BB-D26 must not assume generic replay alone handles campaign queues.
 
 ROAD-121/122: the 12 recalc-checksum mutations cover the six AG06 replay findings in the save boundary; on the previously verified save code, missing tile coordinates, padded seed, unknown definition and overflowing coordinates were silently accepted (4 failed, 17 passed). All 12 now refuse without changing the file, and the successful ordinary off-map click control plus eight original cases give 21/21 targeted tests. This is not cryptographic authenticity: a deliberately rewritten valid match with consistently recomputed checksums/hashes is not distinguishable from the original.
+
+## Part 2: live game and menus
+
+A new match uses the same recording session as part 1. Save and quit works at a
+paused tick boundary, including queued local orders, and returns to the start
+screen. Starting or restarting a different match leaves the saved slot alone.
+An existing slot is replaced only after explicit confirmation. The saved match
+is local to the Godot user folder (`match.save`); it is not a cloud save.
+
+The start screen inspects the envelope/catalog without replaying simulation, then
+Continue reconstructs the actual session on a managed background worker. Progress
+represents completed replay ticks, not a time estimate. Cancel prevents handoff
+even if the worker has just finished. Only the main thread installs the single
+validated session; the original world, AI, statistics and pending commands move
+together into the new scene. Selection, camera, visual effects and open menus are
+fresh presentation state, not saved simulation state.
+
+The part 1 fingerprint includes the .NET informational version (the source
+revision in ordinary repository builds), rules, AI, map, mission and save
+version. Any change of source revision in those builds refuses an older save.
+The opaque fingerprint cannot give an old player's exact version; the refusal
+does not claim one, does not offer Try anyway, and never deletes an incompatible
+or unreadable file. A continued match's actual victory or defeat retires only the
+file whose SHA-256 matched the validated restore; an unrelated new match or
+different replacement file survives. This is a single-instance local slot, not
+an inter-process synchronization mechanism. If filesystem permissions prevent
+deletion at completion, the error is logged and the file is retained.
+
+The slot is not changed by replay inspection, cancellation or a failed write.
+Core's managed session is unchanged at cancellation; no partial world enters the
+live game. This does not cover arbitrary operating-system crashes or disk
+hardware failures, and the previous benchmark was not a worst-case Windows load.
