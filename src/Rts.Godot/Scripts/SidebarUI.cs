@@ -20,7 +20,7 @@ public partial class SidebarUI : PanelContainer
         public required Panel HotkeyBadge { get; init; }
         public required Label HotkeyLabel { get; init; }
         public required Control LargeContent { get; init; }
-        public required TextureRect LargeIcon { get; init; }
+        public required Control NormalContent { get; init; }
         public required string DefId { get; init; }
     }
 
@@ -385,15 +385,12 @@ public partial class SidebarUI : PanelContainer
     {
         slot.Button.CustomMinimumSize = new Vector2(80, large ? 88 : 96);
         slot.LargeContent.Visible = large;
-        slot.Button.Icon = large ? null : slot.LargeIcon.Texture;
-        // Keep the real button text for tooltips, focus, accessibility and
-        // existing shortcuts; only its painting is replaced in large mode.
+        slot.NormalContent.Visible = !large;
+        // Keep the full native button text as the accessible/action label.
+        // Both layouts paint independent fixed name, price and icon regions.
         foreach (string color in new[] { "font_color", "font_hover_color", "font_pressed_color",
             "font_hover_pressed_color", "font_focus_color", "font_disabled_color", "font_outline_color" })
-        {
-            if (large) slot.Button.AddThemeColorOverride(color, Colors.Transparent);
-            else slot.Button.RemoveThemeColorOverride(color);
-        }
+            slot.Button.AddThemeColorOverride(color, Colors.Transparent);
         slot.HotkeyBadge.AnchorLeft = slot.HotkeyBadge.AnchorRight = large ? 1 : 0;
         slot.HotkeyBadge.OffsetLeft = large ? -26 : 2;
         slot.HotkeyBadge.OffsetRight = large ? -4 : 19;
@@ -402,12 +399,13 @@ public partial class SidebarUI : PanelContainer
         slot.HotkeyLabel.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         slot.StatusLabel.AnchorRight = large ? 0 : 1;
         slot.StatusLabel.AnchorBottom = large ? 0 : .25f;
-        slot.StatusLabel.OffsetRight = large ? 57 : 0;
-        slot.StatusLabel.OffsetTop = large ? 52 : 0;
+        slot.StatusLabel.OffsetLeft = large ? 0 : 23;
+        slot.StatusLabel.OffsetRight = large ? 60 : -2;
+        slot.StatusLabel.OffsetTop = large ? 52 : 1;
         slot.StatusLabel.OffsetBottom = large ? 76 : 0;
-        slot.StatusLabel.VerticalAlignment = large ? VerticalAlignment.Center : VerticalAlignment.Top;
-        slot.Progress.AnchorTop = large ? .9f : .82f;
-        slot.Progress.OffsetTop = 0;
+        slot.StatusLabel.VerticalAlignment = VerticalAlignment.Center;
+        slot.Progress.AnchorTop = large ? .9f : 0;
+        slot.Progress.OffsetTop = large ? 0 : 90;
     }
 
     private void SwitchTab(ProductionTab tab)
@@ -603,7 +601,8 @@ public partial class SidebarUI : PanelContainer
             var slot = _slotById[item.DefId];
             slot.HintHighlight.Visible = _sim.HintBuildingCard == slot.DefId;
             slot.Button.SelfModulate = item.IsUnlocked ? Colors.White : new Color(.58f, .62f, .65f);
-            if (slot.LargeContent.Visible) slot.LargeContent.Modulate = slot.Button.SelfModulate;
+            slot.LargeContent.Modulate = slot.Button.SelfModulate;
+            slot.NormalContent.Modulate = slot.Button.SelfModulate;
             bool isActive = queue.ActiveDefId == slot.DefId;
             int queuedCount = queue.QueuedDefIds.Count(id => id == slot.DefId);
 
@@ -650,7 +649,7 @@ public partial class SidebarUI : PanelContainer
 
     // The early-tech path comes first, independent of current unlocks. Any future catalog
     // entry follows the known entries in stable ordinal ID order. Core retains its own order.
-    private static int CardPriority(string id) => id switch
+    internal static int CardPriority(string id) => id switch
     {
         "power_plant" or "pillbox" or "infantry" or "harvester" or "bomber" => 0,
         "refinery" or "gun_turret" or "rocket_infantry" or "light_tank" => 1,
@@ -779,15 +778,33 @@ public partial class SidebarUI : PanelContainer
             var btn = new Button
             {
                 CustomMinimumSize = new Vector2(80, 96),
-                Icon = ModelLibrary.Icon(item.DefId),
-                ExpandIcon = true,
-                IconAlignment = HorizontalAlignment.Center,
-                VerticalIconAlignment = VerticalAlignment.Top,
                 SizeFlagsHorizontal = SizeFlags.ExpandFill,
                 AutowrapMode = TextServer.AutowrapMode.WordSmart,
                 FocusMode = FocusModeEnum.None,
                 Text = $"{item.DisplayName}\n${item.Cost}"
             };
+
+            var texture = ModelLibrary.Icon(item.DefId);
+            var normalContent = new Control { Name = "NormalCardContent", MouseFilter = MouseFilterEnum.Ignore };
+            btn.AddChild(normalContent);
+            normalContent.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+            var normalIcon = new TextureRect { Name = "NormalCardIcon", Texture = texture,
+                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+                MouseFilter = MouseFilterEnum.Ignore, AnchorLeft = .5f, AnchorRight = .5f,
+                OffsetLeft = -23, OffsetRight = 23, OffsetTop = 2, OffsetBottom = 31 };
+            normalContent.AddChild(normalIcon);
+            var normalName = new Label { Name = "NormalCardName", Text = item.DisplayName,
+                AutowrapMode = TextServer.AutowrapMode.WordSmart, HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center, MouseFilter = MouseFilterEnum.Ignore,
+                AnchorRight = 1, OffsetLeft = 2, OffsetRight = -2, OffsetTop = 32, OffsetBottom = 72 };
+            normalName.AddThemeFontSizeOverride("font_size", 13);
+            normalContent.AddChild(normalName);
+            var normalPrice = new Label { Name = "NormalCardPrice", Text = "$" + item.Cost,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                MouseFilter = MouseFilterEnum.Ignore, AnchorRight = 1,
+                OffsetLeft = 2, OffsetRight = -2, OffsetTop = 72, OffsetBottom = 90 };
+            normalPrice.AddThemeFontSizeOverride("font_size", 13);
+            normalContent.AddChild(normalPrice);
 
             // Large mode gets an explicit compact, sideways layout. All
             // presentation children ignore input; the original button remains
@@ -796,7 +813,7 @@ public partial class SidebarUI : PanelContainer
                 MouseFilter = MouseFilterEnum.Ignore };
             btn.AddChild(largeContent);
             largeContent.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
-            var largeIcon = new TextureRect { Name = "LargeCardIcon", Texture = btn.Icon,
+            var largeIcon = new TextureRect { Name = "LargeCardIcon", Texture = texture,
                 ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
                 StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
                 MouseFilter = MouseFilterEnum.Ignore, Position = new Vector2(4, 4), Size = new Vector2(49, 46) };
@@ -811,7 +828,7 @@ public partial class SidebarUI : PanelContainer
             var largePrice = new Label { Name = "LargeCardPrice", Text = $"${item.Cost}",
                 VerticalAlignment = VerticalAlignment.Center,
                 MouseFilter = MouseFilterEnum.Ignore, AnchorRight = 1,
-                OffsetLeft = 58, OffsetRight = -30, OffsetTop = 52, OffsetBottom = 76 };
+                OffsetLeft = 64, OffsetRight = -30, OffsetTop = 52, OffsetBottom = 76 };
             largePrice.AddThemeFontSizeOverride("font_size", 13);
             largeContent.AddChild(largePrice);
 
@@ -832,6 +849,7 @@ public partial class SidebarUI : PanelContainer
 
             var statusLabel = new Label
             {
+                Name = "CardStatus",
                 Text = string.Empty,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 MouseFilter = MouseFilterEnum.Ignore,
@@ -841,7 +859,7 @@ public partial class SidebarUI : PanelContainer
                 AnchorBottom = 0.25f
             };
             statusLabel.AddThemeFontSizeOverride("font_size", 11);
-            statusLabel.AddThemeConstantOverride("outline_size", 6);
+            statusLabel.AddThemeConstantOverride("outline_size", 2);
             statusLabel.AddThemeColorOverride("font_outline_color", Colors.Black);
             btn.AddChild(statusLabel);
 
@@ -891,7 +909,7 @@ public partial class SidebarUI : PanelContainer
                 HotkeyBadge = badge,
                 HotkeyLabel = hotkeyLabel,
                 LargeContent = largeContent,
-                LargeIcon = largeIcon,
+                NormalContent = normalContent,
                 DefId = defId
             };
             _slotById.Add(defId, slot);

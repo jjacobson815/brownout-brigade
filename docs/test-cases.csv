@@ -18,7 +18,7 @@ BRB-06,Economy,Must,Same match,Ore Refinery and Ore Miner earn money,"1. Build a
 2. Watch the Ore Miner for a minute without giving it orders.","One Ore Miner appears for free with the refinery. It drives to the ore, fills up, drives back and unloads by itself. The credits at the top of the sidebar go up each time.",2026-12-26
 BRB-07,Units,Must,Same match,Train units,"1. Build a Barracks.
 2. Open Infantry and click Rifle Infantry three times.
-3. Build a War Factory, open Vehicles and train two Lancer Tanks.","The card shows the percent of the unit in work, and all three soldiers are finished one after the other. Soldiers come out of the Barracks and tanks out of the War Factory. Barracks and War Factory cards say LOCKED until what they need is built.",2026-12-26
+3. Build a War Factory, open Vehicles and train two Lancer Tanks.","The card shows the percent of the unit in work, and all three soldiers are finished one after the other. Soldiers come out of the Barracks and tanks out of the War Factory. Barracks and War Factory cards say LOCKED until what they need is built; the key badge does not touch the status and the price remains aligned with other cards.",2026-12-26
 BRB-08,Selecting,Must,Same match,Select and move units,"1. Click one soldier.
 2. Drag a box around several units.
 3. Click empty ground.
@@ -29,7 +29,7 @@ BRB-09,Camera,Must,Same match,Move and zoom the camera,"1. With nothing selected
 4. Turn the mouse wheel both ways.
 5. Press Space.","The view follows each way of moving, smoothly and without getting stuck. It only scrolls at a narrow strip at the edge. The wheel zooms toward the mouse. Space returns to your start position.",2026-12-26
 BRB-10,Camera,Must,Same match,Minimap,"1. Click a far corner of the minimap.
-2. Hold the left button on it and drag back to your base.",The view jumps to the clicked place and follows the drag. A white frame on the minimap shows what you see. Known fault: near the edge of the map the frame looks bent (task BB-D34).,2026-12-26
+2. Hold the left button on it and drag back to your base.",The view jumps to the clicked place and follows the drag. A white frame on the minimap shows what you see. At the map edge its visible lines stay straight and stop at the border.,2026-12-26
 BRB-11,Fighting,Must,Same match,Attack-move into the enemy base and win,"1. Train 6 to 8 Mauler Tanks, or a mix with soldiers.
 2. Press F to select all fighters, press A, then click toward the opposite corner of the map.
 3. Attack a building directly by clicking it.
@@ -56,7 +56,7 @@ BRB-18,Start,Must,Any match,Quit the game,"1. Press Esc in a match and click Qui
 BRB-19,Start screen,Should,Start screen,Use the start screen with the keyboard,"1. Press Tab and the arrow keys to move between the lists and buttons.
 2. Choose a map and an opponent, go to START MATCH and press Enter.","You always see which part is chosen, every part can be reached, and Enter starts the match you chose.",2026-12-26
 BRB-20,Start screen,Should,Start screen,Only what will start looks chosen,"1. Click a map, then click a mission.
-2. Look at both lists and at the preview.","The preview and text follow the last click. Known fault: the map stays highlighted as well, and the text of Mission 2 mentions ticks (task BB-D34).",2026-12-26
+2. Look at both lists and at the preview.","Only the last map or mission is highlighted and its matching start button is enabled. The preview and text follow that choice. Mission 2 and Mission 5 describe their duration in minutes.",2026-12-26
 BRB-21,Building,Should,"Skirmish: Switchyard, Easy",Cancel a building,"1. Click the Power Plant card and right-click it at about 50%.
 2. Queue it again, wait for READY, click it, then right-click on the map.
 3. Right-click the READY card.","Right-click on the card stops the work and gives back every credit spent. Right-click on the map only puts the preview away, and the card stays READY. Right-click on the READY card gives the full price back.",2026-12-26
@@ -125,7 +125,7 @@ BRB-46,Menu,Should,Start screen and paused match,Controls page,"1. Open Controls
 3. Close it with Esc, then with Back.","All keys are listed and readable. Closing returns to the page you came from, and in a match it stays paused.",2026-12-26
 BRB-47,Menu,Should,Start screen and paused match,Field guide,"1. Open Field guide.
 2. Click All, Units and Buildings, and a few entries.
-3. Scroll with Page Down.","There are 6 units and 9 buildings, each with price, health, strengths and a short note. Known fault: they are sorted by internal names (task BB-D34).",2026-12-26
+3. Scroll with Page Down.","There are 6 units and 9 buildings, each with price, health, strengths and a short note. The lists follow Buildings, Defenses, Infantry, Vehicles and Aircraft in sidebar order; Construction Yard is first.",2026-12-26
 BRB-48,Settings,Should,"Start screen, then a match",Settings are remembered,"1. Change the volume, Mute sound, Reduced effects, Game speed, Team colors and Text size.
 2. Quit the game and start it again.
 3. Open Settings, also from the pause menu.","Everything is as you left it in both places, and each change works at once. Set it back to what you like afterwards.",2026-12-26
@@ -138,7 +138,7 @@ BRB-51,Settings,Should,Any match,Full screen,"1. Press F11, then Alt+Enter.
 3. Alt+Tab to another program and back.","Every way switches between full screen and window, and nothing is cut off. After Alt+Tab the map doesn't scroll by itself, and the game reacts normally.",2026-12-26
 BRB-52,Settings,Should,"Large text, start screen and a match",Large text,"1. Set Text size to Large (125%).
 2. Look at the start screen, a mission briefing, the sidebar, the pause menu and the field guide.
-3. In a 1280x720 window, open each production tab and look at the first cards. Try a card with the mouse and its letter key; switch back to Normal.","All text is larger and readable; the first two full cards fit without scrolling when the tab has at least two (Aircraft has one), with an image to the left and name, cost and key to the right. The power and attack alert spaces remain fixed. Remaining cards and controls can be reached by scrolling. Mouse and key give the same action; Normal keeps the original layout.",2026-12-26
+3. In a 1280x720 window, open each production tab and look at the first cards. Try a card with the mouse and its letter key; switch back to Normal.","All text is larger and readable; the first two full cards fit without scrolling when the tab has at least two (Aircraft has one), with an image to the left and name, cost and key to the right. The power and attack alert spaces remain fixed. Remaining cards and controls can be reached by scrolling. Mouse and key give the same action; Normal keeps two card columns. In both sizes LOCKED and the key badge are separate, and prices stay in the same place even under two-line names.",2026-12-26
 BRB-53,Settings,Should,Any match,Team colors,"1. In Settings try Sky blue / orange and Yellow / deep blue.
 2. Look at units, buildings, health bars and the minimap.","Units, buildings and minimap change at once. You can always tell your side from the enemy, also by shape on the minimap: circles and squares are yours, diamonds are the enemy.",2026-12-26
 BRB-54,Keys,Should,"Skirmish: Switchyard, Easy",Sidebar keys,"1. Press F1 to F5.

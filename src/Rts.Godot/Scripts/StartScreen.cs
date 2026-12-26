@@ -177,8 +177,7 @@ public partial class StartScreen : Control
             details.AddChild(_startMission);
 
             int selectedMission = Array.FindIndex(_missions, m => m.Id == SkirmishLaunch.Choice?.MissionId);
-            if (selectedMission < 0) selectedMission = 0;
-            _missionList.Select(selectedMission);
+            if (selectedMission >= 0) _missionList.Select(selectedMission);
             _missionList.ItemSelected += UpdateMission;
             _missionList.ItemActivated += _ => OpenSelectedMissionBriefing();
             _startMission.Pressed += OpenSelectedMissionBriefing;
@@ -257,7 +256,8 @@ public partial class StartScreen : Control
             UpdateMap(selected);
         }
 
-        _list.GrabFocus();
+        if (_missionList is not null && _missionList.GetSelectedItems().Length == 1) _missionList.GrabFocus();
+        else _list.GrabFocus();
     }
 
     public override void _Input(InputEvent @event)
@@ -322,7 +322,12 @@ public partial class StartScreen : Control
         {
             if (canceled) { BackToMenu(); return; }
             _saveDialog.Open(MatchSaveSlot.FailureText(error), "Start new match",
-                () => { BackToMenu(); StartSelected(); }, "Back to menu", BackToMenu);
+                () =>
+                {
+                    BackToMenu();
+                    if (_missionList is not null && _missionList.GetSelectedItems().Length == 1) OpenSelectedMissionBriefing();
+                    else StartSelected();
+                }, "Back to menu", BackToMenu);
         }
     }
 
@@ -365,6 +370,10 @@ public partial class StartScreen : Control
     private void UpdateMap(long index)
     {
         var map = _maps[(int)index];
+        _missionList?.DeselectAll();
+        _start.Disabled = false;
+        _difficulty.Disabled = false;
+        if (_startMission is not null) _startMission.Disabled = true;
         _preview.Map = map;
         _preview.QueueRedraw();
         _description.Text = map.Description;
@@ -373,11 +382,18 @@ public partial class StartScreen : Control
     private void UpdateMission(long index)
     {
         var mission = _missions[(int)index];
+        _list.DeselectAll();
+        _start.Disabled = true;
+        _difficulty.Disabled = true;
+        _startMission.Disabled = false;
         var map = SkirmishLaunch.ResolveMap(_maps, mission.MapId);
         // Preview shows only the public base map terrain/ore; never plots hidden mission enemy placements.
         _preview.Map = map;
         _preview.QueueRedraw();
-        _description.Text = mission.Summary;
+        // Shipped summaries already express the duration in minutes. Hide the
+        // redundant engine tick count without changing mission data or rules.
+        _description.Text = System.Text.RegularExpressions.Regex.Replace(mission.Summary,
+            @"\s+\([\d,]+\s+ticks?\)", "");
     }
 
     private void UpdatePalettePreview()

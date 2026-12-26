@@ -16,7 +16,7 @@ public partial class Minimap : Control
     private readonly Vector2[] _diamond = new Vector2[4];
     private readonly Vector2[] _outline = new Vector2[5];
     private readonly Vector3[] _viewCornersWorld = new Vector3[4];
-    private readonly Vector2[] _viewFrame = new Vector2[5];
+    private readonly Vector2[] _viewFrame = new Vector2[4];
     private Vector3 _lastCameraPos;
     private float _lastCameraSize;
 
@@ -175,17 +175,39 @@ public partial class Minimap : Control
         }
         if (_camera is not null && _camera.TryGetGroundViewCorners(_viewCornersWorld))
         {
-            Vector2 minBound = map.Position;
-            Vector2 maxBound = map.End;
+            for (int i = 0; i < 4; i++)
+                _viewFrame[i] = map.Position + new Vector2(_viewCornersWorld[i].X * tile.X, _viewCornersWorld[i].Z * tile.Y);
             for (int i = 0; i < 4; i++)
             {
-                Vector2 pt = map.Position + new Vector2(_viewCornersWorld[i].X * tile.X, _viewCornersWorld[i].Z * tile.Y);
-                _viewFrame[i] = pt.Clamp(minBound, maxBound);
+                Vector2 from = _viewFrame[i], to = _viewFrame[(i + 1) % 4];
+                if (ClipViewEdge(map, ref from, ref to))
+                    DrawLine(from, to, new Color(0.95f, 0.98f, 1f, 0.85f), 1.4f, true);
             }
-            _viewFrame[4] = _viewFrame[0];
-            DrawPolyline(_viewFrame, new Color(0.95f, 0.98f, 1f, 0.85f), 1.4f, true);
         }
         DrawRect(map, new Color(0.57f, 0.62f, 0.64f), filled: false, width: 1f);
+    }
+
+    // Clip each original edge, not its endpoints independently. The visible
+    // portion stays on the same projected line; outside edges draw nothing.
+    internal static bool ClipViewEdge(Rect2 map, ref Vector2 from, ref Vector2 to)
+    {
+        Vector2 delta = to - from;
+        float enter = 0, exit = 1;
+        if (!ClipAxis(from.X, delta.X, map.Position.X, map.End.X, ref enter, ref exit) ||
+            !ClipAxis(from.Y, delta.Y, map.Position.Y, map.End.Y, ref enter, ref exit)) return false;
+        to = from + exit * delta;
+        from += enter * delta;
+        return true;
+    }
+
+    private static bool ClipAxis(float origin, float direction, float min, float max, ref float enter, ref float exit)
+    {
+        if (Mathf.IsZeroApprox(direction)) return origin >= min && origin <= max;
+        float a = (min - origin) / direction, b = (max - origin) / direction;
+        if (a > b) (a, b) = (b, a);
+        enter = Mathf.Max(enter, a);
+        exit = Mathf.Min(exit, b);
+        return enter <= exit;
     }
 
     public override void _Notification(int what)

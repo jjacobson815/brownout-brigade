@@ -57,9 +57,9 @@ public partial class TextSizeSmoke : Node
         GetViewport().PushInput(new InputEventKey { Pressed = false, Keycode = key }, true);
         await Frames(2);
     }
-    private async Task Capture(string tag, Vector2I size, UiTextSize textSize)
+    private async Task Capture(string tag, Vector2I size, UiTextSize textSize, string env = "BB_D29_SCREENSHOTS")
     {
-        string? folder = System.Environment.GetEnvironmentVariable("BB_D29_SCREENSHOTS");
+        string? folder = System.Environment.GetEnvironmentVariable(env);
         if (DisplayServer.GetName() == "headless" || string.IsNullOrWhiteSpace(folder)) return;
         folder = Path.Combine(folder, $"{textSize.ToString().ToLowerInvariant()}-{size.X}x{size.Y}");
         Directory.CreateDirectory(folder);
@@ -170,6 +170,30 @@ public partial class TextSizeSmoke : Node
         Fit(start, "start menu");
         await Capture("start", size, mode);
 
+        var maps = (ItemList)start.FindChild("MapList", true, false)!;
+        var missions = (ItemList)start.FindChild("MissionList", true, false)!;
+        var startMatch = FindButton(start, "StartMatch");
+        var startMission = FindButton(start, "StartMission");
+        var description = (Label)start.FindChild("Description", true, false)!;
+        Check(maps.GetSelectedItems().Length == 1 && missions.GetSelectedItems().Length == 0 &&
+            !startMatch.Disabled && startMission.Disabled, "BB-D34 only the default skirmish is selected");
+        foreach (int missionIndex in new[] { 1, 4 })
+        {
+            missions.Select(missionIndex);
+            missions.EmitSignal(ItemList.SignalName.ItemSelected, (long)missionIndex);
+            await Frames();
+            Check(maps.GetSelectedItems().Length == 0 && missions.GetSelectedItems().SequenceEqual(new[] { missionIndex })
+                  && startMatch.Disabled && !startMission.Disabled, "BB-D34 mission alone is selected and launchable");
+            Check(description.Text.Contains("3 minutes") && !description.Text.Contains("ticks", StringComparison.OrdinalIgnoreCase),
+                "BB-D34 mission duration is player-facing minutes, not ticks");
+        }
+        await Capture("mission-selection", size, mode, "BB_D34_SCREENSHOTS");
+        maps.Select(0);
+        maps.EmitSignal(ItemList.SignalName.ItemSelected, 0L);
+        await Frames();
+        Check(maps.GetSelectedItems().SequenceEqual(new[] { 0 }) && missions.GetSelectedItems().Length == 0
+            && !startMatch.Disabled && startMission.Disabled, "BB-D34 map selection restores only skirmish");
+
         await Click(FindButton(start, "Controls"));
         var controls = (ControlsPage)start.FindChild("ControlsPage", true, false)!;
         Check(controls.Visible, "controls page open");
@@ -187,6 +211,16 @@ public partial class TextSizeSmoke : Node
         var guide = (FieldGuidePage)start.FindChild("FieldGuidePage", true, false)!;
         Check(guide.Visible, "field guide page open");
         var list = (ItemList)guide.FindChild("FieldGuideList", true, false)!;
+        string[] orderedGuide = ["Construction Yard", "Power Plant", "Ore Refinery", "Barracks", "War Factory", "Airfield",
+            "Pillbox", "Gun Turret", "Flak Turret", "Rifle Infantry", "Rocket Infantry", "Ore Miner",
+            "Lancer Tank", "Mauler Tank", "Vulture Bomber"];
+        string[] GuideNames() => Enumerable.Range(0, list.ItemCount).Select(i => list.GetItemText(i).Split("  [")[0]).ToArray();
+        Check(GuideNames().SequenceEqual(orderedGuide), "BB-D34 all guide entries follow sidebar category and card order");
+        await Click(FindButton(guide, "FilterUnits"));
+        Check(GuideNames().SequenceEqual(orderedGuide.Skip(9)), "BB-D34 unit filter preserves sidebar order");
+        await Click(FindButton(guide, "FilterBuildings"));
+        Check(GuideNames().SequenceEqual(orderedGuide.Take(9)), "BB-D34 building filter preserves sidebar order");
+        await Click(FindButton(guide, "FilterAll"));
         // Every actual field guide entry's live detail layout, not just the first one.
         for (int i = 0; i < list.ItemCount; i++)
         {
@@ -201,6 +235,9 @@ public partial class TextSizeSmoke : Node
         await Capture("guide", size, mode);
         await Click(FindButton(guide, "FieldGuideBack"));
 
+        missions.Select(0);
+        missions.EmitSignal(ItemList.SignalName.ItemSelected, 0L);
+        await Frames();
         await Click(FindButton(start, "StartMission"));
         var briefing = (MissionBriefingOverlay)start.FindChild("MissionBriefingOverlay", true, false)!;
         Check(briefing.Visible, "mission briefing page open");
@@ -315,9 +352,31 @@ public partial class TextSizeSmoke : Node
                 }
                 else
                 {
-                    Check(!compact.Visible && card.Icon is not null && card.CustomMinimumSize.Y == 96 &&
+                    var content = card.GetNode<Control>("NormalCardContent");
+                    var icon = content.GetNode<TextureRect>("NormalCardIcon");
+                    var label = content.GetNode<Label>("NormalCardName");
+                    var price = content.GetNode<Label>("NormalCardPrice");
+                    var progress = card.GetChildren().OfType<ProgressBar>().Single();
+                    Check(!compact.Visible && content.Visible && icon.Texture is not null && card.CustomMinimumSize.Y == 96 &&
                           badge.Position.IsEqualApprox(new Vector2(2, 2)) && badge.Size.IsEqualApprox(new Vector2(17, 18)),
-                        $"BB-D33 {name}: untouched normal card geometry");
+                        "BB-D34 original normal card height, icon and key region preserved");
+                    Check(label.Text == name && price.Text == card.Text.Split('\n')[1] &&
+                          label.Position.Y == 32 && price.Position.Y == 72 &&
+                          label.GetGlobalRect().End.Y <= price.GetGlobalRect().Position.Y &&
+                          price.GetGlobalRect().End.Y <= progress.GetGlobalRect().Position.Y,
+                        "BB-D34 independent fixed normal price, full name and progress regions");
+                }
+                var statusRegion = card.GetChildren().OfType<Label>().Single();
+                var priceRegion = mode == UiTextSize.Large ? compact.GetNode<Label>("LargeCardPrice") :
+                    card.GetNode<Label>("NormalCardContent/NormalCardPrice");
+                Check(!statusRegion.GetGlobalRect().Grow(1).Intersects(badge.GetGlobalRect()) &&
+                      !statusRegion.GetGlobalRect().Grow(1).Intersects(priceRegion.GetGlobalRect()),
+                    "BB-D34 status, key and price have separate regions");
+                if (statusRegion.Text == "LOCKED")
+                {
+                    Check(statusRegion.GetVisibleLineCount() == statusRegion.GetLineCount() &&
+                          statusRegion.Size.X >= statusRegion.GetCombinedMinimumSize().X,
+                        "BB-D34 LOCKED text fits its reserved area");
                 }
             }
             if (cards.Length > 0)
@@ -332,6 +391,43 @@ public partial class TextSizeSmoke : Node
         }
         Check(world.CurrentTick == tick && world.ComputeStateHash() == hash && camera.Size == cameraSize,
             "text layout, keyboard tabs and scroll did not change simulation or camera scale");
+
+        // Actual projected playfield at a corner, including drawing only the
+        // intersections of original edges with the map rectangle.
+        var rectangle = new Rect2(0, 0, 10, 10);
+        Vector2 edgeStart = new(-5, 2), edgeEnd = new(5, 8);
+        Check(Minimap.ClipViewEdge(rectangle, ref edgeStart, ref edgeEnd) && edgeStart.IsEqualApprox(new Vector2(0, 5)) &&
+              edgeEnd.IsEqualApprox(new Vector2(5, 8)), "BB-D34 diagonal crosses left edge without bending");
+        edgeStart = new(-3, -1); edgeEnd = new(-3, 9);
+        Check(!Minimap.ClipViewEdge(rectangle, ref edgeStart, ref edgeEnd), "BB-D34 wholly outside line not painted");
+        edgeStart = new(-5, 5); edgeEnd = new(15, 5);
+        Check(Minimap.ClipViewEdge(rectangle, ref edgeStart, ref edgeEnd) && edgeStart.IsEqualApprox(new Vector2(0, 5)) &&
+            edgeEnd.IsEqualApprox(new Vector2(10, 5)), "BB-D34 crossing both edges clipped exactly");
+        edgeStart = new(2, 3); edgeEnd = new(8, 9);
+        Check(Minimap.ClipViewEdge(rectangle, ref edgeStart, ref edgeEnd) && edgeStart.IsEqualApprox(new Vector2(2, 3)) &&
+            edgeEnd.IsEqualApprox(new Vector2(8, 9)), "BB-D34 inside line unchanged");
+        var originalFocus = (Vector3)typeof(OrthoCamera).GetField("_focusPoint", Private)!.GetValue(camera)!;
+        camera.FocusOnWorldPosition(Vector3.Zero, setAsHome: false);
+        var corners = new Vector3[4];
+        Check(camera.TryGetGroundViewCorners(corners) && corners.Any(c => c.X < 0 || c.Z < 0), "BB-D34 camera actually projects outside map");
+        var map = new Rect2(0, 0, world.Map.Width, world.Map.Height);
+        int visibleEdges = 0;
+        for (int e = 0; e < 4; e++)
+        {
+            Vector2 from = new(corners[e].X, corners[e].Z);
+            Vector2 to = new(corners[(e + 1) % 4].X, corners[(e + 1) % 4].Z);
+            edgeStart = from; edgeEnd = to;
+            if (!Minimap.ClipViewEdge(map, ref edgeStart, ref edgeEnd)) continue;
+            visibleEdges++;
+            Check(map.Grow(.001f).HasPoint(edgeStart) && map.Grow(.001f).HasPoint(edgeEnd) &&
+                Mathf.Abs((edgeStart - from).Cross(to - from)) < .01f &&
+                Mathf.Abs((edgeEnd - from).Cross(to - from)) < .01f,
+                "BB-D34 actual visible projected edge remains collinear and inside map");
+        }
+        Check(visibleEdges > 0 && world.ComputeStateHash() == hash, "BB-D34 camera clip does not mutate simulation");
+        await Reveal((Minimap)sidebar.FindChild("Minimap", true, false)!);
+        await Capture("minimap-edge", size, mode, "BB_D34_SCREENSHOTS");
+        camera.FocusOnWorldPosition(originalFocus, setAsHome: false);
 
         if (mode == UiTextSize.Large)
         {
