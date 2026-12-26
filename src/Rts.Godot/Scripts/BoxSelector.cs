@@ -23,6 +23,10 @@ public partial class BoxSelector : Control
     private double _pressedSeconds;
     private Vector2 _pressScreenPos;
     private ClickIntent _pressedClick;
+    private bool _shiftSelection;
+    private bool _doubleSelection;
+    private int _lastSelectedClickId;
+    private int _lastIdleMinerId;
 
     // The box runs from a point on the ground, which stays put while the camera moves, to the cursor.
     private Vector3 _boxAnchor;
@@ -45,9 +49,10 @@ public partial class BoxSelector : Control
     public override void _Notification(int what)
     {
         // The button release never arrives if the player switches away mid-drag.
-        if (what == NotificationWMWindowFocusOut && _isPressed)
+        if (what == NotificationWMWindowFocusOut)
         {
-            EndPress();
+            _lastSelectedClickId = 0;
+            if (_isPressed) EndPress();
         }
     }
 
@@ -91,8 +96,9 @@ public partial class BoxSelector : Control
     {
         if (@event is InputEventKey { Pressed: true, Echo: false } key)
         {
-            if (TryHandleGroupHotkey(key) || TryHandleHotkey(key.Keycode))
+            if (TryHandleGroupHotkey(key) || TryHandleSelectionHotkey(key) || TryHandleHotkey(key.Keycode))
             {
+                _lastSelectedClickId = 0;
                 GetViewport().SetInputAsHandled();
             }
             return;
@@ -114,6 +120,7 @@ public partial class BoxSelector : Control
             {
                 if (_sim.PlacingBuildingDefId is { } defId)
                 {
+                    _lastSelectedClickId = 0;
                     if (RaycastGround(mb.Position, out Vector3 hit))
                     {
                         Int2 originTile = ToTile(hit);
@@ -128,11 +135,12 @@ public partial class BoxSelector : Control
 
                 if (_sim.CursorMode != CursorMode.Select)
                 {
+                    _lastSelectedClickId = 0;
                     HandleCursorModeClick(mb.Position);
                     return;
                 }
 
-                BeginPress(mb.Position);
+                BeginPress(mb.Position, mb.ShiftPressed, mb.DoubleClick);
             }
             else if (_isPressed)
             {
@@ -140,16 +148,18 @@ public partial class BoxSelector : Control
                 if (IsBoxSelecting)
                 {
                     SelectUnitsInBox();
+                    _lastSelectedClickId = 0;
                 }
                 else
                 {
-                    ExecuteClick(_pressedClick);
+                    ExecuteSelectionClick();
                 }
                 EndPress();
             }
         }
         else if (mb.ButtonIndex == MouseButton.Right && mb.Pressed)
         {
+            _lastSelectedClickId = 0;
             if (_isPressed)
             {
                 EndPress();
@@ -169,7 +179,7 @@ public partial class BoxSelector : Control
         }
     }
 
-    private void BeginPress(Vector2 screenPos)
+    private void BeginPress(Vector2 screenPos, bool shift, bool doubleClick)
     {
         if (!RaycastGround(screenPos, out Vector3 hit)) return;
 
@@ -179,6 +189,17 @@ public partial class BoxSelector : Control
         _boxAnchor = hit;
         // Decided now, because by the time the button comes up the map may have scrolled under the cursor.
         _pressedClick = _sim.ResolveClick(hit);
+        _shiftSelection = shift;
+        _doubleSelection = false;
+        // Only an explicit selection gesture may override normal order resolution (including airborne own units).
+        if ((shift || doubleClick) && _sim.TryPickOwnUnitForSelection(hit, out int ownId))
+        {
+            if (shift || ownId == _lastSelectedClickId)
+            {
+                _pressedClick = new ClickIntent(ClickAction.SelectUnit, hit, ownId);
+                _doubleSelection = doubleClick && !shift && ownId == _lastSelectedClickId;
+            }
+        }
     }
 
     /// <summary>Follows the cursor, and turns the press into a selection box once it is no longer a click.</summary>
@@ -207,7 +228,39 @@ public partial class BoxSelector : Control
         var unitIds = _sim.GetPlayerUnitsInScreenRect(BoxOnScreen(), _camera);
         if (unitIds.Count > 0)
         {
-            _sim.SetSelectedUnits(unitIds);
+            _sim.SetSelectedUnits(_shiftSelection ? _sim.SelectedUnitIds.Concat(unitIds) : unitIds);
+        }
+    }
+
+    private void ExecuteSelectionClick()
+    {
+        _lastSelectedClickId = 0;
+        if (_pressedClick.Action != ClickAction.SelectUnit)
+        {
+            ExecuteClick(_pressedClick);
+            return;
+        }
+
+        int id = _pressedClick.EntityId;
+        var unit = _sim.CurrentSnapshot.Units.FirstOrDefault(u => u.Id == id && u.OwnerId == SimDriver.LocalPlayerId && u.Hp > 0);
+        if (unit is null) return; // A unit may die between button press and release.
+
+        if (_shiftSelection)
+        {
+            var next = _sim.SelectedUnitIds.ToHashSet();
+            if (!next.Add(id)) next.Remove(id);
+            _sim.SetSelectedUnits(next);
+        }
+        else if (_doubleSelection)
+        {
+            Vector2 size = GetViewport().GetVisibleRect().Size;
+            var playfield = new Rect2(0, 0, Mathf.Max(0, size.X - SidebarWidthPx), size.Y);
+            _sim.SetSelectedUnits(_sim.GetPlayerUnitsInScreenRect(playfield, _camera, unit.DefId));
+        }
+        else
+        {
+            ExecuteClick(_pressedClick);
+            _lastSelectedClickId = id;
         }
     }
 
@@ -264,6 +317,35 @@ public partial class BoxSelector : Control
                     center.Y / (float)snapshot.MilliPerTile), setAsHome: false);
         }
         return true;
+    }
+
+    private bool TryHandleSelectionHotkey(InputEventKey key)
+    {
+        if (key.CtrlPressed || key.AltPressed || key.MetaPressed || key.ShiftPressed) return false;
+        switch (key.Keycode)
+        {
+            case Key.F:
+                ResetSelectionGesture();
+                _sim.SetSelectedUnits(_sim.FightingUnitIds());
+                return true;
+            case Key.I:
+                if (_sim.NextIdleMiner(_lastIdleMinerId) is not { } miner) return true;
+                ResetSelectionGesture();
+                _lastIdleMinerId = miner.Id;
+                _sim.SetSelectedUnits([miner.Id]);
+                int milli = _sim.CurrentSnapshot.MilliPerTile;
+                _camera.FocusOnWorldPosition(new Vector3(miner.Pos.X / (float)milli, 0, miner.Pos.Y / (float)milli), setAsHome: false);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private void ResetSelectionGesture()
+    {
+        if (_isPressed) EndPress();
+        _sim.CancelPlacementMode();
+        _sim.SetCursorMode(CursorMode.Select);
     }
 
     private bool TryHandleHotkey(Key keycode)
