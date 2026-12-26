@@ -33,6 +33,18 @@ public partial class BoxSelector : Control
     private Vector3 _boxAnchor;
     private Vector2 _boxEnd;
 
+    // Hover raycast cache: avoids running building TriangleMesh intersections every frame when nothing moved.
+    private Vector2 _lastHoverMouse = new(float.NaN, float.NaN);
+    private Vector3 _lastHoverCamPos;
+    private float _lastHoverCamSize;
+    private SimSnapshot? _lastHoverSnapshot;
+    private CursorMode _lastHoverMode;
+    private string? _lastHoverPlacing;
+    private int _lastHoverSelectionCount = -1;
+    private int? _lastHoverSelectedBuilding;
+    private bool _lastHoverBoxSelecting;
+    private PlayfieldCursor _lastCursor = (PlayfieldCursor)(-1);
+
     private bool IsBoxSelecting
     {
         get => _sim.IsBoxSelecting;
@@ -59,7 +71,11 @@ public partial class BoxSelector : Control
 
     public override void _Process(double delta)
     {
-        _controlGroups.Prune(_sim.CurrentSnapshot);
+        var snap = _sim.CurrentSnapshot;
+        if (!ReferenceEquals(_lastHoverSnapshot, snap))
+        {
+            _controlGroups.Prune(snap);
+        }
         Vector2 mouse = GetViewport().GetMousePosition();
 
         // Every frame, not just on mouse motion: the box also grows when the map scrolls under a resting cursor.
@@ -69,8 +85,42 @@ public partial class BoxSelector : Control
             UpdatePress(mouse);
         }
 
-        _sim.UpdateHoveredTile(IsInPlayfield(mouse) && RaycastGround(mouse, out Vector3 hit) ? hit : null);
-        MouseCursors.Show(ChooseCursor());
+        Vector3 camPos = _camera.GlobalPosition;
+        float camSize = _camera.Size;
+        CursorMode mode = _sim.CursorMode;
+        string? placing = _sim.PlacingBuildingDefId;
+        int selCount = _sim.SelectedUnitIds.Count;
+        int? selBuilding = _sim.SelectedBuilding?.Id;
+        bool boxSelecting = IsBoxSelecting;
+
+        if (mouse != _lastHoverMouse ||
+            camPos != _lastHoverCamPos ||
+            camSize != _lastHoverCamSize ||
+            !ReferenceEquals(snap, _lastHoverSnapshot) ||
+            mode != _lastHoverMode ||
+            placing != _lastHoverPlacing ||
+            selCount != _lastHoverSelectionCount ||
+            selBuilding != _lastHoverSelectedBuilding ||
+            boxSelecting != _lastHoverBoxSelecting)
+        {
+            _lastHoverMouse = mouse;
+            _lastHoverCamPos = camPos;
+            _lastHoverCamSize = camSize;
+            _lastHoverSnapshot = snap;
+            _lastHoverMode = mode;
+            _lastHoverPlacing = placing;
+            _lastHoverSelectionCount = selCount;
+            _lastHoverSelectedBuilding = selBuilding;
+            _lastHoverBoxSelecting = boxSelecting;
+
+            _sim.UpdateHoveredTile(IsInPlayfield(mouse) && RaycastGround(mouse, out Vector3 hit) ? hit : null);
+            PlayfieldCursor cursor = ChooseCursor();
+            if (cursor != _lastCursor)
+            {
+                _lastCursor = cursor;
+                MouseCursors.Show(cursor);
+            }
+        }
     }
 
     private PlayfieldCursor ChooseCursor()

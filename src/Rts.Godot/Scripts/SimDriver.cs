@@ -67,6 +67,10 @@ public partial class SimDriver : Node3D
         public required MeshInstance3D SelectionPlate { get; init; }
         public required StandardMaterial3D SelectionMaterial { get; init; }
         public required Label3D StatusLabel { get; init; }
+        public float LastHpRatio { get; set; } = -1f;
+        public bool LastHighContrast { get; set; }
+        public string LastStatusText { get; set; } = string.Empty;
+        public float PickRadiusSq { get; init; }
 
         /// <summary>The solid parts of the model with their collision shapes, for mouse picking.</summary>
         public required IReadOnlyList<(MeshInstance3D Part, TriangleMesh Shape)> PickShapes { get; init; }
@@ -153,8 +157,10 @@ public partial class SimDriver : Node3D
         {
             if (!_buildingVisuals.TryGetValue(building.Id, out var visual)) continue;
             ModelLibrary.ApplyTeamColor(visual.Model, GetTeamColor(building.OwnerId));
-            HealthBar.Update(visual.HpFill, visual.HpMaterial, building.MaxHp > 0 ? (float)building.Hp / building.MaxHp : 1f,
-                building.Footprint.X * .85f, contrast);
+            float ratio = building.MaxHp > 0 ? (float)building.Hp / building.MaxHp : 1f;
+            visual.LastHpRatio = ratio;
+            visual.LastHighContrast = contrast;
+            HealthBar.Update(visual.HpFill, ratio, building.Footprint.X * .85f, contrast);
         }
         foreach (var unit in _snapshot.Units)
         {
@@ -194,7 +200,17 @@ public partial class SimDriver : Node3D
     private readonly Dictionary<int, Node3D> _bombVisuals = new();
     private readonly List<Node3D> _strikeMarkers = new();
     private readonly Dictionary<Int2, Node3D> _oreVisuals = new();
+    private readonly Dictionary<Int2, int> _oreAmounts = new();
     private readonly HashSet<int> _selectedUnitIds = new();
+    private readonly HashSet<int> _seenIds = new();
+    private readonly List<int> _removeIds = new();
+    private readonly HashSet<Int2> _seenOre = new();
+    private readonly List<Int2> _removeOre = new();
+    private readonly HashSet<int> _aliveIds = new();
+    private readonly Dictionary<int, UnitSnapshot> _attackUnitById = new();
+    private readonly Dictionary<(int OwnerId, MilliPos PrevPos), int> _attackTargetByPrevPos = new();
+    private readonly Dictionary<int, BuildingSnapshot> _attackBuildingById = new();
+    private SimSnapshot? _lastOreSnapshot;
 
     private int? _selectedBuildingId;
     private CursorMode _cursorMode = CursorMode.Select;
@@ -368,9 +384,14 @@ public partial class SimDriver : Node3D
         AttackAlerts.UpdatePresentationTick(PresentationTick);
         _accumulator += System.Math.Min(delta, 0.25) * multiplier;
 
-        while (_accumulator >= _tickIntervalSeconds)
+        const int maxTicksPerFrame = 2;
+        int ticksThisFrame = 0;
+        bool stepped = false;
+        while (_accumulator >= _tickIntervalSeconds && ticksThisFrame < maxTicksPerFrame)
         {
             _accumulator -= _tickIntervalSeconds;
+            ticksThisFrame++;
+            stepped = true;
             if (_snapshot.Match.Phase != MatchPhase.Ended) _opponent?.Think(_world);
             var previous = _snapshot;
             _world.Step();
@@ -380,8 +401,15 @@ public partial class SimDriver : Node3D
             AttackAlerts.Observe(previous, _snapshot, PresentationTick);
             _effects.SetViewerSnapshot(_snapshot);
             PlayTickEvents();
+        }
+        // Prevent a temporary frame hitch from spiraling into ever-larger multi-tick stalls.
+        if (_accumulator >= _tickIntervalSeconds * maxTicksPerFrame)
+        {
+            _accumulator = _tickIntervalSeconds * (maxTicksPerFrame - 1);
+        }
+        if (stepped)
+        {
             PruneDeadSelections();
-            RefreshTutorialHint();
         }
         RefreshTutorialHint();
 
@@ -641,12 +669,19 @@ public partial class SimDriver : Node3D
     {
         buildingId = 0;
         ownerId = 0;
+        Vector3 rayDir = -_camera.GlobalBasis.Z;
         Vector3 from = worldPoint + _camera.GlobalBasis.Z * PickRayLength;
         float bestDistSq = float.MaxValue;
 
         foreach (var b in _snapshot.Buildings)
         {
             if (!_buildingVisuals.TryGetValue(b.Id, out var vis)) continue;
+
+            // Fast ray-sphere pre-check skips TriangleMesh intersection (and Godot Dictionary allocation)
+            // for buildings nowhere near the cursor ray.
+            Vector3 toCenter = vis.Root.GlobalPosition + new Vector3(0f, vis.Height * 0.5f, 0f) - worldPoint;
+            Vector3 perp = toCenter - rayDir * toCenter.Dot(rayDir);
+            if (perp.LengthSquared() > vis.PickRadiusSq) continue;
 
             foreach (var (part, shape) in vis.PickShapes)
             {
@@ -700,15 +735,15 @@ public partial class SimDriver : Node3D
             _selectedBuildingId = null;
         }
 
-        var alive = new HashSet<int>();
+        _aliveIds.Clear();
         foreach (var u in _snapshot.Units)
         {
             if (IsLivingOwnUnit(u))
             {
-                alive.Add(u.Id);
+                _aliveIds.Add(u.Id);
             }
         }
-        _selectedUnitIds.IntersectWith(alive);
+        _selectedUnitIds.IntersectWith(_aliveIds);
 
         if (_cursorMode == CursorMode.AttackMove && _selectedUnitIds.Count == 0)
         {
@@ -734,10 +769,11 @@ public partial class SimDriver : Node3D
             ? hoveredId
             : null;
 
-        var seen = new HashSet<int>();
+        bool contrast = Palette != TeamPalette.Standard;
+        _seenIds.Clear();
         foreach (var b in _snapshot.Buildings)
         {
-            seen.Add(b.Id);
+            _seenIds.Add(b.Id);
             if (!_buildingVisuals.TryGetValue(b.Id, out var vis))
             {
                 vis = CreateBuildingVisual(b);
@@ -746,25 +782,38 @@ public partial class SimDriver : Node3D
             }
 
             float ratio = b.MaxHp > 0 ? (float)b.Hp / b.MaxHp : 1f;
-            HealthBar.Update(vis.HpFill, vis.HpMaterial, ratio, b.Footprint.X * 0.85f, Palette != TeamPalette.Standard);
+            if (vis.LastHpRatio != ratio || vis.LastHighContrast != contrast)
+            {
+                vis.LastHpRatio = ratio;
+                vis.LastHighContrast = contrast;
+                HealthBar.Update(vis.HpFill, ratio, b.Footprint.X * 0.85f, contrast);
+            }
             // A building in fog may have changed since it was seen, so do not claim to know its health.
-            vis.HpFill.Visible = vis.HpBackground.Visible = !b.IsRemembered;
-            vis.SelectionPlate.Visible = b.Id == _selectedBuildingId || b.Id == toolTargetId;
-            vis.SelectionMaterial.AlbedoColor = b.Id == toolTargetId ? ToolTargetColor : SelectionColor;
-            vis.StatusLabel.Text = DescribeBuildingStatus(b);
+            bool showHp = !b.IsRemembered;
+            if (vis.HpFill.Visible != showHp) vis.HpFill.Visible = vis.HpBackground.Visible = showHp;
+            bool showPlate = b.Id == _selectedBuildingId || b.Id == toolTargetId;
+            if (vis.SelectionPlate.Visible != showPlate) vis.SelectionPlate.Visible = showPlate;
+            if (showPlate) vis.SelectionMaterial.AlbedoColor = b.Id == toolTargetId ? ToolTargetColor : SelectionColor;
+            string status = DescribeBuildingStatus(b);
+            if (vis.LastStatusText != status)
+            {
+                vis.LastStatusText = status;
+                vis.StatusLabel.Text = status;
+            }
             if (!b.IsRemembered)
             {
                 AnimateBuilding(b, vis, ratio, delta);
             }
         }
 
-        var toRemove = new List<int>();
+        _removeIds.Clear();
         foreach (int id in _buildingVisuals.Keys)
         {
-            if (!seen.Contains(id)) toRemove.Add(id);
+            if (!_seenIds.Contains(id)) _removeIds.Add(id);
         }
-        foreach (int id in toRemove)
+        for (int i = 0; i < _removeIds.Count; i++)
         {
+            int id = _removeIds[i];
             _buildingVisuals[id].Root.QueueFree();
             _buildingVisuals.Remove(id);
         }
@@ -809,21 +858,28 @@ public partial class SimDriver : Node3D
 
     private void SyncUnits(float alpha, float delta)
     {
-        var seen = new HashSet<int>();
+        bool contrast = Palette != TeamPalette.Standard;
+        _seenIds.Clear();
         foreach (var u in _snapshot.Units)
         {
-            seen.Add(u.Id);
+            _seenIds.Add(u.Id);
             if (!_unitViews.TryGetValue(u.Id, out var view))
             {
                 view = new UnitView(u, _rules.GetUnit(u.DefId), _unitVisualScene, GetTeamColor(u.OwnerId));
                 _unitsLayer.AddChild(view.Root);
                 _unitViews[u.Id] = view;
             }
-            view.Update(u, _snapshot.MilliPerTile, alpha, delta, _selectedUnitIds.Contains(u.Id), _effects, Palette != TeamPalette.Standard);
+            view.Update(u, _snapshot.MilliPerTile, alpha, delta, _selectedUnitIds.Contains(u.Id), _effects, contrast);
         }
 
-        foreach (int id in _unitViews.Keys.Where(id => !seen.Contains(id)).ToArray())
+        _removeIds.Clear();
+        foreach (int id in _unitViews.Keys)
         {
+            if (!_seenIds.Contains(id)) _removeIds.Add(id);
+        }
+        for (int i = 0; i < _removeIds.Count; i++)
+        {
+            int id = _removeIds[i];
             _unitViews[id].Root.QueueFree();
             _unitViews.Remove(id);
         }
@@ -831,10 +887,11 @@ public partial class SimDriver : Node3D
 
     private void SyncBombs(float alpha)
     {
-        var seen = new HashSet<int>();
+        if (_snapshot.Bombs.Count == 0 && _bombVisuals.Count == 0) return;
+        _seenIds.Clear();
         foreach (var bomb in _snapshot.Bombs)
         {
-            seen.Add(bomb.Id);
+            _seenIds.Add(bomb.Id);
             if (!_bombVisuals.TryGetValue(bomb.Id, out var model))
             {
                 model = ModelLibrary.Instantiate("bomb");
@@ -854,8 +911,14 @@ public partial class SimDriver : Node3D
             }
         }
 
-        foreach (int id in _bombVisuals.Keys.Where(id => !seen.Contains(id)).ToArray())
+        _removeIds.Clear();
+        foreach (int id in _bombVisuals.Keys)
         {
+            if (!_seenIds.Contains(id)) _removeIds.Add(id);
+        }
+        for (int i = 0; i < _removeIds.Count; i++)
+        {
+            int id = _removeIds[i];
             _bombVisuals[id].QueueFree();
             _bombVisuals.Remove(id);
         }
@@ -865,9 +928,24 @@ public partial class SimDriver : Node3D
 
     private void PlayTickEvents()
     {
-        foreach (var attack in _snapshot.RecentAttacks)
+        if (_snapshot.RecentAttacks.Count > 0)
         {
-            PlayAttack(attack);
+            _attackUnitById.Clear();
+            _attackTargetByPrevPos.Clear();
+            foreach (var u in _snapshot.Units)
+            {
+                _attackUnitById[u.Id] = u;
+                _attackTargetByPrevPos.TryAdd((u.OwnerId, u.PrevPos), u.Id);
+            }
+            _attackBuildingById.Clear();
+            foreach (var b in _snapshot.Buildings)
+            {
+                _attackBuildingById[b.Id] = b;
+            }
+            foreach (var attack in _snapshot.RecentAttacks)
+            {
+                PlayAttack(attack);
+            }
         }
         foreach (var explosion in _snapshot.RecentExplosions)
         {
@@ -900,13 +978,14 @@ public partial class SimDriver : Node3D
 
         if (_unitViews.TryGetValue(attack.AttackerId, out var shooter))
         {
-            muzzles = shooter.Fire(_snapshot.Units.FirstOrDefault(u => u.Id == attack.AttackerId)?.AimHeading);
+            _attackUnitById.TryGetValue(attack.AttackerId, out var shooterState);
+            muzzles = shooter.Fire(shooterState?.AimHeading);
             forward = shooter.AimDirection;
         }
         else if (_buildingVisuals.TryGetValue(attack.AttackerId, out var building))
         {
             building.Recoil = 1f;
-            if (building.Turret is { } gun && _snapshot.Buildings.FirstOrDefault(b => b.Id == attack.AttackerId) is { } state)
+            if (building.Turret is { } gun && _attackBuildingById.TryGetValue(attack.AttackerId, out var state))
             {
                 // Defenses fire the moment they pick a target, so the gun has to point there before the shot leaves it.
                 gun.Rotation = new Vector3(0f, UnitView.Yaw(state.AimHeading), 0f);
@@ -949,8 +1028,7 @@ public partial class SimDriver : Node3D
     private Func<Vector3> TrackTarget(AttackEventSnapshot attack)
     {
         Vector3 last = MilliToWorld(attack.ToPos, attack.ToAltitudeMilli) + Vector3.Up * 0.3f;
-        int? targetId = _snapshot.Units
-            .FirstOrDefault(u => u.OwnerId == attack.TargetOwnerId && u.PrevPos == attack.ToPos)?.Id;
+        int? targetId = _attackTargetByPrevPos.TryGetValue((attack.TargetOwnerId, attack.ToPos), out int foundId) ? foundId : null;
         return () =>
         {
             if (targetId is { } id && _unitViews.TryGetValue(id, out var view))
@@ -1001,10 +1079,14 @@ public partial class SimDriver : Node3D
 
     private void SyncOre()
     {
-        var seen = new HashSet<Int2>();
+        if (ReferenceEquals(_lastOreSnapshot, _snapshot)) return;
+        _lastOreSnapshot = _snapshot;
+
+        _seenOre.Clear();
         foreach (var ore in _snapshot.OreTiles)
         {
-            seen.Add(ore.Tile);
+            _seenOre.Add(ore.Tile);
+            bool created = false;
             if (!_oreVisuals.TryGetValue(ore.Tile, out var mesh))
             {
                 mesh = ModelLibrary.Instantiate("ore");
@@ -1013,21 +1095,28 @@ public partial class SimDriver : Node3D
                 mesh.Rotation = new Vector3(0f, (ore.Tile.X * 7 + ore.Tile.Y * 13) % 6, 0f);
                 _oreLayer.AddChild(mesh);
                 _oreVisuals[ore.Tile] = mesh;
+                created = true;
             }
 
-            float density = ore.MaxAmount > 0 ? Mathf.Clamp((float)ore.Amount / ore.MaxAmount, 0.15f, 1f) : 0.2f;
-            mesh.Scale = new Vector3(0.8f + 0.4f * density, 0.35f + 0.75f * density, 0.8f + 0.4f * density);
+            if (created || !_oreAmounts.TryGetValue(ore.Tile, out int lastAmount) || lastAmount != ore.Amount)
+            {
+                _oreAmounts[ore.Tile] = ore.Amount;
+                float density = ore.MaxAmount > 0 ? Mathf.Clamp((float)ore.Amount / ore.MaxAmount, 0.15f, 1f) : 0.2f;
+                mesh.Scale = new Vector3(0.8f + 0.4f * density, 0.35f + 0.75f * density, 0.8f + 0.4f * density);
+            }
         }
 
-        var toRemove = new List<Int2>();
+        _removeOre.Clear();
         foreach (var tile in _oreVisuals.Keys)
         {
-            if (!seen.Contains(tile)) toRemove.Add(tile);
+            if (!_seenOre.Contains(tile)) _removeOre.Add(tile);
         }
-        foreach (var tile in toRemove)
+        for (int i = 0; i < _removeOre.Count; i++)
         {
+            var tile = _removeOre[i];
             _oreVisuals[tile].QueueFree();
             _oreVisuals.Remove(tile);
+            _oreAmounts.Remove(tile);
         }
     }
 
@@ -1084,6 +1173,7 @@ public partial class SimDriver : Node3D
         bars.AddChild(hpFill);
         root.AddChild(bars);
 
+        float halfDiag = Mathf.Sqrt(b.Footprint.X * b.Footprint.X + b.Footprint.Y * b.Footprint.Y) * 0.5f + height + 0.75f;
         return new BuildingVisual
         {
             Root = root,
@@ -1095,6 +1185,7 @@ public partial class SimDriver : Node3D
             SelectionPlate = selectionPlate,
             SelectionMaterial = selectionMat,
             PickShapes = pickShapes,
+            PickRadiusSq = halfDiag * halfDiag,
             StatusLabel = statusLabel,
             Turret = ModelLibrary.Find(model, "Turret"),
             Barrel = barrel,
@@ -1109,11 +1200,7 @@ public partial class SimDriver : Node3D
         var bg = new MeshInstance3D
         {
             Mesh = new BoxMesh { Size = new Vector3(width, 0.08f, 0.08f) },
-            MaterialOverride = new StandardMaterial3D
-            {
-                AlbedoColor = new Color(0.1f, 0.1f, 0.1f),
-                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
-            },
+            MaterialOverride = HealthBar.BackgroundMaterial,
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
             Position = new Vector3(0f, heightY, 0f)
         };

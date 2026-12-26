@@ -1,4 +1,6 @@
 using Godot;
+using Rts.Core.Simulation;
+using Rts.Core.Vision;
 
 namespace Rts.GodotApp;
 
@@ -45,6 +47,7 @@ public enum ParticleShape
 public partial class ParticleLayer : MultiMeshInstance3D
 {
     private const int FloatsPerInstance = 16;
+    private const int SparseUploadThreshold = 48;
 
     private readonly Particle[] _particles;
     private readonly float[] _buffer;
@@ -96,6 +99,36 @@ public partial class ParticleLayer : MultiMeshInstance3D
 
     public void Advance(float delta, Basis cameraBasis, Func<Vector3, bool>? canShow = null)
     {
+        if (_count == 0)
+        {
+            if (Multimesh.VisibleInstanceCount != 0) Multimesh.VisibleInstanceCount = 0;
+            return;
+        }
+        AdvanceCore(delta, cameraBasis, checkVisibility: canShow is not null, visibility: null, canShow: canShow);
+    }
+
+    public void Advance(float delta, Basis cameraBasis, bool filterByVisibility, VisibilitySnapshot? visibility)
+    {
+        if (_count == 0)
+        {
+            if (Multimesh.VisibleInstanceCount != 0) Multimesh.VisibleInstanceCount = 0;
+            return;
+        }
+        AdvanceCore(delta, cameraBasis, checkVisibility: filterByVisibility, visibility: visibility, canShow: null);
+    }
+
+    private void AdvanceCore(
+        float delta,
+        Basis cameraBasis,
+        bool checkVisibility,
+        VisibilitySnapshot? visibility,
+        Func<Vector3, bool>? canShow)
+    {
+        IReadOnlyList<VisibilityState>? states = visibility?.States;
+        int mapWidth = visibility?.Width ?? 0;
+        int mapHeight = visibility?.Height ?? 0;
+        bool useSparse = _count <= SparseUploadThreshold;
+
         // Compacting in order keeps the draw order stable, so overlapping smoke does not flicker.
         int alive = 0, shown = 0;
         for (int i = 0; i < _count; i++)
@@ -108,40 +141,67 @@ public partial class ParticleLayer : MultiMeshInstance3D
             p.Age += step;
             if (p.Age >= p.Life) continue;
 
-            p.Velocity.Y -= p.Gravity * step;
-            p.Velocity *= Mathf.Max(0f, 1f - p.Drag * step);
-            p.Position += p.Velocity * step;
-            p.Angle += p.Spin * step;
-            if (_shape == ParticleShape.Chunk && p.Position.Y < 0.05f && p.Velocity.Y < 0f &&
-                Ground.HasPoint(new Vector2(p.Position.X, p.Position.Z)))
+            if (step > 0f)
             {
-                p.Position.Y = 0.05f;
-                p.Velocity = new Vector3(p.Velocity.X * 0.5f, -p.Velocity.Y * 0.35f, p.Velocity.Z * 0.5f);
-                p.Spin *= 0.5f;
+                p.Velocity.Y -= p.Gravity * step;
+                p.Velocity *= Mathf.Max(0f, 1f - p.Drag * step);
+                p.Position += p.Velocity * step;
+                p.Angle += p.Spin * step;
+                if (_shape == ParticleShape.Chunk && p.Position.Y < 0.05f && p.Velocity.Y < 0f &&
+                    Ground.HasPoint(new Vector2(p.Position.X, p.Position.Z)))
+                {
+                    p.Position.Y = 0.05f;
+                    p.Velocity = new Vector3(p.Velocity.X * 0.5f, -p.Velocity.Y * 0.35f, p.Velocity.Z * 0.5f);
+                    p.Spin *= 0.5f;
+                }
             }
 
             _particles[alive] = p;
             // Age and retain hidden particles, but compact only currently visible origins into the draw buffer.
             // This preserves FIFO eviction and prevents hidden effects from casting shadows or drawing over fog.
-            if (canShow is null || canShow(p.Position)) Write(shown++, p, cameraBasis);
+            bool visible;
+            if (!checkVisibility)
+            {
+                visible = true;
+            }
+            else if (canShow is not null)
+            {
+                visible = canShow(p.Position);
+            }
+            else if (states is not null)
+            {
+                int tx = Mathf.FloorToInt(p.Position.X);
+                int ty = Mathf.FloorToInt(p.Position.Z);
+                visible = (uint)tx < (uint)mapWidth && (uint)ty < (uint)mapHeight &&
+                          states[ty * mapWidth + tx] == VisibilityState.Visible;
+            }
+            else
+            {
+                visible = false;
+            }
+
+            if (visible)
+            {
+                if (useSparse) WriteSparse(shown++, p, cameraBasis);
+                else WriteBuffer(shown++, p, cameraBasis);
+            }
             alive++;
         }
 
         _count = alive;
         Multimesh.VisibleInstanceCount = shown;
-        if (shown > 0)
+        if (!useSparse && shown > 0)
         {
             Multimesh.Buffer = _buffer;
         }
     }
 
-    private void Write(int index, in Particle p, Basis cameraBasis)
+    private void ComputeInstance(in Particle p, Basis cameraBasis, out Vector3 x, out Vector3 y, out Vector3 z, out Vector3 at, out Color color)
     {
         float t = p.Age / p.Life;
         float size = Mathf.Lerp(p.StartSize, p.EndSize, 1f - (1f - t) * (1f - t));
-        Color color = p.StartColor.Lerp(p.EndColor, t);
+        color = p.StartColor.Lerp(p.EndColor, t);
 
-        Vector3 x, y, z;
         switch (_shape)
         {
             case ParticleShape.Ground:
@@ -176,12 +236,23 @@ public partial class ParticleLayer : MultiMeshInstance3D
 
         // The camera is orthographic, so moving a quad toward it changes nothing on screen, and keeps the ground from cutting
         // off its lower half.
-        Vector3 at = p.Position;
+        at = p.Position;
         if (_shape == ParticleShape.Billboard)
         {
             at += cameraBasis.Z * size * 0.6f;
         }
+    }
 
+    private void WriteSparse(int index, in Particle p, Basis cameraBasis)
+    {
+        ComputeInstance(p, cameraBasis, out var x, out var y, out var z, out var at, out var color);
+        Multimesh.SetInstanceTransform(index, new Transform3D(new Basis(x, y, z), at));
+        Multimesh.SetInstanceColor(index, color);
+    }
+
+    private void WriteBuffer(int index, in Particle p, Basis cameraBasis)
+    {
+        ComputeInstance(p, cameraBasis, out var x, out var y, out var z, out var at, out var color);
         int o = index * FloatsPerInstance;
         _buffer[o] = x.X; _buffer[o + 1] = y.X; _buffer[o + 2] = z.X; _buffer[o + 3] = at.X;
         _buffer[o + 4] = x.Y; _buffer[o + 5] = y.Y; _buffer[o + 6] = z.Y; _buffer[o + 7] = at.Y;

@@ -13,8 +13,8 @@ void vertex() {
 }
 
 void fragment() {
-	float patches = smoothstep(0.45, 0.68, fbm(world.xz * 0.22));
-	float grain = fbm(world.xz * 3.1) - 0.5;
+	float patches = smoothstep(0.45, 0.68, value_noise(world.xz * 0.22) * 0.7 + value_noise(world.xz * 0.46 + 3.7) * 0.3);
+	float grain = value_noise(world.xz * 3.1) - 0.5;
 	ALBEDO = mix(grass, dirt, patches) * (1.0 + grain * 0.35);
 	ROUGHNESS = 0.95;
 }

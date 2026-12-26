@@ -108,14 +108,20 @@ public partial class BattleEffects : Node3D
     private ParticleLayer _streaks = null!;
     private ParticleLayer _trails = null!;
     private ParticleLayer _chunks = null!;
+    private (ParticleLayer Layer, bool Aftermath)[] _layers = [];
+    private readonly List<ShaderMaterial> _lutMaterials = new();
+    private Image? _smokeLutImage;
+    private ImageTexture? _smokeLutTex;
+    private Image? _fireLutImage;
+    private ImageTexture? _fireLutTex;
     private Camera3D _camera = null!;
     private Rect2 _mapArea;
     private StandardMaterial3D _burnt = null!;
     private StandardMaterial3D _rocketMaterial = null!;
+    private CylinderMesh _rocketMesh = null!;
     private float _time;
     private float _shake;
     private VisibilitySnapshot? _visibility;
-    private Func<Vector3, bool> _showAftermath = null!;
     public bool ReducedEffects { get; private set; }
 
     public void SetReducedEffects(bool enabled)
@@ -138,9 +144,11 @@ public partial class BattleEffects : Node3D
     {
         _camera = camera;
         _mapArea = new Rect2(Vector2.Zero, mapSize);
-        _showAftermath = CanShowAt;
 
-        var scorchMaterial = LoadShader("smoke");
+        (_smokeLutImage, _smokeLutTex) = BuildPuffLut(isFire: false);
+        (_fireLutImage, _fireLutTex) = BuildPuffLut(isFire: true);
+
+        var scorchMaterial = LoadPuffShader("smoke", _smokeLutTex);
         scorchMaterial.SetShaderParameter("lighting", 0f);
         scorchMaterial.SetShaderParameter("map_size", mapSize);
         scorchMaterial.RenderPriority = -128; // under the fog
@@ -149,10 +157,10 @@ public partial class BattleEffects : Node3D
         // Shell hits get a layer of their own, or a busy fight would push out the marks of the big explosions.
         AddLayer(_pocks = new ParticleLayer("Pocks", ParticleShape.Ground, scorchMaterial, 400));
         AddLayer(_tracks = new ParticleLayer("Tracks", ParticleShape.Ground, scorchMaterial, MaxTracks));
-        AddLayer(_dust = new ParticleLayer("VehicleDust", ParticleShape.Billboard, LoadShader("smoke"), MaxDust));
+        AddLayer(_dust = new ParticleLayer("VehicleDust", ParticleShape.Billboard, LoadPuffShader("smoke", _smokeLutTex), MaxDust));
         AddLayer(_rings = new ParticleLayer("Rings", ParticleShape.Ground, LoadShader("ring"), 48));
-        AddLayer(_smoke = new ParticleLayer("Smoke", ParticleShape.Billboard, LoadShader("smoke"), 1400));
-        AddLayer(_fire = new ParticleLayer("Fire", ParticleShape.Billboard, LoadShader("fire"), 1400));
+        AddLayer(_smoke = new ParticleLayer("Smoke", ParticleShape.Billboard, LoadPuffShader("smoke", _smokeLutTex), 1400));
+        AddLayer(_fire = new ParticleLayer("Fire", ParticleShape.Billboard, LoadPuffShader("fire", _fireLutTex), 1400));
         AddLayer(_streaks = new ParticleLayer("Streaks", ParticleShape.Streak, LoadShader("streak"), 700));
         AddLayer(_trails = new ParticleLayer("Trails", ParticleShape.Streak, LoadShader("trail"), 1400));
         AddLayer(_chunks = new ParticleLayer("Chunks", ParticleShape.Chunk, new StandardMaterial3D
@@ -164,8 +172,123 @@ public partial class BattleEffects : Node3D
         _fire.MaterialOverride.RenderPriority = 2;
         _streaks.MaterialOverride.RenderPriority = 2;
 
+        _layers =
+        [
+            (_scorch, true),
+            (_pocks, true),
+            (_tracks, true),
+            (_dust, true),
+            (_rings, false),
+            (_smoke, true),
+            (_fire, true),
+            (_streaks, false),
+            (_trails, false),
+            (_chunks, true)
+        ];
+
         _burnt = new StandardMaterial3D { AlbedoColor = new Color(0.075f, 0.065f, 0.06f), Roughness = 1f };
         _rocketMaterial = new StandardMaterial3D { AlbedoColor = new Color(0.75f, 0.76f, 0.72f) };
+        _rocketMesh = new CylinderMesh { TopRadius = 0.0f, BottomRadius = 0.045f, Height = 0.3f, RadialSegments = 6 };
+    }
+
+    public override void _ExitTree()
+    {
+        foreach (var mat in _lutMaterials)
+        {
+            if (GodotObject.IsInstanceValid(mat))
+            {
+                mat.SetShaderParameter("puff_lut", default);
+                mat.SetShaderParameter("use_lut", false);
+            }
+        }
+        _lutMaterials.Clear();
+        _smokeLutTex?.Dispose();
+        _smokeLutImage?.Dispose();
+        _fireLutTex?.Dispose();
+        _fireLutImage?.Dispose();
+        _smokeLutTex = null;
+        _smokeLutImage = null;
+        _fireLutTex = null;
+        _fireLutImage = null;
+    }
+
+    private ShaderMaterial LoadPuffShader(string name, ImageTexture lut)
+    {
+        var mat = LoadShader(name);
+        mat.SetShaderParameter("puff_lut", lut);
+        mat.SetShaderParameter("use_lut", true);
+        _lutMaterials.Add(mat);
+        return mat;
+    }
+
+    private static (Image Image, ImageTexture Texture) BuildPuffLut(bool isFire)
+    {
+        const int size = 128;
+        var bytes = new byte[size * size * 2];
+        for (int y = 0; y < size; y++)
+        {
+            float py = ((y + 0.5f) / size) * 2f - 1f;
+            for (int x = 0; x < size; x++)
+            {
+                float px = ((x + 0.5f) / size) * 2f - 1f;
+                float len = Mathf.Sqrt(px * px + py * py);
+                float r, g;
+                if (isFire)
+                {
+                    float lump = Fbm(px * 2.4f + 7f, py * 2.4f + 7f);
+                    float edge = len + (lump - 0.5f) * 0.95f;
+                    r = Smoothstep(0.92f, 0.3f, edge);
+                    g = Smoothstep(0.75f, 0.1f, edge + (lump - 0.5f) * 0.5f);
+                }
+                else
+                {
+                    float edge = len + (Fbm(px * 1.9f + 3f, py * 1.9f + 3f) - 0.5f) * 0.9f;
+                    g = Fbm(px * 2.6f + 11f, py * 2.6f + 11f);
+                    r = Smoothstep(0.95f, 0.25f, edge);
+                }
+                int idx = (y * size + x) * 2;
+                bytes[idx] = (byte)(Mathf.Clamp(r, 0f, 1f) * 255f);
+                bytes[idx + 1] = (byte)(Mathf.Clamp(g, 0f, 1f) * 255f);
+            }
+        }
+        var img = Image.CreateFromData(size, size, false, Image.Format.Rg8, bytes);
+        var tex = ImageTexture.CreateFromImage(img);
+        return (img, tex);
+    }
+
+    private static float Hash21(float px, float py)
+    {
+        px = px * 123.34f - Mathf.Floor(px * 123.34f);
+        py = py * 456.21f - Mathf.Floor(py * 456.21f);
+        float d = px * (px + 45.32f) + py * (py + 45.32f);
+        px += d;
+        py += d;
+        float prod = px * py;
+        return prod - Mathf.Floor(prod);
+    }
+
+    private static float ValueNoise(float px, float py)
+    {
+        float cx = Mathf.Floor(px);
+        float cy = Mathf.Floor(py);
+        float fx = px - cx;
+        float fy = py - cy;
+        fx = fx * fx * (3f - 2f * fx);
+        fy = fy * fy * (3f - 2f * fy);
+        float a = Mathf.Lerp(Hash21(cx, cy), Hash21(cx + 1f, cy), fx);
+        float b = Mathf.Lerp(Hash21(cx, cy + 1f), Hash21(cx + 1f, cy + 1f), fx);
+        return Mathf.Lerp(a, b, fy);
+    }
+
+    private static float Fbm(float px, float py) =>
+        ValueNoise(px, py) * 0.55f +
+        ValueNoise(px * 2.1f + 3.7f, py * 2.1f + 3.7f) * 0.3f +
+        ValueNoise(px * 4.3f + 9.1f, py * 4.3f + 9.1f) * 0.15f;
+
+    private static float Smoothstep(float edge0, float edge1, float x)
+    {
+        float t = Mathf.Clamp((x - edge0) / (edge1 - edge0), 0f, 1f);
+        return t * t * (3f - 2f * t);
     }
 
     private void AddLayer(ParticleLayer layer) => AddChild(layer);
@@ -198,10 +321,10 @@ public partial class BattleEffects : Node3D
         AdvanceLights(delta);
 
         Basis cameraBasis = _camera.GlobalBasis;
-        foreach (var layer in new[] { _scorch, _pocks, _tracks, _dust, _rings, _smoke, _fire, _streaks, _trails, _chunks })
+        for (int i = 0; i < _layers.Length; i++)
         {
-            bool aftermath = layer == _scorch || layer == _pocks || layer == _tracks || layer == _dust || layer == _smoke || layer == _fire || layer == _chunks;
-            layer.Advance(delta, cameraBasis, aftermath ? _showAftermath : null);
+            var (layer, aftermath) = _layers[i];
+            layer.Advance(delta, cameraBasis, aftermath, aftermath ? _visibility : null);
         }
 
         _shake = Mathf.Max(0f, _shake - delta * 1.6f);
@@ -253,8 +376,9 @@ public partial class BattleEffects : Node3D
 
         var node = new MeshInstance3D
         {
-            Mesh = new CylinderMesh { TopRadius = 0.0f, BottomRadius = 0.045f, Height = 0.3f, RadialSegments = 6 },
+            Mesh = _rocketMesh,
             MaterialOverride = _rocketMaterial,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
             Position = muzzle
         };
         AddChild(node);
@@ -734,7 +858,8 @@ public partial class BattleEffects : Node3D
         for (int i = _wrecks.Count - 1; i >= 0; i--)
         {
             var wreck = _wrecks[i];
-            wreck.Root.Visible = CanShowAt(wreck.Root.GlobalPosition);
+            bool vis = CanShowAt(wreck.Root.GlobalPosition);
+            if (wreck.Root.Visible != vis) wreck.Root.Visible = vis;
             wreck.Age += delta;
             if (wreck.Age >= wreck.Life)
             {
@@ -804,7 +929,8 @@ public partial class BattleEffects : Node3D
                 group.RemoveAt(i);
                 continue;
             }
-            remains.Root.Visible = CanShowAt(remains.Root.GlobalPosition);
+            bool vis = CanShowAt(remains.Root.GlobalPosition);
+            if (remains.Root.Visible != vis) remains.Root.Visible = vis;
             if (remains.SmokeOrigin is not { } origin) continue;
             remains.SmokeTimer -= delta;
             if (remains.SmokeTimer <= 0f && remains.Age < 8.8f)
