@@ -10,6 +10,8 @@ public partial class ControlsPage : Control
         ("Arrow keys / screen edges / middle-drag", "Pan the camera"),
         ("WASD (no units selected)", "Pan the camera"),
         ("Mouse wheel", "Zoom camera in/out"),
+        ("Space / Home", "Starting view / own living Construction Yard (starting view if none)"),
+        ("L", "Center the last own building or Ore Miner attack alert"),
         ("Minimap left-click / drag", "Move camera; shows ground/known ore, own forces and currently visible enemies"),
         ("Ctrl+1–9", "Save selected living units to a control group"),
         ("1–9 / double press", "Recall group / center camera on group"),

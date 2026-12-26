@@ -85,10 +85,32 @@ public partial class OrthoCamera : Camera3D
     {
         if (@event is InputEventKey key && key.Pressed && !key.Echo)
         {
+            if (key.Keycode == Key.L && !key.CtrlPressed && !key.AltPressed && !key.MetaPressed && !key.ShiftPressed)
+            {
+                if (!GetTree().Paused && _sim.AttackAlerts.Last is { } alert)
+                {
+                    int milli = _sim.CurrentSnapshot.MilliPerTile;
+                    FocusOnWorldPosition(new Vector3(alert.Position.X / (float)milli, 0, alert.Position.Y / (float)milli), setAsHome: false);
+                }
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+
             if (key.Keycode == Key.Space || key.Keycode == Key.Home)
             {
-                _focusPoint = _homeFocusPoint;
-                UpdateTransform();
+                if (GetTree().Paused) return;
+                var yard = key.Keycode == Key.Home
+                    ? _sim.CurrentSnapshot.Buildings.FirstOrDefault(b => b.OwnerId == SimDriver.LocalPlayerId &&
+                        b.DefId == "conyard" && b.Hp > 0 && !b.IsRemembered)
+                    : null;
+                if (yard is not null)
+                    FocusOnWorldPosition(new Vector3(yard.OriginTile.X + yard.Footprint.X / 2f,
+                        0, yard.OriginTile.Y + yard.Footprint.Y / 2f), setAsHome: false);
+                else
+                {
+                    _focusPoint = _homeFocusPoint;
+                    UpdateTransform();
+                }
                 GetViewport().SetInputAsHandled();
                 return;
             }

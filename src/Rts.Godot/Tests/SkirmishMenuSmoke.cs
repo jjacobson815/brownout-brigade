@@ -102,7 +102,9 @@ public partial class SkirmishMenuSmoke : Node
         Check(early.Observe(view with { Buildings = [local, power], Units = [] }, [], 1, true) is null, "D11 early completed refinery/training/order/base skipped");
         var ended = view with { Match = new MatchSnapshot(MatchPhase.Ended, 1, 1) };
         Check(new TutorialHints().Observe(ended, [], 1, true) is null, "D11 no hint after match ends");
-        Check(ControlsPage.Rows.Length == 28, "controls reference has all README rows");
+        Check(ControlsPage.Rows.Length == 30, "controls reference has all README rows");
+        Check(ControlsPage.Rows.Any(r => r.Input == "L") && ControlsPage.Rows.Any(r => r.Input == "Space / Home"),
+            "D14 alert and yard controls documented");
         Check(ControlsPage.Rows.Any(r => r.Input == "F") && ControlsPage.Rows.Any(r => r.Input == "I") &&
             ControlsPage.Rows.Any(r => r.Input.Contains("Double-click")) &&
             ControlsPage.Rows.Any(r => r.Input.Contains("Shift+left-click")), "D13 selection controls documented");
