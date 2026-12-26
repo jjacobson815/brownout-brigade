@@ -173,6 +173,9 @@ public partial class UnitSelectionSmoke : Node
                 }
             }
             Check(world.CurrentTick == tick, "selection gestures did not advance simulation");
+            sim.QueueFree();
+            await Frames();
+            await SmokeSceneCleanup.Finish(this);
             if (_failures != 0) throw new InvalidOperationException($"{_failures} selection checks failed");
             GD.Print($"BB-D13 {(_baseline ? "BASELINE" : "SELECTION")} SMOKE OK tick={tick}");
             GetTree().Quit(0);

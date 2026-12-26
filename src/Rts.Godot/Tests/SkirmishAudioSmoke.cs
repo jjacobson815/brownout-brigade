@@ -118,6 +118,62 @@ public partial class SkirmishAudioSmoke : Node
         throw new InvalidOperationException("actual match failed to open");
     }
 
+    private async Task ExerciseMatch()
+    {
+        GetTree().CurrentScene = null;
+        ProcessMode = ProcessModeEnum.Always;
+        SkirmishLaunch.Select(new SkirmishChoice("proving_ground", "normal", 2026));
+        SkirmishLaunch.ChangeScene(GetTree(), SkirmishLaunch.MatchScene);
+        var sim = await Match();
+        var audio = sim.Audio;
+        audio.SetVolume(.65f);
+        audio.SetMuted(false);
+        Check(audio.TryPlay(SkirmishSound.Rifle, 100), "actual rifle resource plays");
+        Check(!audio.TryPlay(SkirmishSound.Rifle, 100), "same-tick duplicate rejected");
+        foreach (var s in new[] { SkirmishSound.Rocket, SkirmishSound.Cannon, SkirmishSound.Flak, SkirmishSound.Bomb, SkirmishSound.BuildingDestroyed })
+            Check(audio.TryPlay(s, 100), $"actual combat resource plays: {s}");
+        Check(audio.ActiveVoiceCount == 6, "six combat voices occupied");
+        Check(!audio.TryPlay(SkirmishSound.Rifle, 200), "combat voice pool cannot grow");
+        Check(audio.TryPlay(SkirmishSound.BaseAttack, 100) && audio.TryPlay(SkirmishSound.Order, 100), "two UI voices reserved");
+        Check(audio.ActiveVoiceCount == SkirmishAudio.MaxVoices, "hard total polyphony cap");
+        Check(!audio.TryPlay(SkirmishSound.LowPower, 100), "overflow UI sound dropped");
+        Check(audio.TryPlay(SkirmishSound.Victory, 100), "result can displace lower priority UI");
+
+        sim.OpenPauseMenu();
+        var pause = sim.GetNode<PauseOverlay>("PauseOverlay");
+        Check(GetTree().Paused && audio.IsPaused && audio.ActiveVoiceCount == 0, "real pause stops all voices");
+        Check(!audio.TryPlay(SkirmishSound.Bomb, 200), "paused playback rejected");
+        var slider = (HSlider)pause.FindChild("SoundVolume", true, false)!;
+        var mute = (CheckButton)pause.FindChild("MuteSound", true, false)!;
+        slider.Value = 35;
+        mute.ButtonPressed = true;
+        Check(Mathf.IsEqualApprox(audio.Volume, .35f) && audio.Muted, "pause controls update volume and mute");
+        Check(!audio.TryPlay(SkirmishSound.Cannon, 200), "mute blocks sounds");
+        var saved = new ConfigFile();
+        Check(saved.Load("user://settings.cfg") == Error.Ok &&
+            Mathf.IsEqualApprox((float)saved.GetValue("audio", "volume").AsDouble(), .35f) &&
+            saved.GetValue("audio", "muted").AsBool(), "volume and mute saved to disk");
+
+        // Real restart takes a fresh sound player reading the configuration.
+        ((Button)pause.FindChild("Restart", true, false)!).EmitSignal(BaseButton.SignalName.Pressed);
+        for (int i = 0; i < 180 && ReferenceEquals(GetTree().CurrentScene, sim); i++) await Frames(1);
+        var restarted = await Match();
+        Check(!ReferenceEquals(sim, restarted) && !GetTree().Paused, "real restart opens unpaused match");
+        Check(Mathf.IsEqualApprox(restarted.Audio.Volume, .35f) && restarted.Audio.Muted, "fresh match reloads persisted audio");
+        Check(!restarted.Audio.TryPlay(SkirmishSound.Order, 100), "saved mute blocks fresh playback");
+        restarted.Audio.SetMuted(false);
+        Check(restarted.Audio.TryPlay(SkirmishSound.UnitReady, 100), "unmute restores playback");
+        restarted.OpenPauseMenu();
+        Check(restarted.Audio.ActiveVoiceCount == 0, "pause stops fresh playback");
+        GetTree().Paused = false;
+        SkirmishLaunch.ChangeScene(GetTree(), SkirmishLaunch.MenuScene);
+        for (int i = 0; i < 180 && GetTree().CurrentScene is not StartScreen; i++) await Frames(1);
+        Check(GetTree().CurrentScene is StartScreen && !IsInstanceValid(sim) && !IsInstanceValid(restarted),
+            "both sound scenes released before test exits");
+        // Let Godot's audio mixer retire ended playback before process shutdown.
+        await Frames(30);
+    }
+
     private async void Run()
     {
         bool write = OS.GetCmdlineUserArgs().Contains("--bb-d10-write-settings");
@@ -163,57 +219,14 @@ public partial class SkirmishAudioSmoke : Node
                 Check(gate.CanPlay(sound, SoundRepeatGate.Cooldown(sound)), $"{sound} cooldown permits later");
             }
 
-            GetTree().CurrentScene = null;
-            ProcessMode = ProcessModeEnum.Always;
-            SkirmishLaunch.Select(new SkirmishChoice("proving_ground", "normal", 2026));
-            SkirmishLaunch.ChangeScene(GetTree(), SkirmishLaunch.MatchScene);
-            var sim = await Match();
-            var audio = sim.Audio;
-            audio.SetVolume(.65f);
-            audio.SetMuted(false);
-            Check(audio.TryPlay(SkirmishSound.Rifle, 100), "actual rifle resource plays");
-            Check(!audio.TryPlay(SkirmishSound.Rifle, 100), "same-tick duplicate rejected");
-            foreach (var s in new[] { SkirmishSound.Rocket, SkirmishSound.Cannon, SkirmishSound.Flak, SkirmishSound.Bomb, SkirmishSound.BuildingDestroyed })
-                Check(audio.TryPlay(s, 100), $"actual combat resource plays: {s}");
-            Check(audio.ActiveVoiceCount == 6, "six combat voices occupied");
-            Check(!audio.TryPlay(SkirmishSound.Rifle, 200), "combat voice pool cannot grow");
-            Check(audio.TryPlay(SkirmishSound.BaseAttack, 100) && audio.TryPlay(SkirmishSound.Order, 100), "two UI voices reserved");
-            Check(audio.ActiveVoiceCount == SkirmishAudio.MaxVoices, "hard total polyphony cap");
-            Check(!audio.TryPlay(SkirmishSound.LowPower, 100), "overflow UI sound dropped");
-            Check(audio.TryPlay(SkirmishSound.Victory, 100), "result can displace lower priority UI");
-
-            sim.OpenPauseMenu();
-            var pause = sim.GetNode<PauseOverlay>("PauseOverlay");
-            Check(GetTree().Paused && audio.IsPaused && audio.ActiveVoiceCount == 0, "real pause stops all voices");
-            Check(!audio.TryPlay(SkirmishSound.Bomb, 200), "paused playback rejected");
-            var slider = (HSlider)pause.FindChild("SoundVolume", true, false)!;
-            var mute = (CheckButton)pause.FindChild("MuteSound", true, false)!;
-            slider.Value = 35;
-            mute.ButtonPressed = true;
-            Check(Mathf.IsEqualApprox(audio.Volume, .35f) && audio.Muted, "pause controls update volume and mute");
-            Check(!audio.TryPlay(SkirmishSound.Cannon, 200), "mute blocks sounds");
-            var saved = new ConfigFile();
-            Check(saved.Load("user://settings.cfg") == Error.Ok &&
-                Mathf.IsEqualApprox((float)saved.GetValue("audio", "volume").AsDouble(), .35f) &&
-                saved.GetValue("audio", "muted").AsBool(), "volume and mute saved to disk");
-
-            // Real restart takes a fresh sound player reading the configuration.
-            ((Button)pause.FindChild("Restart", true, false)!).EmitSignal(BaseButton.SignalName.Pressed);
-            for (int i = 0; i < 180 && ReferenceEquals(GetTree().CurrentScene, sim); i++) await Frames(1);
-            var restarted = await Match();
-            Check(!ReferenceEquals(sim, restarted) && !GetTree().Paused, "real restart opens unpaused match");
-            Check(Mathf.IsEqualApprox(restarted.Audio.Volume, .35f) && restarted.Audio.Muted, "fresh match reloads persisted audio");
-            Check(!restarted.Audio.TryPlay(SkirmishSound.Order, 100), "saved mute blocks fresh playback");
-            restarted.Audio.SetMuted(false);
-            Check(restarted.Audio.TryPlay(SkirmishSound.UnitReady, 100), "unmute restores playback");
-            restarted.OpenPauseMenu();
-            Check(restarted.Audio.ActiveVoiceCount == 0, "pause stops fresh playback");
-            GetTree().Paused = false;
-            SkirmishLaunch.ChangeScene(GetTree(), SkirmishLaunch.MenuScene);
-            for (int i = 0; i < 180 && GetTree().CurrentScene is not StartScreen; i++) await Frames(1);
-            Check(GetTree().CurrentScene is StartScreen, "sound scene released before test exits");
-            // Let Godot's audio mixer retire ended playback before process shutdown.
-            await Frames(30);
+            // Release the completed async match exercise's local references before final cleanup.
+            await ExerciseMatch();
+            var tree = GetTree();
+            var menu = tree.CurrentScene ?? throw new InvalidOperationException("Final menu missing");
+            tree.CurrentScene = null;
+            menu.QueueFree();
+            await SmokeSceneCleanup.Finish(this);
+            Check(!IsInstanceValid(menu), "final menu freed before renderer shutdown");
             GD.Print("BB-D10 AUDIO SMOKE OK");
             GetTree().Quit();
         }

@@ -298,6 +298,7 @@ public partial class SimDriver : Node3D
             _snapshot = _world.CreateSnapshotForPlayer(LocalPlayerId);
             SkirmishSoundCues.Observe(previous, _snapshot, LocalPlayerId, sound => Audio.TryPlay(sound, _snapshot.CurrentTick));
             AttackAlerts.Observe(previous, _snapshot);
+            _effects.SetViewerSnapshot(_snapshot);
             PlayTickEvents();
             PruneDeadSelections();
             RefreshTutorialHint();
@@ -631,6 +632,7 @@ public partial class SimDriver : Node3D
 
     private void SyncVisuals(float alpha, float delta)
     {
+        _effects.SetViewerSnapshot(_snapshot);
         SyncBuildings(delta);
         SyncUnits(alpha, delta);
         SyncBombs(alpha);
