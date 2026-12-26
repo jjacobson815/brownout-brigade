@@ -16,7 +16,7 @@
 - Manual test cases: every change that adds, alters or removes something a player can see, hear or do MUST update `docs/test-cases.csv` in the same pull request (rules below). If nothing needs updating, say so in the pull request.
 
 ## Manual Test Cases
-`docs/test-cases.csv` is the source of the test cases the owner runs by hand. Their copy, with the results, is a Google Sheet.
+`docs/test-cases.csv` is the source of the test cases the owner runs by hand. Their copy, with the results, is the Google Sheet "Brownout Brigade test cases" in the Drive folder "Test cases" (private).
 - New feature: add a row with the next free `BRB-` number. Never reuse or renumber an ID.
 - Changed behavior, key, button name or number: correct the steps and "What you should see". Fixed a fault that a row names as known: remove that sentence.
 - Removed feature: delete its row.
