@@ -136,7 +136,7 @@ public partial class BoxSelector : Control
                 if (_sim.CursorMode != CursorMode.Select)
                 {
                     _lastSelectedClickId = 0;
-                    HandleCursorModeClick(mb.Position);
+                    HandleCursorModeClick(mb.Position, mb.ShiftPressed);
                     return;
                 }
 
@@ -237,7 +237,7 @@ public partial class BoxSelector : Control
         _lastSelectedClickId = 0;
         if (_pressedClick.Action != ClickAction.SelectUnit)
         {
-            ExecuteClick(_pressedClick);
+            ExecuteClick(_pressedClick, _shiftSelection);
             return;
         }
 
@@ -264,7 +264,7 @@ public partial class BoxSelector : Control
         }
     }
 
-    private void ExecuteClick(ClickIntent click)
+    private void ExecuteClick(ClickIntent click, bool queue = false)
     {
         int[] unitIds = _sim.SelectedUnitIds.ToArray();
         switch (click.Action)
@@ -282,16 +282,21 @@ public partial class BoxSelector : Control
                 _sim.SubmitCommand(new SetRallyPointCommand(SimDriver.LocalPlayerId, producer.Id, ToTile(click.Point)));
                 break;
             case ClickAction.Move:
-                _sim.SubmitCommand(new MoveUnitsCommand(SimDriver.LocalPlayerId, unitIds, ToTile(click.Point)));
+                _sim.SubmitCommand(queue
+                    ? new QueueMoveUnitsCommand(SimDriver.LocalPlayerId, unitIds, ToTile(click.Point))
+                    : new MoveUnitsCommand(SimDriver.LocalPlayerId, unitIds, ToTile(click.Point)));
                 break;
             case ClickAction.Attack:
-                _sim.SubmitCommand(new AttackTargetCommand(SimDriver.LocalPlayerId, unitIds, click.EntityId));
+                if (!queue || !_sim.IsOnlyAircraftSelected)
+                    _sim.SubmitCommand(queue
+                        ? new QueueAttackTargetCommand(SimDriver.LocalPlayerId, unitIds, click.EntityId)
+                        : new AttackTargetCommand(SimDriver.LocalPlayerId, unitIds, click.EntityId));
                 break;
             case ClickAction.Bomb:
-                _sim.SubmitCommand(new AirStrikeCommand(SimDriver.LocalPlayerId, unitIds, _sim.ToStrikeTile(click.Point)));
+                if (!queue) _sim.SubmitCommand(new AirStrikeCommand(SimDriver.LocalPlayerId, unitIds, _sim.ToStrikeTile(click.Point)));
                 break;
             case ClickAction.ReturnToBase:
-                _sim.SubmitCommand(new StopCommand(SimDriver.LocalPlayerId, unitIds));
+                if (!queue) _sim.SubmitCommand(new StopCommand(SimDriver.LocalPlayerId, unitIds));
                 break;
         }
     }
@@ -379,7 +384,7 @@ public partial class BoxSelector : Control
         }
     }
 
-    private void HandleCursorModeClick(Vector2 screenPos)
+    private void HandleCursorModeClick(Vector2 screenPos, bool queue)
     {
         if (!RaycastGround(screenPos, out Vector3 hit))
         {
@@ -392,13 +397,24 @@ public partial class BoxSelector : Control
             int[] unitIds = _sim.SelectedUnitIds.ToArray();
             if (_sim.TryPickEnemyUnderCursor(hit, out int targetEntityId))
             {
-                _sim.SubmitCommand(new AttackTargetCommand(SimDriver.LocalPlayerId, unitIds, targetEntityId));
+                if (!queue || !_sim.IsOnlyAircraftSelected)
+                    _sim.SubmitCommand(queue
+                        ? new QueueAttackTargetCommand(SimDriver.LocalPlayerId, unitIds, targetEntityId)
+                        : new AttackTargetCommand(SimDriver.LocalPlayerId, unitIds, targetEntityId));
             }
             else
             {
                 // Each command only reaches the units that can carry it out: jets bomb the spot, the rest advance on it.
-                _sim.SubmitCommand(new AttackMoveCommand(SimDriver.LocalPlayerId, unitIds, ToTile(hit)));
-                _sim.SubmitCommand(new AirStrikeCommand(SimDriver.LocalPlayerId, unitIds, _sim.ToStrikeTile(hit)));
+                if (queue)
+                {
+                    if (!_sim.IsOnlyAircraftSelected)
+                        _sim.SubmitCommand(new QueueAttackMoveCommand(SimDriver.LocalPlayerId, unitIds, ToTile(hit)));
+                }
+                else
+                {
+                    _sim.SubmitCommand(new AttackMoveCommand(SimDriver.LocalPlayerId, unitIds, ToTile(hit)));
+                    _sim.SubmitCommand(new AirStrikeCommand(SimDriver.LocalPlayerId, unitIds, _sim.ToStrikeTile(hit)));
+                }
             }
             _sim.SetCursorMode(CursorMode.Select);
             return;

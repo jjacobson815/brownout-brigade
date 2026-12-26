@@ -148,6 +148,13 @@ jobs:
           if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL' "$RUNNER_TEMP/low-power-smoke.log"; then exit 1; fi
           test "$(find "$BB_D27_SCREENSHOTS" -name '*.png' | wc -l)" -eq 8
           (cd "$BB_D27_SCREENSHOTS" && sha256sum *.png > image-sha256.txt)
+          export BB_D19_SCREENSHOTS="$RUNNER_TEMP/bb-d19-screenshots"
+          mkdir -p "$BB_D19_SCREENSHOTS"
+          XDG_DATA_HOME="$RUNNER_TEMP/bb-d19-settings" timeout 180 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/QueuedOrderSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/queued-order-smoke.log"
+          grep -F "BB-D19 QUEUED ORDERS SMOKE OK" "$RUNNER_TEMP/queued-order-smoke.log"
+          if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL' "$RUNNER_TEMP/queued-order-smoke.log"; then exit 1; fi
+          test "$(find "$BB_D19_SCREENSHOTS" -name '*.png' | wc -l)" -eq 10
+          (cd "$BB_D19_SCREENSHOTS" && sha256sum *.png > image-sha256.txt)
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/order-visual-smoke.log"; then exit 1; fi
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/attack-alert-smoke.log"; then exit 1; fi
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/selection-smoke.log"; then exit 1; fi
@@ -205,6 +212,15 @@ jobs:
           path: |
             ${{ runner.temp }}/bb-d23-screenshots
             ${{ runner.temp }}/match-speed-smoke.log
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: BB-D19-queued-order-screenshots
+          path: |
+            ${{ runner.temp }}/bb-d19-screenshots
+            ${{ runner.temp }}/queued-order-smoke.log
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v7

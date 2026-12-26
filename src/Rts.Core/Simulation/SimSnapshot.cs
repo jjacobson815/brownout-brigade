@@ -86,7 +86,8 @@ public sealed record UnitSnapshot(
     int PrevAltitudeMilli,
     int AltitudeMilli,
     AircraftSnapshot? Aircraft,
-    IReadOnlyList<QueuedGroundOrderSnapshot>? QueuedOrders = null);
+    IReadOnlyList<QueuedGroundOrderSnapshot>? QueuedOrders = null,
+    Int2? QueuedLineActiveMoveGoal = null);
 
 public enum GroundOrderKind { Move = 0, AttackMove = 1, Attack = 2 }
 
