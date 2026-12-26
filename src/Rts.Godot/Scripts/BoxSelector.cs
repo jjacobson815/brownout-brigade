@@ -27,6 +27,7 @@ public partial class BoxSelector : Control
     private bool _doubleSelection;
     private int _lastSelectedClickId;
     private int _lastIdleMinerId;
+    private int _lastProductionBuildingId;
 
     // The box runs from a point on the ground, which stays put while the camera moves, to the cursor.
     private Vector3 _boxAnchor;
@@ -96,7 +97,8 @@ public partial class BoxSelector : Control
     {
         if (@event is InputEventKey { Pressed: true, Echo: false } key)
         {
-            if (TryHandleGroupHotkey(key) || TryHandleSelectionHotkey(key) || TryHandleHotkey(key.Keycode))
+            if (_sim.GetNode<SidebarUI>("Sidebar/SidebarPanel").TryHandleProductionHotkey(key) ||
+                TryHandleGroupHotkey(key) || TryHandleSelectionHotkey(key) || TryHandleHotkey(key.Keycode))
             {
                 _lastSelectedClickId = 0;
                 GetViewport().SetInputAsHandled();
@@ -350,6 +352,19 @@ public partial class BoxSelector : Control
         _sim.SetSelectedUnits([miner.Id]);
         int milli = _sim.CurrentSnapshot.MilliPerTile;
         _camera.FocusOnWorldPosition(new Vector3(miner.Pos.X / (float)milli, 0, miner.Pos.Y / (float)milli), setAsHome: false);
+    }
+
+    public void SelectNextProductionBuilding()
+    {
+        var own = _sim.CurrentSnapshot.Buildings.Where(b => b.OwnerId == SimDriver.LocalPlayerId &&
+            b.Hp > 0 && b.IsProducer && !b.IsRemembered).OrderBy(b => b.Id).ToArray();
+        var building = own.FirstOrDefault(b => b.Id > _lastProductionBuildingId) ?? own.FirstOrDefault();
+        if (building is null) return;
+        ResetSelectionGesture();
+        _lastProductionBuildingId = building.Id;
+        _sim.SelectBuilding(building.Id);
+        _camera.FocusOnWorldPosition(new Vector3(building.OriginTile.X + building.Footprint.X / 2f, 0,
+            building.OriginTile.Y + building.Footprint.Y / 2f), setAsHome: false);
     }
 
     private void ResetSelectionGesture()

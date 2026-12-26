@@ -143,10 +143,16 @@ seed is retained on restart.
 | **S** (units selected) | Stop. Jets return to base |
 | **Sidebar Repair / Sell** | Toggle the tool, then left-click your buildings; right-click or Esc to finish |
 | **Sidebar Primary** | Make the selected Barracks / War Factory the one that spawns new units |
+| **F1–F5** | Choose Buildings, Defenses, Infantry, Vehicles, Aircraft in screen order |
+| **Z X C V B N M ,** | Press the corresponding visible production card just like a left-click |
+| **Shift + card key** | Queue five of a unit; structures use the ordinary card action |
+| **H** | Select and center the next own production building |
 | **Sidebar Left-Click** | Queue building/unit, or enter placement ghost when building is `READY` |
 | **Sidebar Right-Click** | Cancel active/queued production and refund spent credits |
 | **Playfield Left-Click (Placement)** | Place `READY` building when ghost is green (within 6-tile build radius) |
 | **Playfield Right-Click (Placement)** | Exit building placement mode |
+
+The production shortcuts use the labels printed on the current keyboard layout (not physical US-key positions) and do nothing while the pause menu or its pages are open.
 
 Order feedback on currently visible ground uses a brief arrow for move, diamond-arrow for attack-move,
 and crossed ring for attack. A selected Barracks or War Factory shows its rally flag and straight indicator
