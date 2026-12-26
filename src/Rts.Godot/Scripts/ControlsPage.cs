@@ -24,7 +24,7 @@ public partial class ControlsPage : Control
         ("Double-click own unit", "Select living own units of that type in the visible playfield"),
         ("Shift+left-click / Shift+left-drag", "Add or remove one own unit / add box members"),
         ("F", "Select all living fighting units (not Ore Miners)"),
-        ("I", "Select and center the next standing-idle Ore Miner"),
+        ("I", "Select and center the next standing-idle Ore Miner (or click the sidebar Miners count)"),
         ("Left-click ground (units selected)", "Move selected units"),
         ("Left-click enemy", "Attack target when a selected unit can hurt it"),
         ("Shift+left-click ground or enemy", "Queue a ground unit's move or attack (up to 32 pending); select units to see their numbered line; ordinary order or S clears it"),

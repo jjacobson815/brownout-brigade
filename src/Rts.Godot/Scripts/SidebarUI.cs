@@ -31,6 +31,9 @@ public partial class SidebarUI : PanelContainer
     private int _lastPowerShortfall;
     private ColorRect _powerFill = null!;
     private readonly Dictionary<ProductionTab, Button> _tabButtons = new();
+    private Button _idleMinerBtn = null!;
+    private Control _idleMinerFocus = null!;
+    private SimSnapshot? _idleTabView;
     private Button _repairBtn = null!;
     private Button _sellBtn = null!;
     private Button _primaryBtn = null!;
@@ -154,7 +157,7 @@ public partial class SidebarUI : PanelContainer
         AddChild(rootHBox);
 
         // Left strip inside sidebar: vertical Power bar
-        var powerCol = new VBoxContainer { CustomMinimumSize = new Vector2(28, 0) };
+        var powerCol = new VBoxContainer { CustomMinimumSize = new Vector2(44, 0) };
         rootHBox.AddChild(powerCol);
 
         var pTitle = new Label
@@ -189,6 +192,7 @@ public partial class SidebarUI : PanelContainer
             Name = "PowerTotals",
             Text = "Gen 0\nUse 0",
             TooltipText = "Power generated / power used",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
             HorizontalAlignment = HorizontalAlignment.Center
         };
         _powerLabel.AddThemeFontSizeOverride("font_size", 11);
@@ -212,12 +216,17 @@ public partial class SidebarUI : PanelContainer
         mainCol.AddChild(_creditsLabel);
 
         // A short local-only explanation beside the power strip. Never depends on color.
+        // Reserve three lines even when powered: a sale/destruction must not move a card under the mouse.
+        var powerWarningSlot = new Control { Name = "PowerWarningSlot", CustomMinimumSize = new Vector2(0, 54),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill, MouseFilter = MouseFilterEnum.Ignore };
+        mainCol.AddChild(powerWarningSlot);
         _powerWarning = new Label { Name = "PowerWarning", Visible = false,
             AutowrapMode = TextServer.AutowrapMode.WordSmart, HorizontalAlignment = HorizontalAlignment.Center,
-            SizeFlagsHorizontal = SizeFlags.ExpandFill, MouseFilter = MouseFilterEnum.Ignore };
+            VerticalAlignment = VerticalAlignment.Center, MouseFilter = MouseFilterEnum.Ignore };
         _powerWarning.AddThemeFontSizeOverride("font_size", 12);
         _powerWarning.AddThemeColorOverride("font_color", new Color("#ffe5a3"));
-        mainCol.AddChild(_powerWarning);
+        powerWarningSlot.AddChild(_powerWarning);
+        _powerWarning.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
 
 
         _mapLabel = new Label { Name = "AttackAlertLabel", Text = "MINIMAP · click / drag",
@@ -242,11 +251,22 @@ public partial class SidebarUI : PanelContainer
             ProductionTab.Aircraft
         })
         {
-            var tabBtn = CreateRowButton(tab.ToString(), toggle: true);
+            var tabBtn = CreateRowButton(TabText(tab, ""), toggle: true);
+            // A stable second text line, even at zero state, keeps neighbouring cards in position.
+            tabBtn.CustomMinimumSize = new Vector2(0, 38);
             tabBtn.Pressed += () => SwitchTab(tab);
-            tabGrid.AddChild(Explain(tabBtn, () => $"{tab}\n{(_activeTab == tab ? "Current production category." : "Show this production category.")}", () => SwitchTab(tab)));
+            tabGrid.AddChild(Explain(tabBtn, () => TabExplanation(tab), () => SwitchTab(tab)));
             _tabButtons[tab] = tabBtn;
         }
+        // The sixth (empty) tab-grid cell costs no extra row and cannot push tabs or cards down.
+        _idleMinerBtn = CreateRowButton("Miners\n0 idle", toggle: false);
+        _idleMinerBtn.Name = "IdleMiners";
+        _idleMinerBtn.CustomMinimumSize = new Vector2(0, 38);
+        void SelectIdleMiner() => _sim.GetNode<BoxSelector>("BoxSelector").SelectNextIdleMiner();
+        _idleMinerBtn.Pressed += SelectIdleMiner;
+        _idleMinerFocus = Explain(_idleMinerBtn, () => $"Idle Ore Miners\n{_sim.IdleMinerCount} standing idle. Select and center the next one (I).", SelectIdleMiner);
+        tabGrid.AddChild(_idleMinerFocus);
+        _idleMinerFocus.Visible = false;
         SwitchTab(_activeTab);
 
         var toolRow = new HBoxContainer();
@@ -344,6 +364,44 @@ public partial class SidebarUI : PanelContainer
         if (_sim.SelectedBuilding is { IsProducer: true, IsPrimary: false } building)
         {
             _sim.SubmitCommand(new SetPrimaryBuildingCommand(SimDriver.LocalPlayerId, building.Id));
+        }
+    }
+
+    private static string TabText(ProductionTab tab, string state) => $"{tab}\n{(state.Length == 0 ? " " : state)}";
+
+    private static string TabState(PlayerSnapshot? player, ProductionTab tab)
+    {
+        if (player is null) return "";
+        var q = GetQueue(player, tab);
+        if (q.ActiveDefId is null) return "";
+        if (q.IsReady && tab is ProductionTab.Buildings or ProductionTab.Defenses) return "READY";
+        return q.IsPausedNoCredits ? "NO $" : "";
+    }
+
+    private string TabExplanation(ProductionTab tab)
+    {
+        var player = _sim.CurrentSnapshot.ViewerPlayerId == SimDriver.LocalPlayerId
+            ? _sim.CurrentSnapshot.GetPlayer(SimDriver.LocalPlayerId) : null;
+        string state = TabState(player, tab);
+        return $"{tab}\n{(_activeTab == tab ? "Current production category." : "Show this production category.")}" +
+            (state == "READY" ? "\nA completed structure is ready to place." :
+                state == "NO $" ? "\nProduction is paused for lack of credits." : "");
+    }
+
+    private void UpdateIdleAndTabs(SimSnapshot snap, PlayerSnapshot? player)
+    {
+        if (ReferenceEquals(_idleTabView, snap)) return;
+        _idleTabView = snap;
+        int idle = player is null ? 0 : _sim.IdleMinerCount;
+        _idleMinerFocus.Visible = idle > 0;
+        string idleText = $"Miners\n{idle} idle";
+        if (_idleMinerBtn.Text != idleText) _idleMinerBtn.Text = idleText;
+        foreach (var (tab, btn) in _tabButtons)
+        {
+            string state = TabState(player, tab);
+            string text = TabText(tab, state);
+            if (btn.Text == text) continue;
+            btn.Text = text;
         }
     }
 
@@ -446,6 +504,7 @@ public partial class SidebarUI : PanelContainer
             else _mapLabel.AddThemeColorOverride("font_color", new Color("#ffbf54"));
         }
         var player = snap.GetPlayer(SimDriver.LocalPlayerId);
+        UpdateIdleAndTabs(snap, snap.ViewerPlayerId == SimDriver.LocalPlayerId ? player : null);
         if (player is null)
         {
             UpdatePowerWarning(0);

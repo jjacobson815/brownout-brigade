@@ -111,13 +111,33 @@ public partial class LowPowerSmoke : Node
             Check(world.ComputeStateHash() == hash, label + " UI rendering does not change Core state");
         }
 
+        Rect2[] ControlsAtPower()
+        {
+            var buttons = sidebar.FindChildren("*", "Button", true, false).OfType<Button>().ToArray();
+            var tabs = buttons.Where(b => b.Text.Split('\n')[0] is "Buildings" or "Defenses" or "Infantry" or "Vehicles" or "Aircraft")
+                .Select(b => b.GetGlobalRect());
+            // Selling the only plant can genuinely reorder unlocked vs locked cards; test the fixed first grid slot,
+            // not the identity reordered by tech prerequisites.
+            var firstCard = buttons.Where(b => b.Text.Contains("\n$")).OrderBy(b => b.GlobalPosition.Y).ThenBy(b => b.GlobalPosition.X).First();
+            return tabs.Append(firstCard.GetGlobalRect()).ToArray();
+        }
         await Verify(false, "initial powered");
+        Rect2[] poweredLayout = ControlsAtPower();
+        Check(poweredLayout.Length == 6, "five tabs and first production card slot captured");
+        GD.Print($"POWER LAYOUT powered: first tab {poweredLayout[0]}, first card {poweredLayout[^1]}");
+        void StableLayout(string phase)
+        {
+            Rect2[] actual = ControlsAtPower();
+            GD.Print($"POWER LAYOUT {phase}: first tab {actual[0]}, first card {actual[^1]}");
+            Check(actual.SequenceEqual(poweredLayout), phase + " does not move tabs or first production card slot");
+        }
         await Capture("powered", size);
         // First shortage: actual sell command and recalculation, no manual power value.
         world.EnqueueCommand(new SellBuildingCommand(1, plant.Id));
         world.Step();
         Check(world.GetBuilding(plant.Id) is null && !world.LastTickDestructions.Any(d => d.EntityId == plant.Id), "plant actually sold, not a destruction");
         await Verify(true, "sold plant");
+        StableLayout("power shortage");
         await Capture("sold-low", size);
         // Read-only view fixture: preserve existing repair sign while an armed building is offline.
         var view = world.CreateSnapshotForPlayer(1);
@@ -135,6 +155,7 @@ public partial class LowPowerSmoke : Node
         world.Step();
         Check(production.Progress - before == 100, "powered structure progress returns to normal base rate");
         await Verify(false, "restored after sale");
+        StableLayout("restored power");
         // Second shortage: actual enemy attack commands and damage until destroyed. Own defenses are far from attackers.
         var attackA = world.SpawnUnitDirect(2, "heavy_tank", new Int2(2,8));
         var attackB = world.SpawnUnitDirect(2, "heavy_tank", new Int2(3,10));
@@ -148,9 +169,11 @@ public partial class LowPowerSmoke : Node
         }
         Check(destroyed && world.GetBuilding(plant.Id) is null, "actual enemy attack destroys plant; destruction event observed");
         await Verify(true, "destroyed plant");
+        StableLayout("destroyed plant");
         await Capture("destroyed-low", size);
         world.SpawnBuildingDirect(1, "power_plant", new Int2(5,8));
         await Verify(false, "restored after destruction");
+        StableLayout("second restoration");
         await Capture("restored", size);
         sim.QueueFree();
         await Frames(4);
