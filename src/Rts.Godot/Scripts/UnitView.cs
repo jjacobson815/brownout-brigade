@@ -223,8 +223,8 @@ public sealed class UnitView
         if (isMoving)
         {
             Vector3 side = Model.GlobalBasis.X.Normalized() * 0.28f;
-            effects.TrackDust(Root.GlobalPosition + back * 0.42f + side);
-            effects.TrackDust(Root.GlobalPosition + back * 0.42f - side);
+            effects.TrackDust(Root.GlobalPosition + back * 0.42f + side, back);
+            effects.TrackDust(Root.GlobalPosition + back * 0.42f - side, back);
         }
         if (u.Hp * 2 < u.MaxHp)
         {

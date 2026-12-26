@@ -19,6 +19,8 @@ public struct Particle
 
     /// <summary>Length of a streak, in world units.</summary>
     public float Length;
+    /// <summary>Optional long-axis scale for ground marks; zero means square.</summary>
+    public float GroundAspect;
     public Color StartColor;
     public Color EndColor;
     public bool IsShown;
@@ -86,6 +88,12 @@ public partial class ParticleLayer : MultiMeshInstance3D
         _particles[_count++] = particle;
     }
 
+    public void Clear()
+    {
+        _count = 0;
+        Multimesh.VisibleInstanceCount = 0;
+    }
+
     public void Advance(float delta, Basis cameraBasis, Func<Vector3, bool>? canShow = null)
     {
         // Compacting in order keeps the draw order stable, so overlapping smoke does not flicker.
@@ -139,7 +147,7 @@ public partial class ParticleLayer : MultiMeshInstance3D
             case ParticleShape.Ground:
                 (float gs, float gc) = Mathf.SinCos(p.Angle);
                 x = new Vector3(gc, 0f, gs) * size;
-                y = new Vector3(gs, 0f, -gc) * size;
+                y = new Vector3(gs, 0f, -gc) * size * (p.GroundAspect > 0f ? p.GroundAspect : 1f);
                 z = Vector3.Up;
                 break;
 
