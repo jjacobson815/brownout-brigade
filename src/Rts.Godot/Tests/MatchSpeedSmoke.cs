@@ -199,18 +199,26 @@ public partial class MatchSpeedSmoke : Node
         world.EnqueueCommand(new AttackMoveCommand(2, enemy, new Int2(22, 22)));
         Check(own.Length + enemy.Length >= 50, "busy profile uses at least 50 real units");
         sim.SetProcess(true);
-        await Frames(20);
-        var times = new List<double>(120);
+        // Software rendering is much slower than a player's GPU. Bound the actual
+        // wall-clock sample while retaining the same busy battle and both resolutions.
+        const int samples = 24;
+        await Frames(6);
+        GD.Print($"BB-D23 PROFILE warmup complete size={size.X}x{size.Y}");
+        var times = new List<double>(samples);
         int start = world.CurrentTick; int observedAttacks = 0;
-        for(int i=0;i<120;i++)
+        for(int i=0;i<samples;i++)
         {
             long t = Stopwatch.GetTimestamp();
             await Frames(1);
             times.Add(Stopwatch.GetElapsedTime(t).TotalMilliseconds);
             observedAttacks += sim.CurrentSnapshot.RecentAttacks.Count;
+            if ((i + 1) % 6 == 0)
+                GD.Print($"BB-D23 PROFILE progress size={size.X}x{size.Y} frames={i+1}/{samples} ticks={world.CurrentTick-start}");
         }
         times.Sort();
-        GD.Print($"BB-D23 PROFILE renderer={DisplayServer.GetName()} size={size.X}x{size.Y} speed=2x unitsStart={own.Length+enemy.Length} unitsEnd={world.Units.Count} ticks={world.CurrentTick-start} sampledAttackEvents={observedAttacks} frames={times.Count} medianMs={times[59]:F2} p95Ms={times[113]:F2} maxMs={times[^1]:F2}");
+        double median = (times[samples / 2 - 1] + times[samples / 2]) / 2;
+        double p95 = times[(int)System.Math.Ceiling(.95 * samples) - 1];
+        GD.Print($"BB-D23 PROFILE renderer={DisplayServer.GetName()} size={size.X}x{size.Y} speed=2x unitsStart={own.Length+enemy.Length} unitsEnd={world.Units.Count} ticks={world.CurrentTick-start} sampledAttackEvents={observedAttacks} frames={times.Count} medianMs={median:F2} p95Ms={p95:F2} maxMs={times[^1]:F2}");
         Check(world.CurrentTick > start && observedAttacks > 0, "busy profile actually advances combat");
         await Capture("busy-double", size);
         sim.SetProcess(false);
