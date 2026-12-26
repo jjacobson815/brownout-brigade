@@ -106,6 +106,14 @@ jobs:
           timeout 120 "$godot" --headless --path src/Rts.Godot --audio-driver Dummy --fixed-fps 60 res://Tests/BattleAftermathSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/aftermath-smoke.log"
           grep -F "BB-D16 AFTERMATH SMOKE OK" "$RUNNER_TEMP/aftermath-smoke.log"
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/aftermath-smoke.log"; then exit 1; fi
+          XDG_DATA_HOME="$RUNNER_TEMP/bb-d17-settings" timeout 150 "$godot" --headless --path src/Rts.Godot --audio-driver Dummy --fixed-fps 60 res://Tests/CombatEffectsSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/combat-effects-smoke.log"
+          grep -F "BB-D17 COMBAT EFFECTS SMOKE OK" "$RUNNER_TEMP/combat-effects-smoke.log"
+          if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL' "$RUNNER_TEMP/combat-effects-smoke.log"; then exit 1; fi
+          for mode in write read; do
+            XDG_DATA_HOME="$RUNNER_TEMP/bb-d17-persistence" BB_D17_ISOLATED_SETTINGS_TEST=1 timeout 60 "$godot" --headless --path src/Rts.Godot --audio-driver Dummy res://Tests/CombatEffectsSmoke.tscn -- --bb-d17-$mode-settings 2>&1 | tee "$RUNNER_TEMP/d17-settings-$mode.log"
+            grep -F "BB-D17 SETTINGS ${mode^^} OK" "$RUNNER_TEMP/d17-settings-$mode.log"
+            if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL' "$RUNNER_TEMP/d17-settings-$mode.log"; then exit 1; fi
+          done
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/order-visual-smoke.log"; then exit 1; fi
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/attack-alert-smoke.log"; then exit 1; fi
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/selection-smoke.log"; then exit 1; fi

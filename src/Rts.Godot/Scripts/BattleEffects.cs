@@ -12,6 +12,9 @@ namespace Rts.GodotApp;
 public partial class BattleEffects : Node3D
 {
     private const int MaxFlashLights = 10;
+    private const int MaxTracks = 320;
+    private const int MaxDust = 240;
+    private const float TrackSeconds = 8f;
     private const float FallingSmokeSeconds = 1f / 60f;
     private const float RocketSmokeSpacing = 0.1f;
     private const float AbyssDepth = 15f;
@@ -97,6 +100,8 @@ public partial class BattleEffects : Node3D
 
     private ParticleLayer _scorch = null!;
     private ParticleLayer _pocks = null!;
+    private ParticleLayer _tracks = null!;
+    private ParticleLayer _dust = null!;
     private ParticleLayer _rings = null!;
     private ParticleLayer _smoke = null!;
     private ParticleLayer _fire = null!;
@@ -111,6 +116,23 @@ public partial class BattleEffects : Node3D
     private float _shake;
     private VisibilitySnapshot? _visibility;
     private Func<Vector3, bool> _showAftermath = null!;
+    public bool ReducedEffects { get; private set; }
+
+    public void SetReducedEffects(bool enabled)
+    {
+        ReducedEffects = enabled;
+        if (!enabled) return;
+        _tracks.Clear();
+        _dust.Clear();
+        foreach (var light in _lights)
+        {
+            light.Age = light.Life;
+            light.Node.Visible = false;
+            light.Node.LightEnergy = 0f;
+        }
+        _shake = 0f;
+        _camera.HOffset = _camera.VOffset = 0f;
+    }
 
     public void Initialize(Camera3D camera, Vector2 mapSize)
     {
@@ -126,6 +148,8 @@ public partial class BattleEffects : Node3D
         AddLayer(_scorch = new ParticleLayer("Scorch", ParticleShape.Ground, scorchMaterial, 240));
         // Shell hits get a layer of their own, or a busy fight would push out the marks of the big explosions.
         AddLayer(_pocks = new ParticleLayer("Pocks", ParticleShape.Ground, scorchMaterial, 400));
+        AddLayer(_tracks = new ParticleLayer("Tracks", ParticleShape.Ground, scorchMaterial, MaxTracks));
+        AddLayer(_dust = new ParticleLayer("VehicleDust", ParticleShape.Billboard, LoadShader("smoke"), MaxDust));
         AddLayer(_rings = new ParticleLayer("Rings", ParticleShape.Ground, LoadShader("ring"), 48));
         AddLayer(_smoke = new ParticleLayer("Smoke", ParticleShape.Billboard, LoadShader("smoke"), 1400));
         AddLayer(_fire = new ParticleLayer("Fire", ParticleShape.Billboard, LoadShader("fire"), 1400));
@@ -174,9 +198,9 @@ public partial class BattleEffects : Node3D
         AdvanceLights(delta);
 
         Basis cameraBasis = _camera.GlobalBasis;
-        foreach (var layer in new[] { _scorch, _pocks, _rings, _smoke, _fire, _streaks, _trails, _chunks })
+        foreach (var layer in new[] { _scorch, _pocks, _tracks, _dust, _rings, _smoke, _fire, _streaks, _trails, _chunks })
         {
-            bool aftermath = layer == _scorch || layer == _pocks || layer == _smoke || layer == _fire || layer == _chunks;
+            bool aftermath = layer == _scorch || layer == _pocks || layer == _tracks || layer == _dust || layer == _smoke || layer == _fire || layer == _chunks;
             layer.Advance(delta, cameraBasis, aftermath ? _showAftermath : null);
         }
 
@@ -206,6 +230,7 @@ public partial class BattleEffects : Node3D
             Schedule(i * 0.055f, () =>
             {
                 Puff(_fire, muzzle, Vector3.Zero, 0.05f, 0.22f, 0.3f, FireCore, FireEnd);
+                Flash(muzzle, new Color(1f, 0.78f, 0.48f), 0.85f, 1.7f, 0.06f);
                 Tracer(muzzle, end, Mathf.Clamp(muzzle.DistanceTo(end) / 45f, 0.03f, 0.14f), 0.045f, 0.5f, new Color(2.6f, 2.1f, 1f));
                 Sparks(end, 2, 2.2f, 0.18f);
                 Puff(_smoke, end, Vector3.Up * 0.4f, 0.3f, 0.1f, 0.3f, new Color(0.5f, 0.45f, 0.36f, 0.4f), new Color(0.5f, 0.45f, 0.36f, 0f));
@@ -345,6 +370,18 @@ public partial class BattleEffects : Node3D
         Shake(at, 0.28f);
         // Ammunition cooks off a moment later.
         Schedule(Range(0.16f, 0.3f), () => Fireball(at + Scatter(0.25f) + Vector3.Up * 0.5f, size * 0.6f, 6));
+    }
+
+    /// <summary>Emphasize a bomber detonation vertically without enlarging its damage-radius ring.</summary>
+    public void BomberExplosion(Vector3 at, float radius)
+    {
+        BombExplosion(at, radius);
+        if (ReducedEffects || !CanShowAt(at)) return;
+        Puff(_fire, at + Vector3.Up * radius * .8f, Vector3.Up * radius * .7f, .2f,
+            radius * .65f, radius * .95f, new Color(2.4f, 1.65f, .7f), FireEnd);
+        Puff(_smoke, at + Vector3.Up * radius, Vector3.Up * radius, 1.5f,
+            radius * .48f, radius * .91f, new Color(.18f, .16f, .14f, .85f),
+            new Color(.24f, .22f, .20f, 0f), drag: 1.5f);
     }
 
     /// <summary>A heavy bomb. The fireball fills the radius in which it does damage.</summary>
@@ -511,9 +548,24 @@ public partial class BattleEffects : Node3D
         Puff(_smoke, at, direction * Range(0.3f, 0.7f) + Vector3.Up * Range(0.25f, 0.5f), Range(0.4f, 0.8f), 0.07f,
             isMoving ? 0.4f : 0.22f, new Color(0.13f, 0.12f, 0.12f, isMoving ? 0.5f : 0.22f), new Color(0.3f, 0.3f, 0.3f, 0f), drag: 1f);
 
-    public void TrackDust(Vector3 at) =>
-        Puff(_smoke, at + Scatter(0.12f) with { Y = 0.06f }, Vector3.Up * Range(0.1f, 0.3f), Range(0.5f, 1f), 0.12f,
-            Range(0.35f, 0.55f), new Color(0.43f, 0.4f, 0.32f, 0.3f), new Color(0.43f, 0.4f, 0.32f, 0f));
+    public void TrackDust(Vector3 at, Vector3 backward)
+    {
+        if (ReducedEffects || !CanShowAt(at)) return;
+        Puff(_dust, at + Scatter(.08f) with { Y = .08f }, backward * .24f + Vector3.Up * Range(.2f, .42f),
+            Range(.55f, .95f), .16f, Range(.42f, .65f),
+            new Color(.48f, .42f, .31f, .46f), new Color(.43f, .4f, .32f, 0f), drag: 1.4f);
+        _tracks.Emit(new Particle
+        {
+            Position = at with { Y = .027f },
+            Life = TrackSeconds,
+            StartSize = .16f,
+            EndSize = .16f,
+            GroundAspect = 3.8f,
+            Angle = Mathf.Atan2(backward.X, -backward.Z),
+            StartColor = new Color(.11f, .10f, .08f, .56f),
+            EndColor = new Color(.11f, .10f, .08f, 0f)
+        });
+    }
 
     /// <summary>A puff of flame from one jet engine. Call about sixty times a second.</summary>
     public void JetExhaust(Vector3 at, Vector3 backward, float thrust)
@@ -830,14 +882,20 @@ public partial class BattleEffects : Node3D
 
     private void Flash(Vector3 at, Color color, float energy, float range, float seconds)
     {
+        if (ReducedEffects || !CanShowAt(at)) return;
         FlashLight? light = _lights.Find(l => l.Age >= l.Life);
+        if (light is null && _lights.Count == MaxFlashLights)
+            light = _lights[0]; // Recycle the oldest active flash.
         if (light is null)
         {
-            if (_lights.Count >= MaxFlashLights) return;
             light = new FlashLight { Node = new OmniLight3D { ShadowEnabled = false } };
             AddChild(light.Node);
-            _lights.Add(light);
         }
+        else
+        {
+            _lights.Remove(light);
+        }
+        _lights.Add(light); // chronological order, even after reuse
         light.Node.Position = at + Vector3.Up * 0.3f;
         light.Node.LightColor = color;
         light.Node.OmniRange = range;
@@ -857,12 +915,13 @@ public partial class BattleEffects : Node3D
             light.IsShown = true;
             float left = Mathf.Max(0f, 1f - light.Age / light.Life);
             light.Node.LightEnergy = light.Energy * left * left;
-            light.Node.Visible = left > 0f;
+            light.Node.Visible = left > 0f && !ReducedEffects && CanShowAt(light.Node.Position);
         }
     }
 
     private void Shake(Vector3 at, float strength)
     {
+        if (ReducedEffects || !CanShowAt(at)) return;
         // Only what is near the middle of the screen rattles the camera.
         Vector3 offset = at - _camera.GlobalPosition;
         Vector3 forward = -_camera.GlobalBasis.Z;
