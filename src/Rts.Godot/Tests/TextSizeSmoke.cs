@@ -63,10 +63,21 @@ public partial class TextSizeSmoke : Node
         if (DisplayServer.GetName() == "headless" || string.IsNullOrWhiteSpace(folder)) return;
         folder = Path.Combine(folder, $"{textSize.ToString().ToLowerInvariant()}-{size.X}x{size.Y}");
         Directory.CreateDirectory(folder);
-        await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
-        using var image = GetViewport().GetTexture().GetImage();
-        Check(image.GetWidth() == size.X && image.GetHeight() == size.Y, $"actual {textSize} {tag} {size}");
-        Check(image.SavePng(Path.Combine(folder, tag + ".png")) == Error.Ok, "screenshot saved: " + tag);
+        // Keep real 3D for screenshots; the intervening input/layout checks only need UI.
+        bool disabled = GetViewport().Disable3D;
+        try
+        {
+            if (disabled)
+            {
+                GetViewport().Disable3D = false;
+                await Frames(3);
+            }
+            await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+            using var image = GetViewport().GetTexture().GetImage();
+            Check(image.GetWidth() == size.X && image.GetHeight() == size.Y, $"actual {textSize} {tag} {size}");
+            Check(image.SavePng(Path.Combine(folder, tag + ".png")) == Error.Ok, "screenshot saved: " + tag);
+        }
+        finally { GetViewport().Disable3D = disabled; }
     }
     private static Button FindButton(Node root, string name) =>
         root.FindChild(name, true, false) as Button ?? throw new InvalidOperationException("missing " + name);
@@ -208,12 +219,14 @@ public partial class TextSizeSmoke : Node
         sim.SetProcess(false);
         sim.Audio.SetPaused(true);
         await Frames(5);
+        GetViewport().Disable3D = true;
         var goal = sim.GetNode<MissionGoalOverlay>("MissionGoalOverlay");
         Check(goal.Visible && sim.CurrentSnapshot.Mission is not null, "actual mission goal overlay visible");
         Fit(goal, "mission goals");
         await Capture("goals", size, mode);
         sim.QueueFree();
         await Frames(4);
+        GetViewport().Disable3D = false;
     }
 
     private async Task MatchPages(Vector2I size, UiTextSize mode)
@@ -224,6 +237,7 @@ public partial class TextSizeSmoke : Node
         sim.SetProcess(false);
         sim.Audio.SetPaused(true);
         await Frames(4);
+        GetViewport().Disable3D = true;
         var world = (SimWorld)typeof(SimDriver).GetField("_world", Private)!.GetValue(sim)!;
         var camera = sim.GetNode<OrthoCamera>("Camera3D");
         camera.SetProcess(false);
@@ -343,6 +357,9 @@ public partial class TextSizeSmoke : Node
         await KeyPress(Key.Escape);
         await Frames();
         Check(!pause.Visible && !GetTree().Paused, "actual match resumed");
+        // The menu resume re-enabled audio. This layout-only fixture must not leave a
+        // real-time defeat cue active when fixed-fps rendering finishes and tears down.
+        sim.Audio.SetPaused(true);
         // Real loss, through the existing authoritative sell commands, shows the result stats page.
         foreach (var b in sim.CurrentSnapshot.Buildings.Where(b => b.OwnerId == 1).ToArray())
             sim.SubmitCommand(new SellBuildingCommand(1, b.Id));
@@ -355,6 +372,7 @@ public partial class TextSizeSmoke : Node
         await Capture("results", size, mode);
         sim.QueueFree();
         await Frames(4);
+        GetViewport().Disable3D = false;
     }
 
     private async void Run()
