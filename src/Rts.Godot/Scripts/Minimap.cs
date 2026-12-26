@@ -118,7 +118,7 @@ public partial class Minimap : Control
             {
                 Vector2 center = map.Position + new Vector2(alert.Position.X / (float)snap.MilliPerTile * tile.X,
                     alert.Position.Y / (float)snap.MilliPerTile * tile.Y);
-                bool bright = ((snap.CurrentTick - alert.Tick) / 5) % 2 == 0;
+                bool bright = ((alerts.ClockForDisplay(snap.CurrentTick) - alert.Tick) / 5) % 2 == 0;
                 // A stroke changes size as well as brightness; color is not the only cue.
                 DrawArc(center, bright ? 9f : 6f, 0, Mathf.Tau, 24,
                     bright ? new Color("#ffbf54") : new Color("#ff8750"), 2f, true);

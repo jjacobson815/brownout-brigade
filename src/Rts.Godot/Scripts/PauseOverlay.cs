@@ -8,6 +8,7 @@ public partial class PauseOverlay : CanvasLayer
 {
     private SimDriver _sim = null!;
     private Button _resume = null!;
+    private OptionButton _speed = null!;
     private bool _leaving;
     private ControlsPage _controls = null!;
     private FieldGuidePage _fieldGuide = null!;
@@ -63,6 +64,14 @@ public partial class PauseOverlay : CanvasLayer
             TooltipText = "Hide extra tracks and dust, dynamic flashes and camera shake" };
         reduced.Toggled += _sim.SetReducedEffects;
         column.AddChild(reduced);
+        var speedRow = new HBoxContainer { CustomMinimumSize = new Vector2(300, 0) };
+        speedRow.AddChild(new Label { Text = "Game speed [ / ]", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill });
+        _speed = new OptionButton { Name = "MatchSpeed", CustomMinimumSize = new Vector2(96, 0) };
+        foreach (var speed in Enum.GetValues<MatchSpeed>()) _speed.AddItem(MatchSpeedPreferences.Label(speed));
+        _speed.Select((int)_sim.Speed);
+        _speed.ItemSelected += index => _sim.SetMatchSpeed((MatchSpeed)index);
+        speedRow.AddChild(_speed);
+        column.AddChild(speedRow);
         var refsRow = new HBoxContainer { CustomMinimumSize = new Vector2(300, 44) };
         refsRow.AddThemeConstantOverride("separation", 8);
         var controls = new Button { Name = "Controls", Text = "Controls", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
@@ -92,6 +101,7 @@ public partial class PauseOverlay : CanvasLayer
         var snapshot = _sim.CurrentSnapshot;
         if (Visible || _leaving || snapshot.Match.Phase == MatchPhase.Ended ||
             snapshot.GetPlayer(SimDriver.LocalPlayerId)?.IsDefeated == true) return;
+        _speed.Select((int)_sim.Speed);
         Visible = true;
         _sim.Audio.SetPaused(true);
         GetTree().Paused = true;
