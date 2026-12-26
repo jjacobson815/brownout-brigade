@@ -1,6 +1,7 @@
 using Rts.Core.Math;
 using Rts.Core.Progression;
 using Rts.Core.Rules;
+using Rts.Core.Simulation;
 
 namespace Rts.Core.Units;
 
@@ -122,6 +123,22 @@ public sealed class UnitEntity : ITierable
     /// <summary>Which way the hull points: the direction of travel for ground units, the flight direction for aircraft.</summary>
     public Heading Heading { get; internal set; } = Heading.South;
     public Heading PrevHeading { get; internal set; } = Heading.South;
+
+    // Allocated only for units that actually receive a queued order.
+    private List<QueuedGroundOrder>? _pendingGroundOrders;
+    internal IReadOnlyList<QueuedGroundOrder> PendingGroundOrders =>
+        _pendingGroundOrders ?? (IReadOnlyList<QueuedGroundOrder>)Array.Empty<QueuedGroundOrder>();
+
+    internal void EnqueueGroundOrder(QueuedGroundOrder order) =>
+        (_pendingGroundOrders ??= new()).Add(order);
+
+    internal void RemoveFirstGroundOrder()
+    {
+        _pendingGroundOrders!.RemoveAt(0);
+        if (_pendingGroundOrders.Count == 0) _pendingGroundOrders = null;
+    }
+
+    internal void ClearGroundOrders() => _pendingGroundOrders = null;
 
     public HarvesterState? Harvester { get; }
     public CombatState? Combat { get; }

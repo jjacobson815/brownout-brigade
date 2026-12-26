@@ -41,6 +41,7 @@ public sealed class ReplayPlayer
     {
         ArgumentNullException.ThrowIfNull(replay);
         ArgumentNullException.ThrowIfNull(rules);
+        ReplayData.ValidateQueuedCommandVersion(replay);
 
         if (verifyRulesHash)
         {

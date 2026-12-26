@@ -26,6 +26,16 @@ public sealed record AttackTargetCommand(int PlayerId, IReadOnlyList<int> UnitId
 /// </summary>
 public sealed record AttackMoveCommand(int PlayerId, IReadOnlyList<int> UnitIds, Int2 TargetTile) : ISimCommand;
 
+/// <summary>A ground order appended to the selected owned units' line of orders.</summary>
+public interface IQueuedGroundCommand : ISimCommand
+{
+    IReadOnlyList<int> UnitIds { get; }
+}
+
+public sealed record QueueMoveUnitsCommand(int PlayerId, IReadOnlyList<int> UnitIds, Int2 TargetTile) : IQueuedGroundCommand;
+public sealed record QueueAttackMoveCommand(int PlayerId, IReadOnlyList<int> UnitIds, Int2 TargetTile) : IQueuedGroundCommand;
+public sealed record QueueAttackTargetCommand(int PlayerId, IReadOnlyList<int> UnitIds, int TargetEntityId) : IQueuedGroundCommand;
+
 /// <summary>
 /// Send aircraft to bomb a ground tile, seen or not. Other units ignore it. To bomb an enemy, use
 /// <see cref="AttackTargetCommand"/>.

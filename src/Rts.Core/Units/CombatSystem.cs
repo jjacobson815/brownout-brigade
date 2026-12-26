@@ -207,58 +207,17 @@ public static class CombatSystem
         int milliPerTile = 1000,
         IReadOnlyDictionary<int, VisibilityGrid>? visibilityByPlayer = null)
     {
-        VisibilityGrid? viewerGrid = null;
-        visibilityByPlayer?.TryGetValue(cmd.PlayerId, out viewerGrid);
-
-        ResolveTarget(cmd.PlayerId, cmd.TargetEntityId, units, buildings, out var targetUnit, out var targetBuilding);
-
-        string? armorType = null;
-        bool isBuilding = false;
-        var layer = TargetLayers.Ground;
-        Int2 unitTargetTile = default;
-        Int2 buildingOrigin = default;
-        Int2 buildingFootprint = default;
-
-        if (targetUnit is not null)
-        {
-            if (viewerGrid is not null && !VisionSystem.IsUnitVisibleTo(cmd.PlayerId, viewerGrid, targetUnit, milliPerTile))
-            {
-                return;
-            }
-            armorType = targetUnit.Def.ArmorType;
-            layer = targetUnit.Layer;
-            unitTargetTile = targetUnit.Pos.ToTile(milliPerTile);
-        }
-        else if (targetBuilding is not null)
-        {
-            if (viewerGrid is not null &&
-                !VisionSystem.IsBuildingVisibleTo(cmd.PlayerId, viewerGrid, targetBuilding) &&
-                !viewerGrid.TryGetRememberedBuilding(targetBuilding.Id, out _))
-            {
-                return;
-            }
-            armorType = targetBuilding.Def.ArmorType;
-            isBuilding = true;
-            buildingOrigin = targetBuilding.OriginTile;
-            buildingFootprint = targetBuilding.Def.Footprint;
-        }
-        else if (viewerGrid is not null &&
-                 rules is not null &&
-                 viewerGrid.TryGetRememberedBuilding(cmd.TargetEntityId, out var remembered) &&
-                 rules.TryGetBuilding(remembered.DefId, out var rememberedDef) &&
-                 rememberedDef is not null)
-        {
-            // Allow ordering an attack on a fogged remembered building even if it was destroyed in fog (no leak).
-            armorType = rememberedDef.ArmorType;
-            isBuilding = true;
-            buildingOrigin = remembered.OriginTile;
-            buildingFootprint = remembered.Footprint;
-        }
-
-        if (armorType is null)
-        {
+        if (FindAttackOrderTarget(cmd.PlayerId, cmd.TargetEntityId, units, buildings, rules, milliPerTile,
+                visibilityByPlayer) is not { } target)
             return;
-        }
+
+        string armorType = target.ArmorType;
+        var layer = target.Layer;
+        bool isBuilding = target.IsBuilding;
+        var targetUnit = target.Unit;
+        Int2 unitTargetTile = target.UnitTile;
+        Int2 buildingOrigin = target.BuildingOrigin;
+        Int2 buildingFootprint = target.BuildingFootprint;
 
         var attackers = CollectOwnedUnits(cmd.PlayerId, cmd.UnitIds, units);
         if (layer == TargetLayers.Ground)
@@ -287,6 +246,78 @@ public static class CombatSystem
                 ? FindClosestFootprintTile(buildingOrigin, buildingFootprint, unit.Pos, milliPerTile)
                 : unitTargetTile;
         }
+    }
+
+    private readonly record struct AttackOrderTarget(string ArmorType, TargetLayers Layer, bool IsBuilding,
+        UnitEntity? Unit, Int2 UnitTile, Int2 BuildingOrigin, Int2 BuildingFootprint);
+
+    // Reuse exactly the same local-vision and remembered-building checks at queue admission and dispatch.
+    internal static bool CanQueueAttack(UnitEntity attacker, int targetEntityId, IReadOnlyList<UnitEntity> units,
+        IReadOnlyList<BuildingEntity> buildings, RulesDatabase rules, int milliPerTile,
+        IReadOnlyDictionary<int, VisibilityGrid> visibilityByPlayer) =>
+        attacker.Aircraft is null && attacker.Combat is not null &&
+        FindAttackOrderTarget(attacker.OwnerId, targetEntityId, units, buildings, rules, milliPerTile,
+            visibilityByPlayer) is { } target && attacker.Def.CanHit(target.Layer, target.ArmorType);
+
+    private static AttackOrderTarget? FindAttackOrderTarget(int playerId, int targetEntityId,
+        IReadOnlyList<UnitEntity> units, IReadOnlyList<BuildingEntity> buildings, RulesDatabase? rules,
+        int milliPerTile, IReadOnlyDictionary<int, VisibilityGrid>? visibilityByPlayer)
+    {
+        VisibilityGrid? viewerGrid = null;
+        visibilityByPlayer?.TryGetValue(playerId, out viewerGrid);
+
+        ResolveTarget(playerId, targetEntityId, units, buildings, out var targetUnit, out var targetBuilding);
+
+        string? armorType = null;
+        bool isBuilding = false;
+        var layer = TargetLayers.Ground;
+        Int2 unitTargetTile = default;
+        Int2 buildingOrigin = default;
+        Int2 buildingFootprint = default;
+
+        if (targetUnit is not null)
+        {
+            if (viewerGrid is not null && !VisionSystem.IsUnitVisibleTo(playerId, viewerGrid, targetUnit, milliPerTile))
+            {
+                return null;
+            }
+            armorType = targetUnit.Def.ArmorType;
+            layer = targetUnit.Layer;
+            unitTargetTile = targetUnit.Pos.ToTile(milliPerTile);
+        }
+        else if (targetBuilding is not null)
+        {
+            if (viewerGrid is not null &&
+                !VisionSystem.IsBuildingVisibleTo(playerId, viewerGrid, targetBuilding) &&
+                !viewerGrid.TryGetRememberedBuilding(targetBuilding.Id, out _))
+            {
+                return null;
+            }
+            armorType = targetBuilding.Def.ArmorType;
+            isBuilding = true;
+            buildingOrigin = targetBuilding.OriginTile;
+            buildingFootprint = targetBuilding.Def.Footprint;
+        }
+        else if (viewerGrid is not null &&
+                 rules is not null &&
+                 viewerGrid.TryGetRememberedBuilding(targetEntityId, out var remembered) &&
+                 rules.TryGetBuilding(remembered.DefId, out var rememberedDef) &&
+                 rememberedDef is not null)
+        {
+            // Allow ordering an attack on a fogged remembered building even if it was destroyed in fog (no leak).
+            armorType = rememberedDef.ArmorType;
+            isBuilding = true;
+            buildingOrigin = remembered.OriginTile;
+            buildingFootprint = remembered.Footprint;
+        }
+
+        if (armorType is null)
+        {
+            return null;
+        }
+
+        return new AttackOrderTarget(armorType, layer, isBuilding, targetUnit, unitTargetTile,
+            buildingOrigin, buildingFootprint);
     }
 
     /// <summary>
@@ -561,7 +592,12 @@ public static class CombatSystem
                     UnitMover.AssignPath(unit, goalTile, map, pathfinder, milliPerTile, scratchWaypoints, allowAdjacent);
                     if (!unit.HasPath)
                     {
-                        combat.RepathDelayTicks = repathDelayTicks;
+                        // A failed explicit chase must not permanently block the rest of a queued line.
+                        // Ordinary attack orders retain their original periodic retry behavior.
+                        if (unit.PendingGroundOrders.Count != 0)
+                            DropExplicitTarget(unit, combat);
+                        else
+                            combat.RepathDelayTicks = repathDelayTicks;
                     }
                 }
             }

@@ -29,7 +29,7 @@ public sealed record ReplayCheckpoint(int Tick, ulong StateHash);
 
 /// <summary>
 /// Self-contained, deterministic lockstep replay payload with strict JSON serialization
-/// covering all 13 <see cref="ISimCommand"/> types, map metadata, seed, rules hash, and state-hash checkpoints.
+/// covering all 16 <see cref="ISimCommand"/> types, map metadata, seed, rules hash, and state-hash checkpoints.
 /// </summary>
 public sealed record ReplayData(
     int FormatVersion,
@@ -45,9 +45,9 @@ public sealed record ReplayData(
 {
     /// <summary>
     /// Version 2 runs commands of the same tick in player order. Version 1 ran them in the order they were recorded,
-    /// and its replays still play that way.
+    /// and its replays still play that way. Version 3 adds explicit queued ground commands.
     /// </summary>
-    public const int CurrentFormatVersion = 2;
+    public const int CurrentFormatVersion = 3;
 
     /// <summary>Oldest version that can still be read and played.</summary>
     public const int OldestFormatVersion = 1;
@@ -298,6 +298,14 @@ public sealed record ReplayData(
         {
             throw new ReplayValidationException($"Replay totalTicks cannot be negative ({replay.TotalTicks}).");
         }
+        ValidateQueuedCommandVersion(replay);
+    }
+
+    internal static void ValidateQueuedCommandVersion(ReplayData replay)
+    {
+        if (replay.FormatVersion < 3 &&
+            replay.TickCommands.Any(frame => frame.Commands.Any(cmd => cmd is IQueuedGroundCommand)))
+            throw new ReplayValidationException("Queued ground commands require replay format version 3.");
     }
 
     private static CommandDto ToCommandDto(ISimCommand command) => command switch
@@ -341,6 +349,27 @@ public sealed record ReplayData(
             PlayerId = c.PlayerId,
             UnitIds = c.UnitIds.ToArray(),
             Tile = new TileDto { X = c.TargetTile.X, Y = c.TargetTile.Y }
+        },
+        QueueMoveUnitsCommand c => new CommandDto
+        {
+            Type = "queue_move_units",
+            PlayerId = c.PlayerId,
+            UnitIds = c.UnitIds.ToArray(),
+            Tile = new TileDto { X = c.TargetTile.X, Y = c.TargetTile.Y }
+        },
+        QueueAttackMoveCommand c => new CommandDto
+        {
+            Type = "queue_attack_move",
+            PlayerId = c.PlayerId,
+            UnitIds = c.UnitIds.ToArray(),
+            Tile = new TileDto { X = c.TargetTile.X, Y = c.TargetTile.Y }
+        },
+        QueueAttackTargetCommand c => new CommandDto
+        {
+            Type = "queue_attack_target",
+            PlayerId = c.PlayerId,
+            UnitIds = c.UnitIds.ToArray(),
+            TargetEntityId = c.TargetEntityId
         },
         AirStrikeCommand c => new CommandDto
         {
@@ -420,6 +449,18 @@ public sealed record ReplayData(
                 playerId,
                 RequireIntList(dto.UnitIds, path, "unitIds"),
                 RequireTile(dto.Tile, path, "tile")),
+            "queue_move_units" => new QueueMoveUnitsCommand(
+                playerId,
+                RequireIntList(dto.UnitIds, path, "unitIds"),
+                RequireTile(dto.Tile, path, "tile")),
+            "queue_attack_move" => new QueueAttackMoveCommand(
+                playerId,
+                RequireIntList(dto.UnitIds, path, "unitIds"),
+                RequireTile(dto.Tile, path, "tile")),
+            "queue_attack_target" => new QueueAttackTargetCommand(
+                playerId,
+                RequireIntList(dto.UnitIds, path, "unitIds"),
+                RequireInt(dto.TargetEntityId, path, "targetEntityId")),
             "air_strike" => new AirStrikeCommand(
                 playerId,
                 RequireIntList(dto.UnitIds, path, "unitIds"),

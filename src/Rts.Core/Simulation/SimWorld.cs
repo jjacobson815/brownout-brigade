@@ -20,6 +20,7 @@ public sealed class SimWorld
     private readonly List<BuildingEntity> _buildings = new();
     private readonly List<UnitEntity> _units = new();
     private readonly List<ISimCommand> _tickCommands = new();
+    private readonly List<int> _readyGroundUnitIds = new();
     private readonly List<Int2> _scratchWaypoints = new(128);
     private readonly List<UnitEntity> _scratchNeighbors = new(64);
     private readonly List<BombEntity> _bombs = new();
@@ -381,6 +382,8 @@ public sealed class SimWorld
             ExecuteCommand(cmd);
         }
 
+        AdvanceGroundOrders();
+
         for (int i = 0; i < _units.Count; i++)
         {
             var unit = _units[i];
@@ -564,15 +567,21 @@ public sealed class SimWorld
                 break;
 
             case MoveUnitsCommand m:
+                ClearGroundOrders(m.PlayerId, m.UnitIds);
                 CombatSystem.IssueMoveOrder(
                     m.PlayerId, m.UnitIds, m.TargetTile, attackMove: false,
                     _units, _mapByPlayer[player.PlayerId], _pathfinder, Rules.Sim.MilliPerTile, _scratchWaypoints);
                 break;
 
             case AttackMoveCommand am:
+                ClearGroundOrders(am.PlayerId, am.UnitIds);
                 CombatSystem.IssueMoveOrder(
                     am.PlayerId, am.UnitIds, am.TargetTile, attackMove: true,
                     _units, _mapByPlayer[player.PlayerId], _pathfinder, Rules.Sim.MilliPerTile, _scratchWaypoints);
+                break;
+
+            case IQueuedGroundCommand queued:
+                EnqueueGroundOrder(queued);
                 break;
 
             case AirStrikeCommand strike:
@@ -585,6 +594,7 @@ public sealed class SimWorld
                 break;
 
             case StopCommand s:
+                ClearGroundOrders(s.PlayerId, s.UnitIds);
                 CombatSystem.IssueStopCommand(s, _units);
                 break;
 
@@ -627,8 +637,88 @@ public sealed class SimWorld
                 break;
 
             case AttackTargetCommand a:
+                ClearGroundOrders(a.PlayerId, a.UnitIds);
                 CombatSystem.IssueAttackCommand(a, _units, _buildings, Rules, Rules.Sim.MilliPerTile, _visibilityByPlayer);
                 break;
+        }
+    }
+
+    private void ClearGroundOrders(int playerId, IReadOnlyList<int> unitIds)
+    {
+        // Do not allocate or modify anything for legacy orders when their queues are empty.
+        foreach (var unit in _units)
+            if (unit.OwnerId == playerId && unit.PendingGroundOrders.Count != 0 && unitIds.Contains(unit.Id))
+                unit.ClearGroundOrders();
+    }
+
+    private bool CanQueueAttack(UnitEntity unit, int targetId) =>
+        CombatSystem.CanQueueAttack(unit, targetId, _units, _buildings, Rules, Rules.Sim.MilliPerTile,
+            _visibilityByPlayer);
+
+    private void EnqueueGroundOrder(IQueuedGroundCommand command)
+    {
+        var order = command switch
+        {
+            QueueMoveUnitsCommand move => new QueuedGroundOrder(_commandsProcessedCount, GroundOrderKind.Move, move.TargetTile, null),
+            QueueAttackMoveCommand move => new QueuedGroundOrder(_commandsProcessedCount, GroundOrderKind.AttackMove, move.TargetTile, null),
+            QueueAttackTargetCommand attack => new QueuedGroundOrder(_commandsProcessedCount, GroundOrderKind.Attack, null, attack.TargetEntityId),
+            _ => throw new ArgumentException("Unknown queued ground command.", nameof(command))
+        };
+        if (order.TargetTile is { } tile && !Map.InBounds(tile))
+            return;
+
+        EnsureVisionCurrent();
+        foreach (var unit in CombatSystem.CollectOwnedUnits(command.PlayerId, command.UnitIds, _units))
+        {
+            if (unit.Aircraft is not null || unit.Def.SpeedMilliPerTick <= 0 ||
+                (order.TargetEntityId is { } target && !CanQueueAttack(unit, target)))
+                continue;
+            unit.EnqueueGroundOrder(order);
+        }
+    }
+
+    private bool IsGroundOrderReady(UnitEntity unit) =>
+        !unit.IsDestroyed && !_players[unit.OwnerId].IsDefeated &&
+        unit.PendingGroundOrders.Count != 0 && !unit.HasPath &&
+        unit.Combat?.TargetEntityId is null && unit.Combat?.AttackMoveGoal is null;
+
+    private void AdvanceGroundOrders()
+    {
+        // Commands with the oldest ready sequence dispatch together; units arriving at different times
+        // do not wait for one another. An invalid or already completed order cannot stall the next one.
+        while (true)
+        {
+            UnitEntity? first = null;
+            long sequence = long.MaxValue;
+            foreach (var unit in _units)
+                if (IsGroundOrderReady(unit) && unit.PendingGroundOrders[0].Sequence < sequence)
+                {
+                    first = unit;
+                    sequence = unit.PendingGroundOrders[0].Sequence;
+                }
+            if (first is null) return;
+
+            EnsureVisionCurrent();
+            QueuedGroundOrder order = first.PendingGroundOrders[0];
+            _readyGroundUnitIds.Clear();
+            foreach (var unit in _units)
+            {
+                if (!IsGroundOrderReady(unit) || unit.PendingGroundOrders[0].Sequence != sequence)
+                    continue;
+                unit.RemoveFirstGroundOrder();
+                if (order.TargetEntityId is { } target && !CanQueueAttack(unit, target))
+                    continue;
+                _readyGroundUnitIds.Add(unit.Id);
+            }
+
+            if (_readyGroundUnitIds.Count == 0) continue;
+            if (order.TargetEntityId is { } targetId)
+                CombatSystem.IssueAttackCommand(new AttackTargetCommand(first.OwnerId, _readyGroundUnitIds, targetId),
+                    _units, _buildings, Rules, Rules.Sim.MilliPerTile, _visibilityByPlayer);
+            else if (order.TargetTile is { } goal)
+                CombatSystem.IssueMoveOrder(first.OwnerId, _readyGroundUnitIds, goal,
+                    attackMove: order.Kind == GroundOrderKind.AttackMove, _units, _mapByPlayer[first.OwnerId],
+                    _pathfinder, Rules.Sim.MilliPerTile, _scratchWaypoints);
         }
     }
 
@@ -1052,7 +1142,9 @@ public sealed class SimWorld
             u.Aircraft is { } a
                 ? new AircraftSnapshot(
                     a.Phase, a.Ammo, u.Def.Aircraft!.MaxAmmo, a.HomeAirfieldId is not null, a.Strike?.Aim, a.Strike?.TargetId)
-                : null);
+                : null,
+            u.PendingGroundOrders.Count == 0 ? null : Array.AsReadOnly(u.PendingGroundOrders.Select(o =>
+                new QueuedGroundOrderSnapshot(o.Kind, o.TargetTile, o.TargetEntityId, o.Sequence)).ToArray()));
 
     private BombSnapshot CreateBombSnapshot(BombEntity bomb)
     {
@@ -1315,6 +1407,19 @@ public sealed class SimWorld
             if (u.Aircraft is { } aircraft)
             {
                 hash = MixAircraft(hash, aircraft);
+            }
+            // Omit all queue bytes for legacy/empty queues, preserving version 1/2 hashes.
+            if (u.PendingGroundOrders.Count != 0)
+            {
+                hash = MixInt(hash, 0x514F5244);
+                hash = MixInt(hash, u.PendingGroundOrders.Count);
+                foreach (var order in u.PendingGroundOrders)
+                {
+                    hash = MixLong(hash, order.Sequence);
+                    hash = MixInt(hash, (int)order.Kind);
+                    hash = MixTile(hash, order.TargetTile);
+                    hash = MixInt(hash, order.TargetEntityId ?? -1);
+                }
             }
         }
 
