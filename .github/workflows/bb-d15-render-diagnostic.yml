@@ -1,0 +1,88 @@
+name: BB-D15 before-after order markers diagnostic only
+on:
+  push:
+    branches: [dot/bb-d15-render-diagnostic]
+permissions:
+  contents: read
+env:
+  GODOT_VERSION: 4.7.2
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - name: Verify exact revisions and isolate baseline
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "098f7e9304495d588e378a4662f1078972a5f12c"
+          test "$(git rev-parse HEAD^^)" = "289edf448cc87c1962cc769cbdd5b43bd669597e"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/bb-d15-render-diagnostic.yml"
+          test -z "$(git diff --name-only HEAD^^ HEAD^ -- src/Rts.Core data)"
+          git worktree add --detach "$RUNNER_TEMP/baseline" "289edf448cc87c1962cc769cbdd5b43bd669597e"
+          for f in OrderVisualSmoke.cs OrderVisualSmoke.cs.uid OrderVisualSmoke.tscn; do
+            cp "src/Rts.Godot/Tests/$f" "$RUNNER_TEMP/baseline/src/Rts.Godot/Tests/$f"
+          done
+          mkdir -p "$RUNNER_TEMP/evidence"
+      - name: Cache Godot
+        id: godot-cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/godot
+            ~/.local/share/godot/export_templates
+          key: godot-mono-4.7.2-x86_64
+      - name: Download and verify Godot
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          base="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable"
+          editor="Godot_v${GODOT_VERSION}-stable_mono_linux_x86_64.zip"
+          templates="Godot_v${GODOT_VERSION}-stable_mono_export_templates.tpz"
+          work="$(mktemp -d)"
+          cd "$work"
+          for f in "$editor" "$templates" SHA512-SUMS.txt; do curl -fsSL --retry 3 -O "$base/$f"; done
+          grep -F -e "$editor" -e "$templates" SHA512-SUMS.txt | sha512sum --check --strict
+          mkdir -p ~/godot
+          unzip -q "$editor" -d ~/godot
+          target=~/.local/share/godot/export_templates/${GODOT_VERSION}.stable.mono
+          mkdir -p "$target"
+          unzip -q "$templates"
+          mv templates/version.txt templates/windows_*_x86_64* templates/linux_*.x86_64 "$target"/
+      - name: Same-seed before and after actual rendered smoke
+        run: |
+          set -euo pipefail
+          godot="$(ls ~/godot/*/Godot_v*_linux.x86_64)"
+          export BB_D15_SCREENSHOTS="$RUNNER_TEMP/evidence"
+          for mode in before after; do
+            dir="$GITHUB_WORKSPACE"
+            args=()
+            if [ "$mode" = before ]; then dir="$RUNNER_TEMP/baseline"; args=(-- --bb-d15-baseline); fi
+            cd "$dir"
+            export XDG_DATA_HOME="$RUNNER_TEMP/settings-$mode"
+            mkdir -p "$XDG_DATA_HOME"
+            dotnet build src/Rts.Godot/Rts.Godot.csproj --nologo
+            "$godot" --headless --path src/Rts.Godot --import > "$RUNNER_TEMP/evidence/import-$mode.log" 2>&1
+            timeout 180 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/OrderVisualSmoke.tscn "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/evidence/$mode.log"
+            grep -E 'BB-D15 (BASELINE|MARKER) SMOKE OK' "$RUNNER_TEMP/evidence/$mode.log"
+            if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL' "$RUNNER_TEMP/evidence/$mode.log"; then exit 1; fi
+            test "$(find "$RUNNER_TEMP/evidence" -name "$mode-*.png" | wc -l)" -eq 12
+            timeout 120 "$godot" --headless --path src/Rts.Godot --audio-driver Dummy --fixed-fps 60 res://Tests/SeedSmoke.tscn -- --map switchyard --difficulty normal --seed 2026 2>&1 | tee "$RUNNER_TEMP/evidence/seed-$mode.log"
+            grep 'BB-D09 SEED OK seed=2026 tick=1000 hash=' "$RUNNER_TEMP/evidence/seed-$mode.log" > "$RUNNER_TEMP/evidence/seed-$mode.hash"
+          done
+          cmp "$RUNNER_TEMP/evidence/seed-before.hash" "$RUNNER_TEMP/evidence/seed-after.hash"
+          sha256sum "$RUNNER_TEMP/evidence/"*.png > "$RUNNER_TEMP/evidence/image-sha256.txt"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: BB-D15-markers-before-after
+          path: ${{ runner.temp }}/evidence
+          retention-days: 7
