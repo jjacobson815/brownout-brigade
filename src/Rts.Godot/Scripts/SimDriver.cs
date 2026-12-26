@@ -104,6 +104,11 @@ public partial class SimDriver : Node3D
     private Label _speedBadge = null!;
     private PanelContainer _speedPanel = null!;
     private Button _menuButton = null!;
+    private Label _matchClock = null!;
+    private int _clockSeconds = -1;
+    private HBoxContainer _orderButtons = null!;
+    private Button _attackMoveButton = null!;
+    private Button _stopButton = null!;
     public MatchSpeed Speed { get; private set; } = MatchSpeed.Normal;
     public int PresentationTick => (int)_presentationTicks;
 
@@ -132,6 +137,43 @@ public partial class SimDriver : Node3D
             MouseFilter = Control.MouseFilterEnum.Ignore };
         _speedPanel.AddChild(_speedBadge);
         layer.AddChild(_speedPanel);
+
+        // The clock stays next to the speed badge and reads simulated time, not
+        // presentation time. Normal speed retains its existing hidden badge.
+        var clockPanel = new PanelContainer
+        {
+            Name = "MatchClockPanel", MouseFilter = Control.MouseFilterEnum.Ignore,
+            AnchorLeft = .5f, AnchorRight = .5f, OffsetLeft = 88, OffsetRight = 190,
+            OffsetTop = 9, OffsetBottom = 38
+        };
+        clockPanel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color("#17232ce8"), BorderColor = new Color("#8aa3ac"),
+            BorderWidthLeft = 1, BorderWidthRight = 1, BorderWidthTop = 1, BorderWidthBottom = 1,
+            ContentMarginLeft = 8, ContentMarginRight = 8, ContentMarginTop = 5, ContentMarginBottom = 5
+        });
+        _matchClock = new Label { Name = "MatchClock", HorizontalAlignment = HorizontalAlignment.Center,
+            MouseFilter = Control.MouseFilterEnum.Ignore, Text = "00:00" };
+        clockPanel.AddChild(_matchClock);
+        layer.AddChild(clockPanel);
+
+        // Independent playfield HUD, not inside the production sidebar. Center
+        // on the playfield (excludes the 240px sidebar); room on either side
+        // remains for Patrol and Guard without changing the production grid.
+        _orderButtons = new HBoxContainer
+        {
+            Name = "UnitOrderButtons", AnchorLeft = .5f, AnchorRight = .5f, AnchorTop = 1, AnchorBottom = 1,
+            OffsetLeft = -270, OffsetRight = 30, OffsetTop = -54, OffsetBottom = -10,
+            Alignment = BoxContainer.AlignmentMode.Center, GrowHorizontal = Control.GrowDirection.Both,
+            MouseFilter = Control.MouseFilterEnum.Ignore, Visible = false
+        };
+        _orderButtons.AddThemeConstantOverride("separation", 6);
+        _attackMoveButton = NewOrderButton("HudAttackMove", "Attack-move (A)", "Choose a destination; hold Shift on the ground click to queue.",
+            Key.A, toggle: true);
+        _stopButton = NewOrderButton("HudStop", "Stop (S)", "Stop selected units. Aircraft return to base.", Key.S, toggle: false);
+        _orderButtons.AddChild(_attackMoveButton);
+        _orderButtons.AddChild(_stopButton);
+        layer.AddChild(_orderButtons);
         _menuButton = new Button
         {
             Name = "HudMenuButton",
@@ -151,6 +193,34 @@ public partial class SimDriver : Node3D
         _menuButton.Pressed += OpenPauseMenu;
         layer.AddChild(_menuButton);
         SetMatchSpeed(MatchSpeedPreferences.Load(), remember: false);
+        RefreshMatchHud(_snapshot.Match.Phase != MatchPhase.Ended &&
+                        _snapshot.GetPlayer(LocalPlayerId)?.IsDefeated != true);
+    }
+
+    private Button NewOrderButton(string name, string text, string tooltip, Key key, bool toggle)
+    {
+        var button = new Button
+        {
+            Name = name, Text = text, TooltipText = tooltip, ToggleMode = toggle,
+            FocusMode = Control.FocusModeEnum.None, CustomMinimumSize = new Vector2(0, 44)
+        };
+        button.AddThemeFontSizeOverride("font_size", 14);
+        button.Pressed += () => GetNode<BoxSelector>("BoxSelector").TryUseOrderAction(key);
+        return button;
+    }
+
+    private void RefreshMatchHud(bool canPause)
+    {
+        if (_matchClock is null) return; // Replay has its own clock and controls.
+        int seconds = _snapshot.CurrentTick / _rules.Sim.TickRateHz;
+        if (seconds != _clockSeconds)
+        {
+            _clockSeconds = seconds;
+            _matchClock.Text = $"{seconds / 60:D2}:{seconds % 60:D2}";
+        }
+        bool show = canPause && _selectedUnitIds.Count > 0;
+        if (_orderButtons.Visible != show) _orderButtons.Visible = show;
+        _attackMoveButton.SetPressedNoSignal(_cursorMode == CursorMode.AttackMove);
     }
 
     public override void _UnhandledInput(InputEvent @event)
@@ -490,6 +560,7 @@ public partial class SimDriver : Node3D
             bool canPause = _snapshot.Match.Phase != MatchPhase.Ended &&
                             _snapshot.GetPlayer(LocalPlayerId)?.IsDefeated != true;
             if (_menuButton.Visible != canPause) _menuButton.Visible = canPause;
+            RefreshMatchHud(canPause);
         }
         SyncVisuals(!advancing || _snapshot.Match.Phase == MatchPhase.Ended ? 1f :
             (float)(_accumulator / _tickIntervalSeconds), (float)matchDelta);

@@ -376,19 +376,32 @@ public partial class BoxSelector : Control
         _sim.SetCursorMode(CursorMode.Select);
     }
 
-    private bool TryHandleHotkey(Key keycode)
+    /// <summary>The HUD buttons and keyboard use one action path. Shift is
+    /// handled by the subsequent playfield click, exactly as with the A key.</summary>
+    public bool TryUseOrderAction(Key keycode)
     {
+        if (_sim.IsWatchingReplay || _sim.IsReturningResult || GetTree().Paused ||
+            _sim.CurrentSnapshot.Match.Phase == MatchPhase.Ended || _sim.SelectedUnitIds.Count == 0)
+            return false;
         switch (keycode)
         {
-            case Key.A when _sim.SelectedUnitIds.Count > 0:
+            case Key.A:
                 _sim.SetCursorMode(CursorMode.AttackMove);
                 return true;
-
-            case Key.S when _sim.SelectedUnitIds.Count > 0:
+            case Key.S:
                 _sim.SubmitCommand(new StopCommand(SimDriver.LocalPlayerId, _sim.SelectedUnitIds.ToArray()));
                 _sim.SetCursorMode(CursorMode.Select);
                 return true;
+            default:
+                return false;
+        }
+    }
 
+    private bool TryHandleHotkey(Key keycode)
+    {
+        if (TryUseOrderAction(keycode)) return true;
+        switch (keycode)
+        {
             case Key.Escape when _isPressed:
                 EndPress();
                 return true;
