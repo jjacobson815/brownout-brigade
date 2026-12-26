@@ -10,6 +10,7 @@ public partial class OrderVisualSmoke : Node
 {
     private int _failures;
     private bool _baseline;
+    private bool _d21Baseline;
     private static readonly BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
     private void Check(bool condition, string label)
     {
@@ -41,7 +42,7 @@ public partial class OrderVisualSmoke : Node
         await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
         var image = GetViewport().GetTexture().GetImage();
         Check(image.GetWidth() == size.X && image.GetHeight() == size.Y, $"actual {tag} {size}");
-        Check(image.SavePng(Path.Combine(dir, $"{(_baseline ? "before" : "after")}-{tag}-{size.X}x{size.Y}.png")) == Error.Ok,
+        Check(image.SavePng(Path.Combine(dir, $"{(_baseline || _d21Baseline ? "before" : "after")}-{tag}-{size.X}x{size.Y}.png")) == Error.Ok,
             $"saved {tag}");
     }
 
@@ -50,6 +51,7 @@ public partial class OrderVisualSmoke : Node
         try
         {
             _baseline = OS.GetCmdlineUserArgs().Contains("--bb-d15-baseline");
+            _d21Baseline = OS.GetCmdlineUserArgs().Contains("--bb-d21-baseline");
             foreach (var size in new[] { new Vector2I(1280, 720), new Vector2I(1920, 1080) })
             {
                 if (DisplayServer.GetName() != "headless") GetWindow().Size = size;
@@ -102,6 +104,25 @@ public partial class OrderVisualSmoke : Node
                 {
                     var counts = new[] { "MoveOrder", "AttackMoveOrder", "AttackOrder" }.Select(n => Marker(visual, n)!.Mesh!.SurfaceGetArrays(0)[(int)Mesh.ArrayType.Vertex].AsVector3Array().Length).ToArray();
                     Check(counts.Distinct().Count() == 3, "all three marks have different geometry, not color alone");
+                    Vector3[] Vertices(string name) => Marker(visual, name)!.Mesh!.SurfaceGetArrays(0)[(int)Mesh.ArrayType.Vertex].AsVector3Array();
+                    var moveVertices = Vertices("MoveOrder");
+                    bool AxisSymmetric(Vector3 v) => moveVertices.Any(w => w.IsEqualApprox(new Vector3(-v.X, v.Y, v.Z))) &&
+                        moveVertices.Any(w => w.IsEqualApprox(new Vector3(v.X, v.Y, -v.Z)));
+                    if (_d21Baseline)
+                    {
+                        Check(moveVertices.Length == 18 && !moveVertices.All(AxisSymmetric), "D21 baseline direction arrow is asymmetric");
+                    }
+                    else
+                    {
+                        Check(moveVertices.Length == 24 && moveVertices.All(AxisSymmetric), "D21 four symmetric strokes aim at center, not a direction");
+                        Check(moveVertices.All(v => new Vector2(v.X, v.Z).Length() >= .25f), "D21 center stays open at commanded spot");
+                    }
+                    foreach (string name in new[] { "AttackMoveOrder", "AttackOrder" })
+                    {
+                        var vertices = Vertices(name);
+                        var bytes = vertices.SelectMany(v => BitConverter.GetBytes(v.X).Concat(BitConverter.GetBytes(v.Y)).Concat(BitConverter.GetBytes(v.Z))).ToArray();
+                        GD.Print($"BB-D21 unchanged geometry {name} vertices={vertices.Length} sha={Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes))}");
+                    }
                     Expire(visual, view);
                     Check(OrdersClear(visual), "order mark expires");
                     sim.SubmitCommand(new MoveUnitsCommand(1, [own.Id], moveTile));
