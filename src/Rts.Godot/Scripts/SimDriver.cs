@@ -766,9 +766,12 @@ public partial class SimDriver : Node3D
 
     private static string DescribeBuildingStatus(BuildingSnapshot b)
     {
-        if (b.OwnerId != LocalPlayerId) return string.Empty;
+        if (b.OwnerId != LocalPlayerId || b.IsRemembered) return string.Empty;
+        // The snapshot's IsWeaponOnline is the actual TurretSystem decision, not a color or HP heuristic.
+        // Preserve the existing offline sign even while an owner is repairing the defense.
+        if (b.IsArmed && !b.IsWeaponOnline)
+            return b.IsRepairing ? (b.IsRepairPausedNoCredits ? "NO POWER · REPAIR: NO $" : "NO POWER · REPAIRING") : "NO POWER";
         if (b.IsRepairing) return b.IsRepairPausedNoCredits ? "REPAIR: NO $" : "REPAIRING";
-        if (b.IsArmed && !b.IsWeaponOnline) return "NO POWER";
         return b.IsPrimary ? "PRIMARY" : string.Empty;
     }
 
@@ -1058,6 +1061,7 @@ public partial class SimDriver : Node3D
 
         var statusLabel = new Label3D
         {
+            Name = "BuildingStatus",
             Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
             NoDepthTest = true,
             FontSize = 48,
