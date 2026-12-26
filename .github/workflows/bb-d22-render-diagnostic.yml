@@ -1,0 +1,84 @@
+name: BB-D22 exact rendered lifecycle diagnostic (never merge)
+on:
+  push:
+    branches: [dot/bb-d22-render-diagnostic]
+permissions:
+  contents: read
+env:
+  GODOT_VERSION: 4.7.2
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+jobs:
+  lifecycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - name: Cache Godot
+        id: godot-cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/godot
+            ~/.local/share/godot/export_templates
+          key: godot-mono-${{ env.GODOT_VERSION }}-x86_64
+      - name: Download and verify Godot
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          base="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable"
+          editor="Godot_v${GODOT_VERSION}-stable_mono_linux_x86_64.zip"
+          templates="Godot_v${GODOT_VERSION}-stable_mono_export_templates.tpz"
+          work="$(mktemp -d)"
+          cd "$work"
+          for file in "$editor" "$templates" SHA512-SUMS.txt; do
+            curl -fsSL --retry 3 -O "$base/$file"
+          done
+          grep -F -e "$editor" -e "$templates" SHA512-SUMS.txt | sha512sum --check --strict
+          mkdir -p ~/godot
+          unzip -q "$editor" -d ~/godot
+          target=~/.local/share/godot/export_templates/${GODOT_VERSION}.stable.mono
+          mkdir -p "$target"
+          unzip -q "$templates"
+          mv templates/version.txt templates/windows_*_x86_64* templates/linux_*.x86_64 "$target"/
+      - name: Compare baseline and exact candidate with 50 real rendered scene cycles
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "ee840adfa3ab290e5cf12afaa2f3cab3dbb5691a"
+          git diff --name-only HEAD^ HEAD | grep -Fx ".github/workflows/bb-d22-render-diagnostic.yml"
+          test "$(git diff --name-only HEAD^ HEAD | wc -l)" -eq 1
+          godot="$(ls ~/godot/*/Godot_v*_linux.x86_64)"
+          mkdir -p "$RUNNER_TEMP/evidence"
+          evidence="$RUNNER_TEMP/evidence"
+          git worktree add --detach "$RUNNER_TEMP/baseline" 37b88a14f79c6eefe8e175ccbd857a0edd418725
+          cp src/Rts.Godot/Tests/MatchSceneLifecycleSmoke.* "$RUNNER_TEMP/baseline/src/Rts.Godot/Tests/"
+          for side in before after; do
+            if [ "$side" = before ]; then cd "$RUNNER_TEMP/baseline"; else cd "$GITHUB_WORKSPACE"; fi
+            git rev-parse HEAD > "$evidence/$side.sha"
+            dotnet build BrownoutBrigade.sln -c Release > "$evidence/build-$side.log" 2>&1
+            "$godot" --headless --path src/Rts.Godot --import > "$evidence/import-$side.log" 2>&1
+            set +e
+            XDG_DATA_HOME="$RUNNER_TEMP/d22-$side-settings" timeout 240 xvfb-run -a -s "-screen 0 1280x720x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/MatchSceneLifecycleSmoke.tscn 2>&1 | tee "$evidence/$side.log"
+            codes=("${PIPESTATUS[@]}")
+            set -e
+            result=PASS
+            if [ "${codes[0]}" -ne 0 ] || [ "${codes[1]}" -ne 0 ] || ! grep -Fq "BB-D22 LIFECYCLE SMOKE OK cycles=50 distinct-ground-meshes=50" "$evidence/$side.log" || grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL' "$evidence/$side.log"; then result=FAIL; fi
+            printf '%s result=%s exit=%s cycles=%s\n' "$side" "$result" "${codes[0]}" "$(grep -c '^BB-D22 cycle=' "$evidence/$side.log" || true)" | tee "$evidence/$side.result"
+            if [ "$side" = after ] && [ "$result" != PASS ]; then exit 1; fi
+            timeout 120 "$godot" --headless --path src/Rts.Godot --audio-driver Dummy --fixed-fps 60 res://Tests/SeedSmoke.tscn -- --map switchyard --difficulty normal --seed 2026 2>&1 | tee "$evidence/seed-$side.log"
+            grep -F "BB-D09 SEED OK seed=2026 tick=1000 hash=" "$evidence/seed-$side.log" > "$evidence/seed-$side.hash"
+            if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL' "$evidence/seed-$side.log"; then exit 1; fi
+          done
+          cmp "$evidence/seed-before.hash" "$evidence/seed-after.hash"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: BB-D22-match-lifecycle-proof
+          path: ${{ runner.temp }}/evidence/
+          if-no-files-found: error
+          retention-days: 7
