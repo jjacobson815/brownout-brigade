@@ -155,9 +155,10 @@ public partial class CombatEffectsSmoke : Node
 
             var pause = sim.GetNode<PauseOverlay>("PauseOverlay");
             pause.Open();
+            ((Button)pause.FindChild("Settings", true, false)!).EmitSignal(Button.SignalName.Pressed);
             var toggle = (CheckButton)pause.FindChild("ReducedEffects", true, false)!;
             await Frames();
-            if (DisplayServer.GetName() != "headless") Check(toggle.GetGlobalRect().End.Y <= size.Y, "reduced effects control fits pause");
+            if (DisplayServer.GetName() != "headless") Check(toggle.GetGlobalRect().End.Y <= size.Y, "reduced effects control fits Settings");
             toggle.ButtonPressed = true;
             Check(sim.GetType().GetProperty("ReducedEffects")!.GetValue(sim) is true &&
                 Count(tracks) == 0 && Count(dust) == 0 && Lights(f).Cast<object>().All(x => !Light(x).Visible),

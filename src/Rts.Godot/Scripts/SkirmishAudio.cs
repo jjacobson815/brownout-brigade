@@ -27,13 +27,7 @@ public partial class SkirmishAudio : Node
 
     public override void _Ready()
     {
-        var settings = new ConfigFile();
-        if (settings.Load(SettingsPath) == Error.Ok)
-        {
-            float saved = (float)settings.GetValue(Section, "volume", Volume).AsDouble();
-            Volume = float.IsFinite(saved) ? Mathf.Clamp(saved, 0f, 1f) : 0.65f;
-            Muted = settings.GetValue(Section, "muted", false).AsBool();
-        }
+        (Volume, Muted) = ReadSettings();
 
         for (int i = 0; i < Names.Length; i++)
             _streams[i] = GD.Load<AudioStream>($"res://Assets/Sounds/{Names[i]}.wav") ??
@@ -93,7 +87,7 @@ public partial class SkirmishAudio : Node
         if (!float.IsFinite(volume)) return;
         Volume = Mathf.Clamp(volume, 0f, 1f);
         ApplyVolume();
-        SaveSettings();
+        SaveSettings(Volume, Muted);
     }
 
     public void SetMuted(bool muted)
@@ -101,7 +95,7 @@ public partial class SkirmishAudio : Node
         Muted = muted;
         if (muted) StopAll();
         ApplyVolume();
-        SaveSettings();
+        SaveSettings(Volume, Muted);
     }
 
     private void StopAll()
@@ -118,12 +112,21 @@ public partial class SkirmishAudio : Node
             if (voice is not null) voice.VolumeDb = gain > 0 ? Mathf.LinearToDb(gain) : -80f;
     }
 
-    private void SaveSettings()
+    public static (float Volume, bool Muted) ReadSettings()
     {
-        var settings = new ConfigFile();
-        settings.Load(SettingsPath); // Preserve the display settings in the same file.
-        settings.SetValue(Section, "volume", Volume);
-        settings.SetValue(Section, "muted", Muted);
+        using var settings = new ConfigFile();
+        if (settings.Load(SettingsPath) != Error.Ok) return (.65f, false);
+        float saved = (float)settings.GetValue(Section, "volume", .65f).AsDouble();
+        return (float.IsFinite(saved) ? Mathf.Clamp(saved, 0f, 1f) : .65f,
+            settings.GetValue(Section, "muted", false).AsBool());
+    }
+
+    public static void SaveSettings(float volume, bool muted)
+    {
+        using var settings = new ConfigFile();
+        settings.Load(SettingsPath); // Preserve the display and interface settings.
+        settings.SetValue(Section, "volume", volume);
+        settings.SetValue(Section, "muted", muted);
         Error error = settings.Save(SettingsPath);
         if (error != Error.Ok) GD.PushWarning($"Could not save audio settings: {error}");
     }

@@ -21,6 +21,7 @@ public partial class StartScreen : Control
     private Button _startMission = null!;
     private bool _starting;
     private RulesDatabase _rules = null!;
+    private SettingsPage _settings = null!;
     private ControlsPage _controls = null!;
     private FieldGuidePage _fieldGuide = null!;
     private MissionBriefingOverlay _briefing = null!;
@@ -113,11 +114,11 @@ public partial class StartScreen : Control
         controls.Pressed += () => _controls.Open(controls, _mainPanel);
         var fieldGuide = new Button { Name = "FieldGuide", Text = "Field Guide", SizeFlagsHorizontal = SizeFlags.ExpandFill };
         fieldGuide.Pressed += () => _fieldGuide.Open(fieldGuide, _mainPanel);
-        var hints = new CheckButton { Name = "Hints", Text = "Hints", ButtonPressed = HintPreferences.Load() };
-        hints.Toggled += HintPreferences.Save;
+        var settings = new Button { Name = "Settings", Text = "Settings", SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        settings.Pressed += () => _settings.Open(settings, _mainPanel);
         help.AddChild(controls);
         help.AddChild(fieldGuide);
-        help.AddChild(hints);
+        help.AddChild(settings);
         options.AddChild(help);
 
         var details = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
@@ -167,6 +168,8 @@ public partial class StartScreen : Control
         _start.FocusNeighborBottom = quit.GetPath();
         quit.FocusNeighborTop = _start.GetPath();
 
+        _settings = new SettingsPage();
+        AddChild(_settings);
         _controls = new ControlsPage();
         AddChild(_controls);
         _fieldGuide = new FieldGuidePage(_rules);
@@ -208,6 +211,11 @@ public partial class StartScreen : Control
         {
             GetViewport().SetInputAsHandled();
             _briefing.Close();
+        }
+        else if (_settings is { Visible: true })
+        {
+            GetViewport().SetInputAsHandled();
+            _settings.Close();
         }
         else if (_fieldGuide is { Visible: true })
         {
