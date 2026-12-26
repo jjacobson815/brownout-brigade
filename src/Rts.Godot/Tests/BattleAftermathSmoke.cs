@@ -180,8 +180,15 @@ public partial class BattleAftermathSmoke : Node
                 }
                 foreach (var (name, limit) in new[] { ("Scorch", 240), ("Pocks", 400), ("Smoke", 1400), ("Fire", 1400), ("Chunks", 500) })
                     CheckParticleFifo(Layer(effects, name), limit);
+                // Retain a reference deliberately: a scene-owned fog texture must be released at scene teardown,
+                // rather than waiting for a non-deterministic managed finalizer at renderer shutdown.
+                var textureField = typeof(FogOverlay).GetField("_texture", Private)!;
+                var texture = (ImageTexture)textureField.GetValue(sim.GetNode<FogOverlay>("FogOverlay"))!;
                 sim.QueueFree();
                 await Frames();
+                if (!_baseline)
+                    Check(!GodotObject.IsInstanceValid(texture), "scene teardown explicitly releases owned fog texture");
+                else texture.Dispose(); // diagnostic fixture cleanup only on the pre-fix comparison
             }
             if (_failures != 0) throw new InvalidOperationException($"{_failures} aftermath checks failed");
             GD.Print($"BB-D16 {(_baseline ? "BASELINE" : "AFTERMATH")} SMOKE OK");
