@@ -97,6 +97,13 @@ jobs:
           mkdir -p "$BB_D11_SCREENSHOTS" "$RUNNER_TEMP/bb-d11-menu-settings"
           XDG_DATA_HOME="$RUNNER_TEMP/bb-d11-menu-settings" timeout 180 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/SkirmishMenuSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/menu-smoke.log"
           grep -F "BB-D04 SMOKE OK" "$RUNNER_TEMP/menu-smoke.log"
+          export BB_D18_SCREENSHOTS="$RUNNER_TEMP/bb-d18-screenshots"
+          mkdir -p "$BB_D18_SCREENSHOTS"
+          XDG_DATA_HOME="$RUNNER_TEMP/bb-d18-settings" timeout 150 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/SidebarExplanationSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/sidebar-explanation-smoke.log"
+          grep -F "BB-D18 SIDEBAR EXPLANATION SMOKE OK" "$RUNNER_TEMP/sidebar-explanation-smoke.log"
+          if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL' "$RUNNER_TEMP/sidebar-explanation-smoke.log"; then exit 1; fi
+          test "$(find "$BB_D18_SCREENSHOTS" -name '*.png' | wc -l)" -eq 8
+          (cd "$BB_D18_SCREENSHOTS" && sha256sum *.png > image-sha256.txt)
           XDG_DATA_HOME="$RUNNER_TEMP/bb-d22-lifecycle-settings" timeout 180 "$godot" --headless --path src/Rts.Godot --audio-driver Dummy --fixed-fps 60 res://Tests/MatchSceneLifecycleSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/match-lifecycle-smoke.log"
           grep -F "BB-D22 LIFECYCLE SMOKE OK cycles=50 distinct-ground-meshes=50" "$RUNNER_TEMP/match-lifecycle-smoke.log"
           if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL' "$RUNNER_TEMP/match-lifecycle-smoke.log"; then exit 1; fi
@@ -156,6 +163,15 @@ jobs:
             if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/seed-hints-$state.log"; then exit 1; fi
             cmp "$RUNNER_TEMP/seed-1.hash" "$RUNNER_TEMP/seed-hints-$state.hash"
           done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: BB-D18-sidebar-explanations
+          path: |
+            ${{ runner.temp }}/bb-d18-screenshots
+            ${{ runner.temp }}/sidebar-explanation-smoke.log
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@v7
         if: always()
         with:

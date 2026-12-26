@@ -38,14 +38,110 @@ public partial class SidebarUI : PanelContainer
     private Label _hintLabel = null!;
     private Label _tutorialLabel = null!;
 
-    private readonly List<TileSlot> _slots = new();
+    private readonly Dictionary<string, TileSlot> _slotById = new();
     private string _lastCatalogKey = string.Empty;
+    private sealed record ExplanationTarget(Control Focus, Button Button, Func<string> Text);
+    private ExplanationTarget? _hoveredExplanation;
+    private ExplanationTarget? _focusedExplanation;
+    private PanelContainer _explanation = null!;
+    private Label _explanationText = null!;
+
+    private void BuildExplanationPanel()
+    {
+        _explanation = new PanelContainer { Name = "SidebarExplanation", TopLevel = true,
+            ZIndex = 20, MouseFilter = MouseFilterEnum.Ignore, Visible = false };
+        _explanation.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color("#17232cee"), BorderColor = new Color("#829fa2"),
+            BorderWidthLeft = 1, BorderWidthRight = 1, BorderWidthTop = 1, BorderWidthBottom = 1,
+            ContentMarginLeft = 10, ContentMarginRight = 10, ContentMarginTop = 8, ContentMarginBottom = 8
+        });
+        _explanationText = new Label { Name = "SidebarExplanationText", AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            CustomMinimumSize = new Vector2(282, 0), MouseFilter = MouseFilterEnum.Ignore };
+        _explanationText.AddThemeFontSizeOverride("font_size", 14);
+        _explanation.AddChild(_explanationText);
+        AddChild(_explanation);
+    }
+
+    // A plain focus target has no Button default Space action; arrows and Space remain camera controls.
+    // Enter deliberately invokes the same action as a mouse click without a second simulation command.
+    private Control Explain(Button button, Func<string> text, Action activate)
+    {
+        var focus = new PanelContainer { Name = "Focus_" + button.Text.Split('\n')[0].Replace(" ", "_"),
+            FocusMode = FocusModeEnum.All, SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            MouseFilter = MouseFilterEnum.Pass };
+        focus.AddThemeStyleboxOverride("panel", new StyleBoxEmpty());
+        focus.AddChild(button);
+        var target = new ExplanationTarget(focus, button, text);
+        var border = new Panel { Visible = false, MouseFilter = MouseFilterEnum.Ignore };
+        border.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        border.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = Colors.Transparent, BorderColor = new Color("#a9e2ff"),
+            BorderWidthLeft = 2, BorderWidthRight = 2, BorderWidthTop = 2, BorderWidthBottom = 2
+        });
+        button.AddChild(border);
+        button.MouseEntered += () => _hoveredExplanation = target;
+        button.GuiInput += e => { if (e is InputEventMouseMotion) _hoveredExplanation = target; };
+        button.MouseExited += () => { if (_hoveredExplanation == target) _hoveredExplanation = null; };
+        focus.FocusEntered += () => { _hoveredExplanation = null; _focusedExplanation = target; border.Visible = true; };
+        focus.FocusExited += () => { if (_focusedExplanation == target) _focusedExplanation = null; border.Visible = false; };
+        focus.GuiInput += e =>
+        {
+            if (e is InputEventKey { Pressed: true, Echo: false, Keycode: Key.Enter or Key.KpEnter })
+            {
+                focus.AcceptEvent();
+                activate();
+            }
+            else if (e is InputEventKey { Keycode: Key.Up or Key.Down or Key.Left or Key.Right })
+            {
+                // Camera pan polls the physical arrow state each frame. Keep it from moving keyboard focus.
+                focus.AcceptEvent();
+            }
+        };
+        return focus;
+    }
+
+    private void RefreshExplanation()
+    {
+        var target = _hoveredExplanation ?? _focusedExplanation;
+        if (target is null || !IsInstanceValid(target.Button) || !target.Button.IsVisibleInTree() ||
+            target.Button.IsQueuedForDeletion())
+        {
+            _explanation.Visible = false;
+            return;
+        }
+        string text = target.Text();
+        if (_explanationText.Text != text)
+        {
+            _explanationText.Text = text;
+            _explanation.ResetSize();
+        }
+        _explanation.Visible = true;
+        var viewport = GetViewport().GetVisibleRect();
+        var min = _explanation.GetCombinedMinimumSize();
+        _explanation.Size = min;
+        var anchor = target.Button.GetGlobalRect();
+        _explanation.GlobalPosition = new Vector2(
+            Mathf.Max(viewport.Position.X + 4, GlobalPosition.X - min.X - 8),
+            Mathf.Clamp(anchor.GetCenter().Y - min.Y / 2, viewport.Position.Y + 4, Mathf.Max(viewport.Position.Y + 4, viewport.End.Y - min.Y - 4)));
+    }
+
+    private string ExplainCard(string defId, string description)
+    {
+        var view = _sim.CurrentSnapshot;
+        var player = view.GetPlayer(SimDriver.LocalPlayerId);
+        var item = player?.AvailableBuildings.Concat(player.AvailableUnits).FirstOrDefault(i => i.DefId == defId);
+        return item is null || player is null ? description + "\nUnavailable"
+            : description + "\n" + SidebarCardInfo.State(_sim.Rules, view, player, item);
+    }
 
     public override void _Ready()
     {
         _sim = GetTree().Root.GetNode<SimDriver>("Main");
         _display = _sim.GetNode<DisplaySettings>("DisplaySettings");
         BuildLayout();
+        BuildExplanationPanel();
     }
 
     private void BuildLayout()
@@ -137,7 +233,7 @@ public partial class SidebarUI : PanelContainer
         {
             var tabBtn = CreateRowButton(tab.ToString(), toggle: true);
             tabBtn.Pressed += () => SwitchTab(tab);
-            tabGrid.AddChild(tabBtn);
+            tabGrid.AddChild(Explain(tabBtn, () => $"{tab}\n{(_activeTab == tab ? "Current production category." : "Show this production category.")}", () => SwitchTab(tab)));
             _tabButtons[tab] = tabBtn;
         }
         SwitchTab(_activeTab);
@@ -148,19 +244,25 @@ public partial class SidebarUI : PanelContainer
 
         _repairBtn = CreateRowButton("Repair", toggle: true);
         _repairBtn.Pressed += () => ToggleCursorMode(CursorMode.Repair);
-        toolRow.AddChild(_repairBtn);
+        toolRow.AddChild(Explain(_repairBtn, () => $"Repair\nRestore your buildings. Full repair costs {_sim.Rules.Base.RepairCostPct}% of construction price.\n{(_sim.CursorMode == CursorMode.Repair ? "Active — select to stop." : "Select to repair.")}", () => ToggleCursorMode(CursorMode.Repair)));
 
         _sellBtn = CreateRowButton("Sell", toggle: true);
         _sellBtn.Pressed += () => ToggleCursorMode(CursorMode.Sell);
-        toolRow.AddChild(_sellBtn);
+        toolRow.AddChild(Explain(_sellBtn, () => $"Sell\nSell your buildings for {_sim.Rules.Base.SellRefundPct}% of construction price.\n{(_sim.CursorMode == CursorMode.Sell ? "Active — select to stop." : "Select to sell.")}", () => ToggleCursorMode(CursorMode.Sell)));
 
         _primaryBtn = CreateRowButton("Primary", toggle: false);
         _primaryBtn.Pressed += SetSelectedBuildingPrimary;
-        toolRow.AddChild(_primaryBtn);
+        toolRow.AddChild(Explain(_primaryBtn, () => _sim.SelectedBuilding switch
+        {
+            { IsProducer: true, IsPrimary: false } => "Primary\nSet the selected producer as primary.",
+            { IsProducer: true, IsPrimary: true } => "Primary\nSelected building is already primary.",
+            _ => "Primary\nSelect one of your production buildings."
+        }, SetSelectedBuildingPrimary));
 
         var scroll = new ScrollContainer
         {
             HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+            FollowFocus = true,
             SizeFlagsVertical = SizeFlags.ExpandFill,
             SizeFlagsHorizontal = SizeFlags.ExpandFill
         };
@@ -196,7 +298,7 @@ public partial class SidebarUI : PanelContainer
         _fullScreenBtn = CreateRowButton("Full Screen (F11)", toggle: true);
         _fullScreenBtn.SizeFlagsVertical = SizeFlags.ShrinkEnd;
         _fullScreenBtn.Toggled += _display.SetFullScreen;
-        mainCol.AddChild(_fullScreenBtn);
+        mainCol.AddChild(Explain(_fullScreenBtn, () => "Full Screen\nToggle display mode (F11).\n" + (_display.IsFullScreen ? "Currently full screen." : "Currently windowed."), () => _display.SetFullScreen(!_display.IsFullScreen)));
     }
 
     private void SwitchTab(ProductionTab tab)
@@ -228,7 +330,7 @@ public partial class SidebarUI : PanelContainer
 
     private void SetSelectedBuildingPrimary()
     {
-        if (_sim.SelectedBuilding is { IsProducer: true } building)
+        if (_sim.SelectedBuilding is { IsProducer: true, IsPrimary: false } building)
         {
             _sim.SubmitCommand(new SetPrimaryBuildingCommand(SimDriver.LocalPlayerId, building.Id));
         }
@@ -344,18 +446,33 @@ public partial class SidebarUI : PanelContainer
             .Where(i => i.Tab == _activeTab)
             .ToArray();
 
-        string catalogKey = $"{_activeTab}:{string.Join(",", items.Where(i => i.IsUnlocked).Select(i => i.DefId))}";
+        string catalogKey = $"{_activeTab}:{string.Join(",", items.Select(i => i.DefId))}";
         if (catalogKey != _lastCatalogKey)
         {
-            RebuildBuildGrid(items);
+            RebuildBuildGrid(items.OrderByDescending(i => i.IsUnlocked).ToArray());
             _lastCatalogKey = catalogKey;
         }
 
+        // Keep all pre-existing unlocked cards first in the same catalog order; locked cards follow.
+        // Moving wrappers on unlock preserves the actual focus target instead of rebuilding it.
+        int index = 0;
+        for (int pass = 0; pass < 2; pass++)
+        {
+            foreach (var item in items)
+            {
+                if (item.IsUnlocked != (pass == 0)) continue;
+                var control = _slotById[item.DefId].Button.GetParent();
+                if (control.GetIndex() != index) _grid.MoveChild(control, index);
+                index++;
+            }
+        }
         ProductionQueueSnapshot queue = GetQueue(player, _activeTab);
 
-        foreach (var slot in _slots)
+        foreach (var item in items)
         {
+            var slot = _slotById[item.DefId];
             slot.HintHighlight.Visible = _sim.HintBuildingCard == slot.DefId;
+            slot.Button.SelfModulate = item.IsUnlocked ? Colors.White : new Color(.58f, .62f, .65f);
             bool isActive = queue.ActiveDefId == slot.DefId;
             int queuedCount = queue.QueuedDefIds.Count(id => id == slot.DefId);
 
@@ -393,9 +510,11 @@ public partial class SidebarUI : PanelContainer
             else
             {
                 slot.Progress.Visible = false;
-                slot.StatusLabel.Text = string.Empty;
+                slot.StatusLabel.Text = item.IsUnlocked ? string.Empty : "LOCKED";
+                slot.StatusLabel.Modulate = item.IsUnlocked ? Colors.White : new Color(1f, .8f, .5f);
             }
         }
+        RefreshExplanation();
     }
 
     private void UpdatePowerBar(PlayerSnapshot player)
@@ -430,14 +549,15 @@ public partial class SidebarUI : PanelContainer
     {
         foreach (Node child in _grid.GetChildren())
         {
+            _grid.RemoveChild(child);
             child.QueueFree();
         }
-        _slots.Clear();
+        _slotById.Clear();
+        if (_hoveredExplanation is { } hovered && hovered.Focus.IsQueuedForDeletion()) _hoveredExplanation = null;
+        if (_focusedExplanation is { } focused && focused.Focus.IsQueuedForDeletion()) _focusedExplanation = null;
 
         foreach (var item in items)
         {
-            if (!item.IsUnlocked) continue;
-
             var btn = new Button
             {
                 CustomMinimumSize = new Vector2(80, 124),
@@ -502,15 +622,17 @@ public partial class SidebarUI : PanelContainer
             string defId = item.DefId;
             btn.GuiInput += (@event) => OnTileGuiInput(@event, defId);
 
-            _grid.AddChild(btn);
-            _slots.Add(new TileSlot
+            string description = SidebarCardInfo.Description(_sim.Rules, item);
+            _grid.AddChild(Explain(btn, () => ExplainCard(defId, description), () => ActivateTile(defId, MouseButton.Left)));
+            var slot = new TileSlot
             {
                 Button = btn,
                 Progress = progress,
                 StatusLabel = statusLabel,
                 HintHighlight = highlight,
                 DefId = defId
-            });
+            };
+            _slotById.Add(defId, slot);
         }
     }
 
@@ -521,11 +643,18 @@ public partial class SidebarUI : PanelContainer
             return;
         }
 
+        ActivateTile(defId, mb.ButtonIndex);
+    }
+
+    private void ActivateTile(string defId, MouseButton button)
+    {
         var player = _sim.CurrentSnapshot.GetPlayer(SimDriver.LocalPlayerId);
         if (player is null) return;
 
-        if (mb.ButtonIndex == MouseButton.Left)
+        if (button == MouseButton.Left)
         {
+            var item = player.AvailableBuildings.Concat(player.AvailableUnits).FirstOrDefault(i => i.DefId == defId);
+            if (item is not { IsUnlocked: true }) return;
             ProductionQueueSnapshot queue = GetQueue(player, _activeTab);
             if (_activeTab is ProductionTab.Buildings or ProductionTab.Defenses &&
                 queue.IsReady &&
@@ -537,7 +666,7 @@ public partial class SidebarUI : PanelContainer
 
             _sim.SubmitCommand(new QueueBuildCommand(SimDriver.LocalPlayerId, defId));
         }
-        else if (mb.ButtonIndex == MouseButton.Right)
+        else if (button == MouseButton.Right)
         {
             if (_sim.PlacingBuildingDefId == defId)
             {
