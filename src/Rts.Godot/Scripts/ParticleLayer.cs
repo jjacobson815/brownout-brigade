@@ -86,10 +86,10 @@ public partial class ParticleLayer : MultiMeshInstance3D
         _particles[_count++] = particle;
     }
 
-    public void Advance(float delta, Basis cameraBasis)
+    public void Advance(float delta, Basis cameraBasis, Func<Vector3, bool>? canShow = null)
     {
         // Compacting in order keeps the draw order stable, so overlapping smoke does not flicker.
-        int alive = 0;
+        int alive = 0, shown = 0;
         for (int i = 0; i < _count; i++)
         {
             Particle p = _particles[i];
@@ -113,13 +113,15 @@ public partial class ParticleLayer : MultiMeshInstance3D
             }
 
             _particles[alive] = p;
-            Write(alive, p, cameraBasis);
+            // Age and retain hidden particles, but compact only currently visible origins into the draw buffer.
+            // This preserves FIFO eviction and prevents hidden effects from casting shadows or drawing over fog.
+            if (canShow is null || canShow(p.Position)) Write(shown++, p, cameraBasis);
             alive++;
         }
 
         _count = alive;
-        Multimesh.VisibleInstanceCount = alive;
-        if (alive > 0)
+        Multimesh.VisibleInstanceCount = shown;
+        if (shown > 0)
         {
             Multimesh.Buffer = _buffer;
         }

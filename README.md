@@ -160,6 +160,14 @@ On **Proving Ground**, you start with an airfield, two armed **Vulture Bombers**
 3. The main enemy base in the far south-east corner is covered by two **Flak Turrets** and two **Rocket Infantry**. Two bombers can hit it, but will hardly make it home. Knock out the flak or its power plants with tanks first, or send more jets.
 4. To build more jets, you need a **Power Plant**, an **Ore Refinery**, and a free airfield pad (4 per **Airfield**). They are in the **Aircraft** tab. The **Flak Turret** is in the **Defenses** tab and needs a **Barracks**.
 
+### Battle aftermath
+
+Wrecks and ruins sink and fade near the end of their cosmetic lifetime. Damaged buildings emit smoke below
+half health; scorch marks decay. Vehicle wrecks (48), building remains (24), and bodies (48) have fixed caps,
+with the oldest removed first. Existing particle pools keep their own caps (scorch 240, pocks 400, smoke/fire
+1,400 each, chunks 500). Persistent remains and aftermath particles are shown only at currently visible
+locations from the local player's snapshot; they never affect the simulation.
+
 ### Sound effects
 
 The pause menu's Sound volume slider and Mute switch are remembered in the local
