@@ -301,6 +301,7 @@ public partial class SimDriver : Node3D
         AddChild(new MatchOverlay { Name = "MatchOverlay" });
         CreateSpeedBadge();
         AddChild(new PauseOverlay { Name = "PauseOverlay" });
+        TextSizePreferences.ApplyTree(this);
         SyncVisuals(1f, 1f);
 
         if (GetNodeOrNull<OrthoCamera>("Camera3D") is { } cam)

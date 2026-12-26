@@ -47,7 +47,9 @@ public partial class SidebarUI : PanelContainer
     private Button _primaryBtn = null!;
     private Button _fullScreenBtn = null!;
     private DisplaySettings _display = null!;
-    private GridContainer _grid = null!;
+    private GridContainer _grid = null!, _tabGrid = null!, _toolGrid = null!;
+    private ScrollContainer _mainScroll = null!, _cardScroll = null!;
+    private Control _powerWarningSlot = null!, _mapLabelSlot = null!;
     private Label _hintLabel = null!;
     private Label _tutorialLabel = null!;
 
@@ -74,7 +76,7 @@ public partial class SidebarUI : PanelContainer
         });
         _explanationText = new Label { Name = "SidebarExplanationText", AutowrapMode = TextServer.AutowrapMode.WordSmart,
             CustomMinimumSize = new Vector2(282, 0), MouseFilter = MouseFilterEnum.Ignore };
-        _explanationText.AddThemeFontSizeOverride("font_size", 14);
+        _explanationText.AddThemeFontSizeOverride("font_size", 15);
         _explanation.AddChild(_explanationText);
         AddChild(_explanation);
     }
@@ -206,7 +208,7 @@ public partial class SidebarUI : PanelContainer
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             HorizontalAlignment = HorizontalAlignment.Center
         };
-        _powerLabel.AddThemeFontSizeOverride("font_size", 11);
+        _powerLabel.AddThemeFontSizeOverride("font_size", 12);
         powerCol.AddChild(_powerLabel);
 
         // Main right column: Credits + Tabs + 2-column Build Grid
@@ -216,7 +218,11 @@ public partial class SidebarUI : PanelContainer
             SizeFlagsVertical = SizeFlags.ExpandFill
         };
         mainCol.AddThemeConstantOverride("separation", 6);
-        rootHBox.AddChild(mainCol);
+        _mainScroll = new ScrollContainer { Name = "SidebarScroll", SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill, HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+            VerticalScrollMode = ScrollContainer.ScrollMode.Disabled, FollowFocus = true };
+        rootHBox.AddChild(_mainScroll);
+        _mainScroll.AddChild(mainCol);
 
         _creditsLabel = new Label
         {
@@ -228,30 +234,36 @@ public partial class SidebarUI : PanelContainer
 
         // A short local-only explanation beside the power strip. Never depends on color.
         // Reserve three lines even when powered: a sale/destruction must not move a card under the mouse.
-        var powerWarningSlot = new Control { Name = "PowerWarningSlot", CustomMinimumSize = new Vector2(0, 54),
+        _powerWarningSlot = new Control { Name = "PowerWarningSlot", CustomMinimumSize = new Vector2(0, 54),
             SizeFlagsHorizontal = SizeFlags.ExpandFill, MouseFilter = MouseFilterEnum.Ignore };
-        mainCol.AddChild(powerWarningSlot);
+        mainCol.AddChild(_powerWarningSlot);
         _powerWarning = new Label { Name = "PowerWarning", Visible = false,
             AutowrapMode = TextServer.AutowrapMode.WordSmart, HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center, MouseFilter = MouseFilterEnum.Ignore };
         _powerWarning.AddThemeFontSizeOverride("font_size", 12);
         _powerWarning.AddThemeColorOverride("font_color", new Color("#ffe5a3"));
-        powerWarningSlot.AddChild(_powerWarning);
+        _powerWarningSlot.AddChild(_powerWarning);
         _powerWarning.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
 
 
-        _mapLabel = new Label { Name = "AttackAlertLabel", Text = "MINIMAP · click / drag",
-            HorizontalAlignment = HorizontalAlignment.Center, TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis };
-        _mapLabel.AddThemeFontSizeOverride("font_size", 11);
-        mainCol.AddChild(_mapLabel);
+        // Reserve alert text height within each size, so a long alert does not move card hitboxes.
+        _mapLabelSlot = new Control { Name = "AttackAlertSlot", CustomMinimumSize = new Vector2(0, 32),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill, MouseFilter = MouseFilterEnum.Ignore };
+        mainCol.AddChild(_mapLabelSlot);
+        _mapLabel = new Label { Name = "AttackAlertLabel", Text = "MINIMAP · click / drag", TooltipText = "Minimap: click or drag.",
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart, MouseFilter = MouseFilterEnum.Pass };
+        _mapLabel.AddThemeFontSizeOverride("font_size", 12);
+        _mapLabelSlot.AddChild(_mapLabel);
+        _mapLabel.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         _minimap = new Minimap { Name = "Minimap" };
         _minimap.Initialize(_sim.GetNode<OrthoCamera>("Camera3D"));
         mainCol.AddChild(_minimap);
 
-        var tabGrid = new GridContainer { Columns = 3 };
-        tabGrid.AddThemeConstantOverride("h_separation", 4);
-        tabGrid.AddThemeConstantOverride("v_separation", 4);
-        mainCol.AddChild(tabGrid);
+        _tabGrid = new GridContainer { Name = "ProductionTabs", Columns = 3 };
+        _tabGrid.AddThemeConstantOverride("h_separation", 4);
+        _tabGrid.AddThemeConstantOverride("v_separation", 4);
+        mainCol.AddChild(_tabGrid);
 
         foreach (var tab in TabOrder)
         {
@@ -259,7 +271,7 @@ public partial class SidebarUI : PanelContainer
             // A stable second text line, even at zero state, keeps neighbouring cards in position.
             tabBtn.CustomMinimumSize = new Vector2(0, 38);
             tabBtn.Pressed += () => SwitchTab(tab);
-            tabGrid.AddChild(Explain(tabBtn, () => TabExplanation(tab), () => SwitchTab(tab)));
+            _tabGrid.AddChild(Explain(tabBtn, () => TabExplanation(tab), () => SwitchTab(tab)));
             _tabButtons[tab] = tabBtn;
         }
         // The sixth (empty) tab-grid cell costs no extra row and cannot push tabs or cards down.
@@ -269,39 +281,41 @@ public partial class SidebarUI : PanelContainer
         void SelectIdleMiner() => _sim.GetNode<BoxSelector>("BoxSelector").SelectNextIdleMiner();
         _idleMinerBtn.Pressed += SelectIdleMiner;
         _idleMinerFocus = Explain(_idleMinerBtn, () => $"Idle Ore Miners\n{_sim.IdleMinerCount} standing idle. Select and center the next one (I).", SelectIdleMiner);
-        tabGrid.AddChild(_idleMinerFocus);
+        _tabGrid.AddChild(_idleMinerFocus);
         _idleMinerFocus.Visible = false;
         SwitchTab(_activeTab);
 
-        var toolRow = new HBoxContainer();
-        toolRow.AddThemeConstantOverride("separation", 4);
-        mainCol.AddChild(toolRow);
+        _toolGrid = new GridContainer { Name = "SidebarTools", Columns = 3 };
+        _toolGrid.AddThemeConstantOverride("h_separation", 4);
+        _toolGrid.AddThemeConstantOverride("v_separation", 4);
+        mainCol.AddChild(_toolGrid);
 
         _repairBtn = CreateRowButton("Repair", toggle: true);
         _repairBtn.Pressed += () => ToggleCursorMode(CursorMode.Repair);
-        toolRow.AddChild(Explain(_repairBtn, () => $"Repair\nRestore your buildings. Full repair costs {_sim.Rules.Base.RepairCostPct}% of construction price.\n{(_sim.CursorMode == CursorMode.Repair ? "Active — select to stop." : "Select to repair.")}", () => ToggleCursorMode(CursorMode.Repair)));
+        _toolGrid.AddChild(Explain(_repairBtn, () => $"Repair\nRestore your buildings. Full repair costs {_sim.Rules.Base.RepairCostPct}% of construction price.\n{(_sim.CursorMode == CursorMode.Repair ? "Active — select to stop." : "Select to repair.")}", () => ToggleCursorMode(CursorMode.Repair)));
 
         _sellBtn = CreateRowButton("Sell", toggle: true);
         _sellBtn.Pressed += () => ToggleCursorMode(CursorMode.Sell);
-        toolRow.AddChild(Explain(_sellBtn, () => $"Sell\nSell your buildings for {_sim.Rules.Base.SellRefundPct}% of construction price.\n{(_sim.CursorMode == CursorMode.Sell ? "Active — select to stop." : "Select to sell.")}", () => ToggleCursorMode(CursorMode.Sell)));
+        _toolGrid.AddChild(Explain(_sellBtn, () => $"Sell\nSell your buildings for {_sim.Rules.Base.SellRefundPct}% of construction price.\n{(_sim.CursorMode == CursorMode.Sell ? "Active — select to stop." : "Select to sell.")}", () => ToggleCursorMode(CursorMode.Sell)));
 
         _primaryBtn = CreateRowButton("Primary", toggle: false);
         _primaryBtn.Pressed += SetSelectedBuildingPrimary;
-        toolRow.AddChild(Explain(_primaryBtn, () => _sim.SelectedBuilding switch
+        _toolGrid.AddChild(Explain(_primaryBtn, () => _sim.SelectedBuilding switch
         {
             { IsProducer: true, IsPrimary: false } => "Primary\nSet the selected producer as primary.",
             { IsProducer: true, IsPrimary: true } => "Primary\nSelected building is already primary.",
             _ => "Primary\nSelect one of your production buildings."
         }, SetSelectedBuildingPrimary));
 
-        var scroll = new ScrollContainer
+        _cardScroll = new ScrollContainer
         {
+            Name = "ProductionCardScroll",
             HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
             FollowFocus = true,
             SizeFlagsVertical = SizeFlags.ExpandFill,
             SizeFlagsHorizontal = SizeFlags.ExpandFill
         };
-        mainCol.AddChild(scroll);
+        mainCol.AddChild(_cardScroll);
 
         _grid = new GridContainer
         {
@@ -310,14 +324,14 @@ public partial class SidebarUI : PanelContainer
         };
         _grid.AddThemeConstantOverride("h_separation", 6);
         _grid.AddThemeConstantOverride("v_separation", 6);
-        scroll.AddChild(_grid);
+        _cardScroll.AddChild(_grid);
 
         _hintLabel = new Label
         {
             CustomMinimumSize = new Vector2(0, 48),
             AutowrapMode = TextServer.AutowrapMode.WordSmart
         };
-        _hintLabel.AddThemeFontSizeOverride("font_size", 11);
+        _hintLabel.AddThemeFontSizeOverride("font_size", 13);
         mainCol.AddChild(_hintLabel);
 
         // A layout-managed strip, never an overlay over the build grid, minimap, or playfield.
@@ -326,7 +340,7 @@ public partial class SidebarUI : PanelContainer
             Name = "TutorialHint", AutowrapMode = TextServer.AutowrapMode.WordSmart,
             MouseFilter = MouseFilterEnum.Ignore, Visible = false
         };
-        _tutorialLabel.AddThemeFontSizeOverride("font_size", 12);
+        _tutorialLabel.AddThemeFontSizeOverride("font_size", 13);
         _tutorialLabel.AddThemeColorOverride("font_color", new Color("#f9db8a"));
         mainCol.AddChild(_tutorialLabel);
 
@@ -334,6 +348,34 @@ public partial class SidebarUI : PanelContainer
         _fullScreenBtn.SizeFlagsVertical = SizeFlags.ShrinkEnd;
         _fullScreenBtn.Toggled += _display.SetFullScreen;
         mainCol.AddChild(Explain(_fullScreenBtn, () => "Full Screen\nToggle display mode (F11).\n" + (_display.IsFullScreen ? "Currently full screen." : "Currently windowed."), () => _display.SetFullScreen(!_display.IsFullScreen)));
+    }
+
+    public void ApplyTextLayout()
+    {
+        if (_grid is null) return;
+        bool large = TextSizePreferences.Current == UiTextSize.Large;
+        // The world camera/hit-test boundary remains 240px. Let production and then the whole
+        // sidebar scroll in large mode instead of squeezing/clipping text or shrinking the world.
+        _mainScroll.VerticalScrollMode = large ? ScrollContainer.ScrollMode.Auto : ScrollContainer.ScrollMode.Disabled;
+        if (!large) _mainScroll.ScrollVertical = 0;
+        _tabGrid.Columns = large ? 2 : 3;
+        _toolGrid.Columns = large ? 2 : 3;
+        foreach (var btn in _tabButtons.Values) btn.CustomMinimumSize = new Vector2(0, large ? 48 : 38);
+        _idleMinerBtn.CustomMinimumSize = new Vector2(0, large ? 48 : 38);
+        _powerWarningSlot.CustomMinimumSize = new Vector2(0, large ? 92 : 54);
+        _mapLabelSlot.CustomMinimumSize = new Vector2(0, large ? 58 : 32);
+        _minimap.CustomMinimumSize = new Vector2(0, large ? 110 : 142);
+        _grid.Columns = large ? 1 : 2;
+        _cardScroll.CustomMinimumSize = new Vector2(0, large ? 176 : 0);
+        _explanationText.CustomMinimumSize = new Vector2(large ? 320 : 282, 0);
+        foreach (var slot in _slotById.Values) ApplyCardTextLayout(slot, large);
+    }
+
+    private static void ApplyCardTextLayout(TileSlot slot, bool large)
+    {
+        slot.Button.CustomMinimumSize = new Vector2(80, large ? 160 : 124);
+        slot.HotkeyBadge.Size = large ? new Vector2(22, 24) : new Vector2(17, 18);
+        slot.HotkeyLabel.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
     }
 
     private void SwitchTab(ProductionTab tab)
@@ -715,7 +757,7 @@ public partial class SidebarUI : PanelContainer
                 AnchorBottom = 1f
             };
             btn.AddChild(progress);
-            btn.AddThemeFontSizeOverride("font_size", 12);
+            btn.AddThemeFontSizeOverride("font_size", 13);
 
             var statusLabel = new Label
             {
@@ -780,6 +822,8 @@ public partial class SidebarUI : PanelContainer
                 DefId = defId
             };
             _slotById.Add(defId, slot);
+            TextSizePreferences.ApplyTree(btn);
+            ApplyCardTextLayout(slot, TextSizePreferences.Current == UiTextSize.Large);
         }
     }
 

@@ -53,7 +53,7 @@ public partial class MatchOverlay : CanvasLayer
             ContentMarginTop = 26,
             ContentMarginBottom = 26
         });
-        center.AddChild(panel);
+        TextSizePreferences.AddScrollablePanel(center, panel, new Vector2(800, 650));
 
         var column = new VBoxContainer();
         column.AddThemeConstantOverride("separation", 14);
@@ -301,6 +301,7 @@ public partial class MatchOverlay : CanvasLayer
             label.Modulate = new Color(0.65f, 0.86f, 0.92f);
         }
         _statsGrid.AddChild(label);
+        TextSizePreferences.ApplyTree(label);
     }
 
     private static string Number(int value) => value.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
