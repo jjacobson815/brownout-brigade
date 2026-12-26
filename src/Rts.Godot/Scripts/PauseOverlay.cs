@@ -59,6 +59,10 @@ public partial class PauseOverlay : CanvasLayer
         var hints = new CheckButton { Name = "Hints", Text = "Hints", ButtonPressed = _sim.HintsEnabled };
         hints.Toggled += _sim.SetHintsEnabled;
         column.AddChild(hints);
+        var reduced = new CheckButton { Name = "ReducedEffects", Text = "Reduced effects", ButtonPressed = _sim.ReducedEffects,
+            TooltipText = "Hide extra tracks and dust, dynamic flashes and camera shake" };
+        reduced.Toggled += _sim.SetReducedEffects;
+        column.AddChild(reduced);
         var refsRow = new HBoxContainer { CustomMinimumSize = new Vector2(300, 44) };
         refsRow.AddThemeConstantOverride("separation", 8);
         var controls = new Button { Name = "Controls", Text = "Controls", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };

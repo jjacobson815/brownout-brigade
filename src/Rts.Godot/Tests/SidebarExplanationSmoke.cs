@@ -48,8 +48,10 @@ public partial class SidebarExplanationSmoke : Node
         foreach (var item in player.AvailableBuildings.Concat(player.AvailableUnits))
         {
             var desc = SidebarCardInfo.Description(rules, item);
-            Check(desc.Contains(item.DisplayName) && desc.Contains("credits") && desc.Contains("nominal") &&
-                  desc.Contains("Power:") && desc.Split('\n').Length == 4, item.DefId + " live cost nominal time power and field-guide line");
+            Check(desc.Contains(item.DisplayName) && desc.Contains("credits") && desc.Contains("to build") &&
+                  desc.Contains("Power:") && desc.Split('\n').Length == 4, item.DefId + " live cost build time power and field-guide line");
+            if (item.Power < 0)
+                Check(desc.Contains("(uses power)") && !desc.Contains("(consumes power)"), item.DefId + " uses power wording");
             var lockedItem = lockedItems.Single(x => x.DefId == item.DefId);
             Check(SidebarCardInfo.State(rules, locked, lockedPlayer, lockedItem).StartsWith("Needs "), item.DefId + " exact missing owned producer or prerequisites");
             var openPlayer = player with { Credits = 5000, IsLowPower = false, AircraftCount = 0, AircraftPads = 8 };

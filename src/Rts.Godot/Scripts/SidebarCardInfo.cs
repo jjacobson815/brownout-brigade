@@ -15,7 +15,7 @@ internal static class SidebarCardInfo
         {
             stats = FieldGuideData.BuildBuildingStats(rules, building);
             note = FieldGuideData.GetBuildingNote(item.DefId);
-            power = stats.Single(r => r.Label == "Power").Value;
+            power = stats.Single(r => r.Label == "Power").Value.Replace("(consumes power)", "(uses power)", StringComparison.Ordinal);
         }
         else
         {
@@ -26,7 +26,7 @@ internal static class SidebarCardInfo
         }
         int end = note.IndexOf(". ", StringComparison.Ordinal);
         if (end >= 0) note = note[..(end + 1)];
-        return $"{item.DisplayName}\n{stats.Single(r => r.Label == "Cost").Value} · {stats.Single(r => r.Label == "Build time").Value} nominal\nPower: {power}\n{note}";
+        return $"{item.DisplayName}\n{stats.Single(r => r.Label == "Cost").Value} · {stats.Single(r => r.Label == "Build time").Value} to build\nPower: {power}\n{note}";
     }
 
     public static ProductionQueueSnapshot Queue(PlayerSnapshot player, ProductionTab tab) => tab switch

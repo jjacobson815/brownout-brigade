@@ -99,6 +99,12 @@ public partial class SimDriver : Node3D
     public SkirmishAudio Audio { get; private set; } = null!;
     private readonly TutorialHints _tutorialHints = new();
     public bool HintsEnabled { get; private set; } = true;
+    public bool ReducedEffects => _effects.ReducedEffects;
+    public void SetReducedEffects(bool enabled)
+    {
+        _effects.SetReducedEffects(enabled);
+        EffectsPreferences.Save(enabled);
+    }
     public string? CurrentHint { get; private set; }
     public string? HintBuildingCard => _tutorialHints.BuildingCardHint;
     public void SetHintsEnabled(bool enabled)
@@ -217,6 +223,7 @@ public partial class SimDriver : Node3D
         AddChild(Audio);
         AddChild(_fog);
         _effects.Initialize(_camera, new Vector2(_world.Map.Width, _world.Map.Height));
+        _effects.SetReducedEffects(EffectsPreferences.Load());
 
         CreatePlacementGhost();
         CreateRallyMarker();
@@ -251,8 +258,9 @@ public partial class SimDriver : Node3D
     private void BuildTerrain(MapDefinition map)
     {
         var ground = GetNode<MeshInstance3D>("Ground");
-        var plane = (PlaneMesh)ground.Mesh.Duplicate();
-        plane.Size = new Vector2(map.Width, map.Height);
+        // The scene template is shared. Do not reacquire its managed mesh wrapper
+        // after a match was freed; allocate an independent plane for this match.
+        var plane = new PlaneMesh { Size = new Vector2(map.Width, map.Height) };
         ground.Mesh = plane;
         ground.Position = new Vector3(map.Width / 2f, 0, map.Height / 2f);
         var layer = new Node3D { Name = "TerrainLayer" };
@@ -781,7 +789,7 @@ public partial class SimDriver : Node3D
         }
         foreach (var explosion in _snapshot.RecentExplosions)
         {
-            _effects.BombExplosion(MilliToWorld(explosion.Pos), (float)explosion.BlastRadiusMilli / _snapshot.MilliPerTile);
+            _effects.BomberExplosion(MilliToWorld(explosion.Pos), (float)explosion.BlastRadiusMilli / _snapshot.MilliPerTile);
         }
         foreach (var loss in _snapshot.RecentDestructions)
         {
