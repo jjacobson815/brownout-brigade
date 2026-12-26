@@ -101,6 +101,9 @@ jobs:
           grep -F "BB-D13 SELECTION SMOKE OK" "$RUNNER_TEMP/selection-smoke.log"
           timeout 90 "$godot" --headless --path src/Rts.Godot --audio-driver Dummy --fixed-fps 60 res://Tests/AttackAlertSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/attack-alert-smoke.log"
           grep -F "BB-D14 ALERT SMOKE OK" "$RUNNER_TEMP/attack-alert-smoke.log"
+          timeout 90 "$godot" --headless --path src/Rts.Godot --audio-driver Dummy --fixed-fps 60 res://Tests/OrderVisualSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/order-visual-smoke.log"
+          grep -F "BB-D15 MARKER SMOKE OK" "$RUNNER_TEMP/order-visual-smoke.log"
+          if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/order-visual-smoke.log"; then exit 1; fi
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/attack-alert-smoke.log"; then exit 1; fi
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/selection-smoke.log"; then exit 1; fi
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/menu-smoke.log"; then exit 1; fi
