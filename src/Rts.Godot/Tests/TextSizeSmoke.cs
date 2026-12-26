@@ -263,7 +263,7 @@ public partial class TextSizeSmoke : Node
                 GetViewport().GuiGetFocusOwner()?.ReleaseFocus();
                 await Frames();
             }
-            Check(sidebar.GetGlobalRect().Size.X <= 241, "sidebar width unchanged");
+            Check(sidebar.GetGlobalRect().Size.X <= 241, $"sidebar width unchanged: {sidebar.GetGlobalRect()}, min {sidebar.GetCombinedMinimumSize()}");
             Fit(sidebar, "sidebar " + TabNames[i]);
             await Capture(TabNames[i].ToLowerInvariant(), size, mode);
         }
@@ -389,7 +389,8 @@ public partial class TextSizeSmoke : Node
             }
             foreach (var size in new[] { new Vector2I(1280,720), new Vector2I(1920,1080) })
             {
-                if (DisplayServer.GetName() != "headless") GetWindow().Size = size;
+                if (DisplayServer.GetName() == "headless") GetWindow().ContentScaleAspect = Window.ContentScaleAspectEnum.Keep;
+                else GetWindow().Size = size;
                 await Frames(4);
                 foreach (var mode in Enum.GetValues<UiTextSize>())
                 {

@@ -322,7 +322,7 @@ public partial class SidebarUI : PanelContainer
             Columns = 2,
             SizeFlagsHorizontal = SizeFlags.ExpandFill
         };
-        _grid.AddThemeConstantOverride("h_separation", 6);
+        _grid.AddThemeConstantOverride("h_separation", 4);
         _grid.AddThemeConstantOverride("v_separation", 6);
         _cardScroll.AddChild(_grid);
 
@@ -366,6 +366,8 @@ public partial class SidebarUI : PanelContainer
         _mapLabelSlot.CustomMinimumSize = new Vector2(0, large ? 58 : 32);
         _minimap.CustomMinimumSize = new Vector2(0, large ? 110 : 142);
         _grid.Columns = large ? 1 : 2;
+        // Two 80px cards plus the inner scrollbar must fit the fixed 240px sidebar.
+        _grid.AddThemeConstantOverride("h_separation", large ? 6 : 4);
         _cardScroll.CustomMinimumSize = new Vector2(0, large ? 176 : 0);
         _explanationText.CustomMinimumSize = new Vector2(large ? 320 : 282, 0);
         foreach (var slot in _slotById.Values) ApplyCardTextLayout(slot, large);
