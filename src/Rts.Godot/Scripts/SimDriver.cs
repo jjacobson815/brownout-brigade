@@ -89,6 +89,49 @@ public partial class SimDriver : Node3D
     private SimSnapshot _snapshot = null!;
     private double _accumulator;
     private double _tickIntervalSeconds;
+    private double _presentationTicks;
+    private Label _speedBadge = null!;
+    private PanelContainer _speedPanel = null!;
+    public MatchSpeed Speed { get; private set; } = MatchSpeed.Normal;
+    public int PresentationTick => (int)_presentationTicks;
+
+    public void SetMatchSpeed(MatchSpeed speed, bool remember = true)
+    {
+        if (!Enum.IsDefined(speed)) return;
+        Speed = speed;
+        _speedPanel.Visible = Speed != MatchSpeed.Normal;
+        _speedBadge.Text = $"SPEED  {MatchSpeedPreferences.Label(Speed)}";
+        if (remember) MatchSpeedPreferences.Save(Speed);
+    }
+
+    private void CreateSpeedBadge()
+    {
+        var layer = new CanvasLayer { Name = "MatchSpeedOverlay", Layer = 6 };
+        AddChild(layer);
+        _speedPanel = new PanelContainer { Name = "MatchSpeedPanel", MouseFilter = Control.MouseFilterEnum.Ignore,
+            AnchorLeft = .5f, AnchorRight = .5f, OffsetLeft = -80, OffsetRight = 80, OffsetTop = 9, OffsetBottom = 38 };
+        _speedPanel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color("#17232ce8"), BorderColor = new Color("#8aa3ac"),
+            BorderWidthLeft = 1, BorderWidthRight = 1, BorderWidthTop = 1, BorderWidthBottom = 1,
+            ContentMarginLeft = 8, ContentMarginRight = 8, ContentMarginTop = 5, ContentMarginBottom = 5
+        });
+        _speedBadge = new Label { Name = "MatchSpeedLabel", HorizontalAlignment = HorizontalAlignment.Center,
+            MouseFilter = Control.MouseFilterEnum.Ignore };
+        _speedPanel.AddChild(_speedBadge);
+        layer.AddChild(_speedPanel);
+        SetMatchSpeed(MatchSpeedPreferences.Load(), remember: false);
+    }
+
+    public override void _UnhandledInput(InputEvent @event)
+    {
+        if (@event is not InputEventKey { Pressed: true, Echo: false, CtrlPressed: false, AltPressed: false, MetaPressed: false, ShiftPressed: false } key ||
+            GetTree().Paused || _snapshot.Match.Phase == MatchPhase.Ended) return;
+        int direction = key.Keycode switch { Key.Bracketleft => -1, Key.Bracketright => 1, _ => 0 };
+        if (direction == 0) return;
+        SetMatchSpeed((MatchSpeed)System.Math.Clamp((int)Speed + direction, 0, (int)MatchSpeed.Double));
+        GetViewport().SetInputAsHandled();
+    }
 
     private PackedScene _unitVisualScene = null!;
     private Node3D _buildingsLayer = null!;
@@ -231,6 +274,7 @@ public partial class SimDriver : Node3D
         AddChild(_orderVisuals);
         AddChild(new MissionGoalOverlay { Name = "MissionGoalOverlay" });
         AddChild(new MatchOverlay { Name = "MatchOverlay" });
+        CreateSpeedBadge();
         AddChild(new PauseOverlay { Name = "PauseOverlay" });
         SyncVisuals(1f, 1f);
 
@@ -293,7 +337,11 @@ public partial class SimDriver : Node3D
 
     public override void _Process(double delta)
     {
-        _accumulator += System.Math.Min(delta, 0.25);
+        double multiplier = MatchSpeedPreferences.Multiplier(Speed);
+        double matchDelta = delta * multiplier;
+        _presentationTicks += delta * Rules.Sim.TickRateHz;
+        AttackAlerts.UpdatePresentationTick(PresentationTick);
+        _accumulator += System.Math.Min(delta, 0.25) * multiplier;
 
         while (_accumulator >= _tickIntervalSeconds)
         {
@@ -303,8 +351,8 @@ public partial class SimDriver : Node3D
             _world.Step();
             _matchRecorder.RecordTick(_world);
             _snapshot = _world.CreateSnapshotForPlayer(LocalPlayerId);
-            SkirmishSoundCues.Observe(previous, _snapshot, LocalPlayerId, sound => Audio.TryPlay(sound, _snapshot.CurrentTick));
-            AttackAlerts.Observe(previous, _snapshot);
+            SkirmishSoundCues.Observe(previous, _snapshot, LocalPlayerId, sound => Audio.TryPlay(sound, PresentationTick));
+            AttackAlerts.Observe(previous, _snapshot, PresentationTick);
             _effects.SetViewerSnapshot(_snapshot);
             PlayTickEvents();
             PruneDeadSelections();
@@ -312,13 +360,13 @@ public partial class SimDriver : Node3D
         }
         RefreshTutorialHint();
 
-        SyncVisuals((float)(_accumulator / _tickIntervalSeconds), (float)delta);
+        SyncVisuals((float)(_accumulator / _tickIntervalSeconds), (float)matchDelta);
         UpdatePlacementGhost();
         UpdateRallyMarker();
         UpdateDefenseRange();
         _orderVisuals.Advance(delta, _snapshot);
         UpdateStrikeMarkers();
-        _effects.Advance((float)delta);
+        _effects.Advance((float)matchDelta);
     }
 
     public void OpenPauseMenu() => GetNode<PauseOverlay>("PauseOverlay").Open();
@@ -331,7 +379,7 @@ public partial class SimDriver : Node3D
         // a hidden target was hit or that the command succeeded.
         if (command.PlayerId == LocalPlayerId && command is (MoveUnitsCommand or AttackTargetCommand or
             AttackMoveCommand or AirStrikeCommand or StopCommand or SetRallyPointCommand))
-            Audio.TryPlay(SkirmishSound.Order, _snapshot.CurrentTick);
+            Audio.TryPlay(SkirmishSound.Order, PresentationTick);
     }
 
     public void BeginPlacementMode(string buildingDefId)

@@ -117,6 +117,7 @@ seed is retained on restart.
 | **F11 / Alt+Enter / Sidebar Full Screen** | Toggle full screen (remembered between launches) |
 | **Esc** | Cancel placement, cursor tool or selection drag first; otherwise pause / resume the match |
 | **F10** | Free the mouse from the window, or trap it again. It starts trapped so that panning does not stop at the window border; Alt-Tab always frees it |
+| **[ / ]** | Slower / faster match speed (0.5×, 1×, 1.5×, 2×; remembered, also in pause menu) |
 | **Left-Click (own unit / building)** | Select it |
 | **Left-Drag** | Box-select units. The box stays anchored to the map while you pan or zoom; an empty box keeps the current selection |
 | **Double-click (own unit)** | Select living own units of that type in the visible playfield |

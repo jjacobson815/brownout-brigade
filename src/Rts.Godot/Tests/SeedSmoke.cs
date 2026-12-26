@@ -34,6 +34,7 @@ public partial class SeedSmoke : Node
                 if (!sim.HintsEnabled || !HintPreferences.Load()) throw new InvalidOperationException("Hints on did not persist");
             }
             sim.SetProcess(false);
+            sim.SetMatchSpeed(MatchSpeed.Normal, remember: false);
             var world = (SimWorld)typeof(SimDriver).GetField("_world", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(sim)!;
             for (int i = 0; i < 1100 && world.CurrentTick < 1000; i++)
                 sim._Process(1.0 / sim.Rules.Sim.TickRateHz);

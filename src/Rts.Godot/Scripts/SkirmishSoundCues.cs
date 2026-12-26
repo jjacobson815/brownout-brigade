@@ -78,7 +78,7 @@ public static class SkirmishSoundCues
     }
 }
 
-/// <summary>Tick-based per-cue repeat gate. Sim ticks do not advance while paused.</summary>
+/// <summary>Tick-based per-cue repeat gate. Live playback supplies normal-rate presentation ticks, frozen while paused.</summary>
 public sealed class SoundRepeatGate
 {
     private readonly long[] _last = Enumerable.Repeat(long.MinValue / 2, Enum.GetValues<SkirmishSound>().Length).ToArray();

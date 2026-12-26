@@ -117,6 +117,13 @@ jobs:
             grep -F "BB-D17 SETTINGS ${mode^^} OK" "$RUNNER_TEMP/d17-settings-$mode.log"
             if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL' "$RUNNER_TEMP/d17-settings-$mode.log"; then exit 1; fi
           done
+          export BB_D23_SCREENSHOTS="$RUNNER_TEMP/bb-d23-screenshots"
+          mkdir -p "$BB_D23_SCREENSHOTS"
+          XDG_DATA_HOME="$RUNNER_TEMP/bb-d23-settings" timeout 240 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/MatchSpeedSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/match-speed-smoke.log"
+          grep -F "BB-D23 MATCH SPEED SMOKE OK" "$RUNNER_TEMP/match-speed-smoke.log"
+          if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL' "$RUNNER_TEMP/match-speed-smoke.log"; then exit 1; fi
+          test "$(find "$BB_D23_SCREENSHOTS" -name '*.png' | wc -l)" -eq 6
+          (cd "$BB_D23_SCREENSHOTS" && sha256sum *.png > image-sha256.txt)
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/order-visual-smoke.log"; then exit 1; fi
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/attack-alert-smoke.log"; then exit 1; fi
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/selection-smoke.log"; then exit 1; fi
@@ -149,6 +156,15 @@ jobs:
             if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/seed-hints-$state.log"; then exit 1; fi
             cmp "$RUNNER_TEMP/seed-1.hash" "$RUNNER_TEMP/seed-hints-$state.hash"
           done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: BB-D23-speed-and-profile
+          path: |
+            ${{ runner.temp }}/bb-d23-screenshots
+            ${{ runner.temp }}/match-speed-smoke.log
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@v7
         with:
           name: BB-D04-menu-screenshots

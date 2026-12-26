@@ -18,6 +18,7 @@ public partial class ControlsPage : Control
         ("F11 / Alt+Enter / Sidebar Full Screen", "Toggle full screen (remembered)"),
         ("Esc", "Cancel placement, cursor tool or selection drag first; otherwise pause / resume"),
         ("F10", "Free or trap mouse; Alt-Tab always frees it"),
+        ("[ / ]", "Slower / faster match speed (0.5×, 1×, 1.5×, 2×; remembered)"),
         ("Left-click own unit / building", "Select it"),
         ("Left-drag", "Box-select units; box stays map-anchored while panning/zooming; empty box keeps selection"),
         ("Double-click own unit", "Select living own units of that type in the visible playfield"),
