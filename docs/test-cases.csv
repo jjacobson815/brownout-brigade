@@ -224,3 +224,12 @@ BRB-90,Replay,Should,While watching a replay,Replay is read-only,"1. Click units
 BRB-91,Replay,Should,"After a completed mission, with a different saved match",Mission replay preserves progress and saved match,"1. Keep a saved match on another map.
 2. Win Mission 1 and choose Watch replay.
 3. Return to the results and go to the start screen.","The mission replays its wave and win once, without changing the outcome or mission completion. Continue still shows the earlier separate saved match.",2026-12-26
+BRB-92,Clock,Should,Any live match,Match clock follows simulation time,"1. Start a match and look at the clock beside speed.
+2. Pause and wait ten seconds, then resume.
+3. Switch to double speed for ten seconds.",Minutes and seconds appear even at normal speed. The clock stops when paused and advances about twenty match seconds in ten real seconds at double speed.,2026-12-26
+BRB-93,Orders,Should,With ground units selected,Mouse attack-move and queued orders,"1. Select a unit and click Attack-move (A). Click a ground target.
+2. Click Attack-move (A) again, then Shift-click a second target.
+3. Repeat with the A key.","The cursor mode, move and queued-order markers behave exactly like A and Shift-click. Cards stay in place.",2026-12-26
+BRB-94,Orders,Should,"Any match with selected units, both text sizes",Mouse Stop and compact order buttons,"1. Select moving ground units and click Stop (S).
+2. Give another move and use S on the keyboard.
+3. Right-click to clear selection; switch text size and reselect.","The same selected units stop in both cases. The two buttons are visible only with units selected, readable at both sizes, and do not cover the production cards or change their positions.",2026-12-26
