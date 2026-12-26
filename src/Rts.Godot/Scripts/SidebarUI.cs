@@ -27,6 +27,8 @@ public partial class SidebarUI : PanelContainer
     private Label _mapLabel = null!;
     private Label _creditsLabel = null!;
     private Label _powerLabel = null!;
+    private Label _powerWarning = null!;
+    private int _lastPowerShortfall;
     private ColorRect _powerFill = null!;
     private readonly Dictionary<ProductionTab, Button> _tabButtons = new();
     private Button _repairBtn = null!;
@@ -208,6 +210,15 @@ public partial class SidebarUI : PanelContainer
         };
         _creditsLabel.AddThemeFontSizeOverride("font_size", 20);
         mainCol.AddChild(_creditsLabel);
+
+        // A short local-only explanation beside the power strip. Never depends on color.
+        _powerWarning = new Label { Name = "PowerWarning", Visible = false,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart, HorizontalAlignment = HorizontalAlignment.Center,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill, MouseFilter = MouseFilterEnum.Ignore };
+        _powerWarning.AddThemeFontSizeOverride("font_size", 12);
+        _powerWarning.AddThemeColorOverride("font_color", new Color("#ffe5a3"));
+        mainCol.AddChild(_powerWarning);
+
 
         _mapLabel = new Label { Name = "AttackAlertLabel", Text = "MINIMAP · click / drag",
             HorizontalAlignment = HorizontalAlignment.Center, TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis };
@@ -435,8 +446,14 @@ public partial class SidebarUI : PanelContainer
             else _mapLabel.AddThemeColorOverride("font_color", new Color("#ffbf54"));
         }
         var player = snap.GetPlayer(SimDriver.LocalPlayerId);
-        if (player is null) return;
+        if (player is null)
+        {
+            UpdatePowerWarning(0);
+            return;
+        }
 
+        UpdatePowerWarning(snap.ViewerPlayerId == SimDriver.LocalPlayerId && player.IsLowPower
+            ? Mathf.Max(0, player.PowerConsumed - player.PowerProduced) : 0);
         _creditsLabel.Text = $"$ {player.Credits}";
         UpdatePowerBar(player);
         UpdateTools();
@@ -515,6 +532,16 @@ public partial class SidebarUI : PanelContainer
             }
         }
         RefreshExplanation();
+    }
+
+    private void UpdatePowerWarning(int shortfall)
+    {
+        if (shortfall == _lastPowerShortfall) return;
+        _lastPowerShortfall = shortfall;
+        _powerWarning.Visible = shortfall > 0;
+        _powerWarning.Text = shortfall > 0
+            ? $"Power short {shortfall} · Base build speed {_sim.Rules.Sim.LowPowerBuildSpeedPct}% · Powered defenses off"
+            : string.Empty;
     }
 
     private void UpdatePowerBar(PlayerSnapshot player)
