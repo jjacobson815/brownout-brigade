@@ -152,7 +152,7 @@ seed is retained on restart.
 | **Playfield Left-Click (Placement)** | Place `READY` building when ghost is green (within 6-tile build radius) |
 | **Playfield Right-Click (Placement)** | Exit building placement mode |
 
-The production shortcuts use the labels printed on the current keyboard layout (not physical US-key positions) and do nothing while the pause menu or its pages are open.
+The production shortcuts use the labels printed on the current keyboard layout (not physical US-key positions) and do nothing while the pause menu or its pages are open. Card positions and keys stay fixed as prerequisites unlock or are lost; the early-tech path is listed first.
 
 Order feedback on currently visible ground uses a brief arrow for move, diamond-arrow for attack-move,
 and crossed ring for attack. A selected Barracks or War Factory shows its rally flag and straight indicator

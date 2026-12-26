@@ -190,6 +190,16 @@ jobs:
             grep -F "BB-D29 SETTINGS ${mode^^} OK" "$RUNNER_TEMP/d29-settings-$mode.log"
             if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL' "$RUNNER_TEMP/d29-settings-$mode.log"; then exit 1; fi
           done
+          export BB_D31_SCREENSHOTS="$RUNNER_TEMP/bb-d31-screenshots"
+          mkdir -p "$BB_D31_SCREENSHOTS"
+          for size in 1280x720 1920x1080; do
+            BB_D31_SIZE="$size" BB_D31_ISOLATED_SETTINGS=1 XDG_DATA_HOME="$RUNNER_TEMP/bb-d31-settings-$size" timeout 180 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/CardStabilitySmoke.tscn 2>&1 | tee "$RUNNER_TEMP/card-stability-$size.log"
+            grep -F "BB-D31 CARD STABILITY SMOKE OK" "$RUNNER_TEMP/card-stability-$size.log"
+            if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL|ObjectDB instances were leaked' "$RUNNER_TEMP/card-stability-$size.log"; then exit 1; fi
+            test "$(find "$BB_D31_SCREENSHOTS" -name "*-$size.png" | wc -l)" -eq 6
+          done
+          test "$(find "$BB_D31_SCREENSHOTS" -name '*.png' | wc -l)" -eq 12
+          (cd "$BB_D31_SCREENSHOTS" && sha256sum *.png > image-sha256.txt)
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/order-visual-smoke.log"; then exit 1; fi
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/attack-alert-smoke.log"; then exit 1; fi
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/selection-smoke.log"; then exit 1; fi
@@ -247,6 +257,15 @@ jobs:
           path: |
             ${{ runner.temp }}/bb-d23-screenshots
             ${{ runner.temp }}/match-speed-smoke.log
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: BB-D31-fixed-card-slots
+          path: |
+            ${{ runner.temp }}/bb-d31-screenshots
+            ${{ runner.temp }}/card-stability-*.log
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v7
