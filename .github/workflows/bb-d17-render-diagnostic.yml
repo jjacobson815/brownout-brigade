@@ -1,0 +1,81 @@
+name: BB-D17 before-after combat visuals (never merge)
+on:
+  push:
+    branches: [dot/bb-d17-render-diagnostic]
+permissions:
+  contents: read
+env:
+  GODOT_VERSION: 4.7.2
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - name: Cache Godot
+        id: godot-cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/godot
+            ~/.local/share/godot/export_templates
+          key: godot-mono-${{ env.GODOT_VERSION }}-x86_64
+      - name: Download and verify Godot
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          base="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable"
+          editor="Godot_v${GODOT_VERSION}-stable_mono_linux_x86_64.zip"
+          templates="Godot_v${GODOT_VERSION}-stable_mono_export_templates.tpz"
+          work="$(mktemp -d)"
+          cd "$work"
+          for file in "$editor" "$templates" SHA512-SUMS.txt; do
+            curl -fsSL --retry 3 -O "$base/$file"
+          done
+          grep -F -e "$editor" -e "$templates" SHA512-SUMS.txt | sha512sum --check --strict
+          mkdir -p ~/godot
+          unzip -q "$editor" -d ~/godot
+          target=~/.local/share/godot/export_templates/${GODOT_VERSION}.stable.mono
+          mkdir -p "$target"
+          unzip -q "$templates"
+          mv templates/version.txt templates/windows_*_x86_64* templates/linux_*.x86_64 "$target"/
+      - name: Matched fixed seed and tick render comparison
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "5dbbf3366dde6a72dd7fbbcaa4d562aeb95f65dc"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/bb-d17-render-diagnostic.yml"
+          godot="$(ls ~/godot/*/Godot_v*_linux.x86_64)"
+          mkdir -p "$RUNNER_TEMP/evidence"
+          export BB_D17_SCREENSHOTS="$RUNNER_TEMP/evidence"
+          git worktree add --detach "$RUNNER_TEMP/baseline" 5ce5ea940f3875025e7be31d4c495ea545b2a9c3
+          cp src/Rts.Godot/Tests/CombatEffectsSmoke.* "$RUNNER_TEMP/baseline/src/Rts.Godot/Tests/"
+          for side in before after; do
+            args=()
+            if [ "$side" = before ]; then cd "$RUNNER_TEMP/baseline"; args=(-- --baseline); else cd "$GITHUB_WORKSPACE"; fi
+            git rev-parse HEAD > "$BB_D17_SCREENSHOTS/$side.sha"
+            dotnet build BrownoutBrigade.sln -c Release > "$BB_D17_SCREENSHOTS/build-$side.log" 2>&1
+            "$godot" --headless --path src/Rts.Godot --import > "$BB_D17_SCREENSHOTS/import-$side.log" 2>&1
+            XDG_DATA_HOME="$RUNNER_TEMP/d17-$side-settings" timeout 180 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/CombatEffectsSmoke.tscn "${args[@]}" 2>&1 | tee "$BB_D17_SCREENSHOTS/$side.log"
+            if [ "$side" = before ]; then grep -F "BB-D17 BASELINE SMOKE OK" "$BB_D17_SCREENSHOTS/$side.log"; else grep -F "BB-D17 COMBAT EFFECTS SMOKE OK" "$BB_D17_SCREENSHOTS/$side.log"; fi
+            if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL' "$BB_D17_SCREENSHOTS/$side.log"; then exit 1; fi
+            test "$(find "$BB_D17_SCREENSHOTS" -name "$side-*.png" | wc -l)" -eq 10
+            timeout 120 "$godot" --headless --path src/Rts.Godot --audio-driver Dummy --fixed-fps 60 res://Tests/SeedSmoke.tscn -- --map switchyard --difficulty normal --seed 2026 2>&1 | tee "$BB_D17_SCREENSHOTS/seed-$side.log"
+            grep -F "BB-D09 SEED OK seed=2026 tick=1000 hash=" "$BB_D17_SCREENSHOTS/seed-$side.log" > "$BB_D17_SCREENSHOTS/seed-$side.hash"
+            if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL' "$BB_D17_SCREENSHOTS/seed-$side.log"; then exit 1; fi
+          done
+          cmp "$BB_D17_SCREENSHOTS/seed-before.hash" "$BB_D17_SCREENSHOTS/seed-after.hash"
+          (cd "$BB_D17_SCREENSHOTS" && sha256sum *.png > image-sha256.txt)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: BB-D17-combat-before-after
+          path: ${{ runner.temp }}/evidence/
+          if-no-files-found: error
+          retention-days: 7
