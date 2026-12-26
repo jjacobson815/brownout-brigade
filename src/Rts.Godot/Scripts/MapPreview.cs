@@ -6,6 +6,7 @@ namespace Rts.GodotApp;
 public partial class MapPreview : Control
 {
     public MapDefinition? Map { get; set; }
+    public TeamPalette Palette { get; set; } = TeamPalette.Standard;
 
     public override void _Draw()
     {
@@ -22,7 +23,13 @@ public partial class MapPreview : Control
         foreach (var start in map.Starts)
         {
             var point = origin + new Vector2(start.Conyard.X + 1.5f, start.Conyard.Y + 1.5f) * scale;
-            DrawCircle(point, Mathf.Max(5f, scale * 1.5f), start.PlayerId == 1 ? new Color("#72b8ff") : new Color("#f37766"));
+            float radius = Mathf.Max(5f, scale * 1.5f);
+            bool own = start.PlayerId == 1;
+            Color color = Palette == TeamPalette.Standard ? new Color(own ? "#72b8ff" : "#f37766")
+                : TeamPalettePreferences.ModelColor(Palette, own);
+            if (own) DrawCircle(point, radius, color);
+            else DrawColoredPolygon([point + new Vector2(0, -radius), point + new Vector2(radius, 0),
+                point + new Vector2(0, radius), point + new Vector2(-radius, 0)], color);
         }
         DrawRect(new Rect2(origin, extent), new Color("#a3b5a8"), false, 2f);
     }

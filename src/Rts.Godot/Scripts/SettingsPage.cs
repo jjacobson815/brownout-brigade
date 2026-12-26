@@ -6,13 +6,15 @@ namespace Rts.GodotApp;
 public partial class SettingsPage : Control
 {
     private readonly SimDriver? _sim;
+    private readonly Action<TeamPalette>? _paletteChanged;
     private HSlider _volume = null!;
     private CheckButton _mute = null!, _hints = null!, _reduced = null!;
-    private OptionButton _speed = null!;
+    private OptionButton _speed = null!, _palette = null!;
     private Control? _returnFocus, _previousPanel;
 
     public SettingsPage() { }
     public SettingsPage(SimDriver sim) => _sim = sim;
+    public SettingsPage(Action<TeamPalette> paletteChanged) => _paletteChanged = paletteChanged;
 
     public override void _Ready()
     {
@@ -74,6 +76,22 @@ public partial class SettingsPage : Control
         };
         row.AddChild(_speed);
         col.AddChild(row);
+        var paletteRow = new HBoxContainer();
+        paletteRow.AddChild(new Label { Text = "Team colors", SizeFlagsHorizontal = SizeFlags.ExpandFill });
+        _palette = new OptionButton { Name = "TeamPalette", CustomMinimumSize = new Vector2(195, 0) };
+        foreach (var palette in Enum.GetValues<TeamPalette>()) _palette.AddItem(TeamPalettePreferences.Label(palette));
+        _palette.ItemSelected += index =>
+        {
+            var palette = (TeamPalette)index;
+            if (_sim is not null) _sim.SetTeamPalette(palette);
+            else
+            {
+                TeamPalettePreferences.Save(palette);
+                _paletteChanged?.Invoke(palette);
+            }
+        };
+        paletteRow.AddChild(_palette);
+        col.AddChild(paletteRow);
         var back = new Button { Name = "SettingsBack", Text = "Back  (Esc)", CustomMinimumSize = new Vector2(0, 42) };
         back.Pressed += Close;
         col.AddChild(back);
@@ -89,6 +107,7 @@ public partial class SettingsPage : Control
         _hints.SetPressedNoSignal(_sim?.HintsEnabled ?? HintPreferences.Load());
         _reduced.SetPressedNoSignal(_sim?.ReducedEffects ?? EffectsPreferences.Load());
         _speed.Select((int)(_sim?.Speed ?? MatchSpeedPreferences.Load()));
+        _palette.Select((int)(_sim?.Palette ?? TeamPalettePreferences.Load()));
         previousPanel.Visible = false;
         Visible = true;
         _volume.GrabFocus();

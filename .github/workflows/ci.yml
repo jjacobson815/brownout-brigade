@@ -134,6 +134,20 @@ jobs:
           if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL' "$RUNNER_TEMP/match-speed-smoke.log"; then exit 1; fi
           test "$(find "$BB_D23_SCREENSHOTS" -name '*.png' | wc -l)" -eq 6
           (cd "$BB_D23_SCREENSHOTS" && sha256sum *.png > image-sha256.txt)
+          export BB_D24_SCREENSHOTS="$RUNNER_TEMP/bb-d24-screenshots"
+          mkdir -p "$BB_D24_SCREENSHOTS"
+          XDG_DATA_HOME="$RUNNER_TEMP/bb-d24-settings" timeout 180 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/TeamPaletteSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/team-palette-smoke.log"
+          grep -F "BB-D24 TEAM PALETTE SMOKE OK" "$RUNNER_TEMP/team-palette-smoke.log"
+          if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL' "$RUNNER_TEMP/team-palette-smoke.log"; then exit 1; fi
+          test "$(find "$BB_D24_SCREENSHOTS" -name '*.png' | wc -l)" -eq 12
+          (cd "$BB_D24_SCREENSHOTS" && sha256sum *.png > image-sha256.txt)
+          export BB_D27_SCREENSHOTS="$RUNNER_TEMP/bb-d27-screenshots"
+          mkdir -p "$BB_D27_SCREENSHOTS"
+          XDG_DATA_HOME="$RUNNER_TEMP/bb-d27-settings" timeout 180 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/LowPowerSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/low-power-smoke.log"
+          grep -F "BB-D27 LOW POWER SMOKE OK" "$RUNNER_TEMP/low-power-smoke.log"
+          if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL' "$RUNNER_TEMP/low-power-smoke.log"; then exit 1; fi
+          test "$(find "$BB_D27_SCREENSHOTS" -name '*.png' | wc -l)" -eq 8
+          (cd "$BB_D27_SCREENSHOTS" && sha256sum *.png > image-sha256.txt)
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/order-visual-smoke.log"; then exit 1; fi
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/attack-alert-smoke.log"; then exit 1; fi
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/selection-smoke.log"; then exit 1; fi
@@ -191,6 +205,24 @@ jobs:
           path: |
             ${{ runner.temp }}/bb-d23-screenshots
             ${{ runner.temp }}/match-speed-smoke.log
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: BB-D27-power-shortage-screenshots
+          path: |
+            ${{ runner.temp }}/bb-d27-screenshots
+            ${{ runner.temp }}/low-power-smoke.log
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: BB-D24-palette-screenshots
+          path: |
+            ${{ runner.temp }}/bb-d24-screenshots
+            ${{ runner.temp }}/team-palette-smoke.log
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v7
