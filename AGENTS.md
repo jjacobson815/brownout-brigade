@@ -13,3 +13,13 @@
 ## Definition of Done
 - Every change to `src/Rts.Core` MUST include xUnit tests in `tests/Rts.Core.Tests`.
 - Before finishing any turn, run `dotnet test` and fix all warnings or failures.
+- Manual test cases: every change that adds, alters or removes something a player can see, hear or do MUST update `docs/test-cases.csv` in the same pull request (rules below). If nothing needs updating, say so in the pull request.
+
+## Manual Test Cases
+`docs/test-cases.csv` is the source of the test cases the owner runs by hand. Their copy, with the results, is a Google Sheet.
+- New feature: add a row with the next free `BRB-` number. Never reuse or renumber an ID.
+- Changed behavior, key, button name or number: correct the steps and "What you should see". Fixed a fault that a row names as known: remove that sentence.
+- Removed feature: delete its row.
+- Set `Changed` to the day of the change (YYYY-MM-DD) on each row you touch, and list those IDs in the pull request.
+- Keep one thing per case, in plain words with the exact button names, runnable on its own. `Priority` is Must, Should or Extra; all Must cases together stay within about 45 minutes.
+- After the merge, whoever has Google Drive access copies the changed rows into the sheet by ID (columns A to H). Columns I to K (Result, Tested on, Notes) belong to the owner: never overwrite or move them away from their ID. When a case is deleted, mark it "Removed" in the sheet's Test column and keep the row.

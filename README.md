@@ -74,6 +74,10 @@ Launch the prototype from the Godot editor by opening `src/Rts.Godot/project.god
 godot --path src/Rts.Godot
 ```
 
+## Manual Test Cases
+
+`docs/test-cases.csv` lists the checks a person runs by hand. A change a player can see, hear or do updates it in the same pull request; the rules are in [AGENTS.md](AGENTS.md#manual-test-cases).
+
 ## Continuous Integration & Releases
 
 `.github/workflows/ci.yml` runs on every push and pull request:

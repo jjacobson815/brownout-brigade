@@ -1,0 +1,192 @@
+ID,Area,Priority,Where,Test,Steps,What you should see,Changed
+BRB-01,Start,Must,Desktop,Start the newest build,"1. Open the folder user_test on the desktop and run the Brownout Brigade script.
+2. Wait until the game window opens.","The script finishes without a red error. The start screen shows BROWNOUT BRIGADE, a list of maps, an opponent choice, START MATCH, a list of missions, and the buttons Controls, Field guide, Settings and Quit.",2026-12-26
+BRB-02,Start screen,Must,Start screen,Choose a map and an opponent,"1. Click three different maps in SKIRMISH MAP.
+2. Open the choice under OPPONENT.","The preview picture and the description change with each map. The opponent list offers Easy, Normal and Brutal.",2026-12-26
+BRB-03,Missions,Must,"Start screen, Mission 1",Win Mission 1: First Shift,"1. In MISSIONS click Mission 1: First Shift, then MISSION BRIEFING.
+2. Read the briefing, then click LAUNCH MISSION.
+3. Build a Power Plant, an Ore Refinery and a Barracks (click the card, wait for READY, click the card again, click green ground).
+4. Open the Infantry tab and train 3 Rifle Infantry.","The briefing shows a story, the goals and a hint. In the match a goal list at the top left marks each goal [Done] when you finish it. No enemy attacks before the Barracks stands. The third soldier ends the mission with VICTORY.",2026-12-26
+BRB-04,Results,Must,Right after the Mission 1 victory,Results screen after a win,"1. Look at the results screen.
+2. Click Next mission.
+3. Press Esc to go back to the start screen.","The screen shows the match time and a table with You and Opponent: units built and lost, buildings built and lost, credits from ore. Next mission opens the briefing of Mission 2. Back on the start screen, Mission 1 is marked [Done] and the completed count is at least 1.",2026-12-26
+BRB-05,Building,Must,"Skirmish: Switchyard, Easy",Place a building,"1. Choose Switchyard and Easy, then START MATCH.
+2. Click the Power Plant card in Buildings.
+3. When it says READY, click it again and move the mouse over the map near and far from your Construction Yard.
+4. Click where the preview is green.","The card counts up in percent while the credits go down bit by bit. The preview is green on free ground close to the Construction Yard and not green far away, on rocks or on other buildings. A click on bad ground places nothing. A click on green ground places the building.",2026-12-26
+BRB-06,Economy,Must,Same match,Ore Refinery and Ore Miner earn money,"1. Build an Ore Refinery close to the yellow ore.
+2. Watch the Ore Miner for a minute without giving it orders.","One Ore Miner appears for free with the refinery. It drives to the ore, fills up, drives back and unloads by itself. The credits at the top of the sidebar go up each time.",2026-12-26
+BRB-07,Units,Must,Same match,Train units,"1. Build a Barracks.
+2. Open Infantry and click Rifle Infantry three times.
+3. Build a War Factory, open Vehicles and train two Lancer Tanks.","The card shows the percent of the unit in work, and all three soldiers are finished one after the other. Soldiers come out of the Barracks and tanks out of the War Factory. Barracks and War Factory cards say LOCKED until what they need is built.",2026-12-26
+BRB-08,Selecting,Must,Same match,Select and move units,"1. Click one soldier.
+2. Drag a box around several units.
+3. Click empty ground.
+4. Right-click.","Selected units are clearly marked. The mouse pointer turns into a green move sign over ground, the units walk to the spot around obstacles, and a short green mark shows where you clicked. Right-click clears the selection.",2026-12-26
+BRB-09,Camera,Must,Same match,Move and zoom the camera,"1. With nothing selected, move with WASD, then with the arrow keys.
+2. Push the mouse to each edge of the window.
+3. Hold the middle mouse button and drag.
+4. Turn the mouse wheel both ways.
+5. Press Space.","The view follows each way of moving, smoothly and without getting stuck. It only scrolls at a narrow strip at the edge. The wheel zooms toward the mouse. Space returns to your start position.",2026-12-26
+BRB-10,Camera,Must,Same match,Minimap,"1. Click a far corner of the minimap.
+2. Hold the left button on it and drag back to your base.",The view jumps to the clicked place and follows the drag. A white frame on the minimap shows what you see. Known fault: near the edge of the map the frame looks bent (task BB-D34).,2026-12-26
+BRB-11,Fighting,Must,Same match,Attack-move into the enemy base and win,"1. Train 6 to 8 Mauler Tanks, or a mix with soldiers.
+2. Press F to select all fighters, press A, then click toward the opposite corner of the map.
+3. Attack a building directly by clicking it.
+4. Keep going until every enemy building is gone.","The mouse pointer turns red over enemies. On attack-move the units stop and fight what they meet, then go on. When the last enemy building falls, VICTORY appears. On Easy the first attack on you comes after about 7 to 8 minutes.",2026-12-26
+BRB-12,Fog,Must,Same match,Unknown ground stays hidden,"1. While sending units across the map, watch the black ground and the minimap.
+2. Bring the units back from a place you have seen.","Ground you never visited is fully black, with no rocks or enemies showing through. Around your units it is clear. Behind them it turns dim: you still see the ground and enemy buildings as last seen, but no enemy units.",2026-12-26
+BRB-13,Power,Must,"New match: Switchyard, Easy",Low power,"1. Build a Power Plant, a Barracks and a Gun Turret (Defenses tab).
+2. Click Sell in the sidebar, click the Power Plant, then right-click to stop selling.
+3. Look at the sidebar and the turret.
+4. Build a new Power Plant.","After the sale the sidebar says how much power is short, that building runs at 50% speed and that powered defenses are off. The turret shows NO POWER. All of it goes away when the new Power Plant stands. Nothing in the sidebar jumps to another place.",2026-12-26
+BRB-14,Menu,Must,Same match,Pause and resume,"1. Press Esc.
+2. Wait 10 seconds and look at the units and credits.
+3. Press Esc again.
+4. Click Menu (Esc) at the top right, then Resume.","SKIRMISH PAUSED appears with Resume, Restart match, Change map / difficulty, Quit to desktop, Settings, Controls and Field guide. Nothing moves and no sound plays while paused. The match goes on exactly where it was.",2026-12-26
+BRB-15,Results,Must,Same match,Lose a match,"1. Click Sell in the sidebar.
+2. Click every building you own, the Construction Yard last.","Selling gives back half the price each time. When the last building is gone, DEFEAT appears with the results. Play again starts a new match on the same map with the same opponent.",2026-12-26
+BRB-16,Air,Must,"Skirmish: Proving Ground, Easy",Bomb a target with jets,"1. Start Proving Ground with Easy.
+2. Right away, drag a box around the two jets on your Airfield.
+3. Click the ground about halfway to the bottom of the map, straight down the screen from your base.","The pointer is red. The jets take off one after the other, fly over everything, drop a row of bombs where you clicked, come back to their own pad and load new bombs. The hint line shows their state, for example Rearming. On this map tanks from a nearby enemy outpost attack within the first seconds. That is intended.",2026-12-26
+BRB-17,Sound,Must,"Any match, speakers on",Sounds play,"1. Give a move order, finish a unit and a building, and get into a fight.
+2. Listen for a minute.","You hear a short sound for orders, for finished units and placed buildings, and different ones for rifles, rockets and cannons. Nothing crackles, is much louder than the rest or repeats without end. Nobody has listened to these sounds yet, so write down any you dislike.",2026-12-26
+BRB-18,Start,Must,Any match,Quit the game,"1. Press Esc in a match and click Quit to desktop.
+2. Start the game again and click Quit on the start screen.","The game closes at once both times, without an error message.",2026-12-26
+BRB-19,Start screen,Should,Start screen,Use the start screen with the keyboard,"1. Press Tab and the arrow keys to move between the lists and buttons.
+2. Choose a map and an opponent, go to START MATCH and press Enter.","You always see which part is chosen, every part can be reached, and Enter starts the match you chose.",2026-12-26
+BRB-20,Start screen,Should,Start screen,Only what will start looks chosen,"1. Click a map, then click a mission.
+2. Look at both lists and at the preview.","The preview and text follow the last click. Known fault: the map stays highlighted as well, and the text of Mission 2 mentions ticks (task BB-D34).",2026-12-26
+BRB-21,Building,Should,"Skirmish: Switchyard, Easy",Cancel a building,"1. Click the Power Plant card and right-click it at about 50%.
+2. Queue it again, wait for READY, click it, then right-click on the map.
+3. Right-click the READY card.","Right-click on the card stops the work and gives back every credit spent. Right-click on the map only puts the preview away, and the card stays READY. Right-click on the READY card gives the full price back.",2026-12-26
+BRB-22,Building,Should,"Skirmish: Switchyard, Easy",One building at a time,"1. Click Power Plant, then click another unlocked building while it is in work.
+2. Rest the mouse on the second card.","The second click does nothing. The text next to the card says that the queue is busy and with what. Defenses have their own line, so a building and a defense can be in work together.",2026-12-26
+BRB-23,Building,Should,"Skirmish: Switchyard, Easy",Card explanations,"1. Rest the mouse on a card you can build, on one that says LOCKED, and on Repair, Sell and Primary.","A box shows the name, price, build time, power and what it is good for. For a locked card it says which building is missing. The box doesn't cover the card itself and goes away when you leave.",2026-12-26
+BRB-24,Building,Should,"Skirmish: Switchyard, Easy",Repair a damaged building,"1. Wait for an enemy attack, or use the case 'Bombs hurt your own base', to get a damaged building.
+2. Click Repair in the sidebar and click the building.
+3. Right-click to stop using the tool.","The building shows REPAIRING, its health bar fills up and credits go down slowly. A second click on it stops the repair. Below half health a building smokes, and the smoke ends once it is repaired.",2026-12-26
+BRB-25,Building,Should,"Skirmish: Switchyard, Easy",Sell a building,"1. Note your credits.
+2. Click Sell, click a finished building, then right-click.","The building goes away at once, and you get half its price back.",2026-12-26
+BRB-26,Building,Should,"Skirmish: Switchyard, Easy","Second producer, Primary and faster building","1. Build two Barracks.
+2. Select the second one and click Primary.
+3. Train a few soldiers.",The chosen Barracks shows PRIMARY and new soldiers come out there. With two Barracks soldiers are finished about a quarter faster. Primary is greyed out when no such building is selected.,2026-12-26
+BRB-27,Building,Should,"Skirmish: Switchyard, Easy",Rally point,"1. Select a Barracks.
+2. Click a spot on the ground.
+3. Train a soldier.",A flag and a straight line show the chosen spot while the Barracks is selected. The new soldier walks there by itself.,2026-12-26
+BRB-28,Building,Should,"Skirmish: Switchyard, Easy",Run out of money,"1. Build only a Power Plant and a Barracks, no refinery.
+2. Open Infantry and press Shift+X three times, then wait about a minute (faster with the ] key).","15 Rocket Infantry are ordered, but the money is enough for about 13. When the credits reach 0, the card and the Infantry tab show NO $, and work waits instead of being lost. Right-click on the card takes waiting soldiers off one at a time.",2026-12-26
+BRB-29,Building,Should,"Skirmish: Switchyard, Easy",Lose what a building needs,"1. Build a Power Plant, a Barracks, and start a soldier.
+2. Sell the Barracks while the soldier is in work.",The soldier's card goes back to LOCKED and the credits spent on that soldier come back. Nothing stays stuck in the queue.,2026-12-26
+BRB-30,Economy,Should,"Skirmish: Switchyard, Easy",Idle Ore Miner,"1. Select an Ore Miner and press S.
+2. Send your view elsewhere and press I, or click Miners in the sidebar.
+3. Click on ore with the miner selected.","The sidebar shows Miners and 1 idle. I or the button selects the miner and brings the view to it. After the order it works again, and the button goes away.",2026-12-26
+BRB-31,Economy,Should,"Skirmish: Switchyard, Easy",Several miners share the ore,"1. Build a second Ore Miner in Vehicles.
+2. Watch both for two minutes at the refinery.","Both keep working. They may wait for each other, but never block each other for good.",2026-12-26
+BRB-32,Selecting,Should,Any match with a mixed army,"Double-click, Shift and F","1. Double-click a soldier.
+2. Shift+click another unit, then Shift+click it again.
+3. Shift+drag a box around more units.
+4. Press F.","Double-click selects all units of that kind on the screen. Shift adds or removes one unit, and Shift with a box adds them all. F selects every fighter on the map but no Ore Miners.",2026-12-26
+BRB-33,Selecting,Should,Any match with a mixed army,Number groups,"1. Select some tanks and press Ctrl+1, then some soldiers and press Ctrl+2.
+2. Press 1, then 2.
+3. Press 1 twice quickly.",Each number brings back its group. Pressing it twice moves the view there. Units that died are no longer in the group.,2026-12-26
+BRB-34,Selecting,Should,Any match,Selection box edge cases,"1. Start a box and scroll the map while holding the button.
+2. With units selected, drag a box over empty ground.
+3. Start a box and press Esc, or right-click.",The box stays fixed to the ground where you began. An empty box keeps your selection. Esc or right-click cancels the box without opening the pause menu.,2026-12-26
+BRB-35,Orders,Should,Any match with soldiers or tanks,Orders in a row,"1. Select some ground units.
+2. Hold Shift and click three places on the ground.
+3. Press A, then Shift+click a fourth place.
+4. Deselect and select them again, then press S.","A dashed line with numbers shows the places in order, also after selecting them again. The units go there one after the other. S stops them and clears the line.",2026-12-26
+BRB-36,Orders,Should,Any match with units,Stop and cancel orders,"1. Send units far away and press S on the way.
+2. Press A, then right-click.
+3. Press A, then Esc.",S stops them where they are. Right-click or Esc leaves attack mode with the units still selected and doesn't open the pause menu.,2026-12-26
+BRB-37,Orders,Should,"Skirmish: Switchyard, Easy",Large group through a narrow place,"1. Collect 15 or more units.
+2. Send them all across the middle of the map.","They find their way around rocks and buildings and arrive together, more or less. None stay stuck, shake on the spot or walk through walls.",2026-12-26
+BRB-38,Fighting,Should,Any match,Each unit against what it is good at,"1. Let Rifle Infantry fight soldiers and tanks.
+2. Let Rocket Infantry fight tanks.
+3. Compare Lancer and Mauler Tanks.","Rifles beat soldiers quickly and barely scratch tanks. Rockets hurt tanks a lot. The Lancer is faster, the Mauler hits harder and lasts longer. Tank turrets turn toward the target before they fire.",2026-12-26
+BRB-39,Fighting,Should,"Skirmish: Switchyard, Easy",Pillbox and Gun Turret defend the base,"1. Build a Pillbox and a Gun Turret on the side facing the enemy.
+2. Select each one.
+3. Wait for the first attack (7 to 8 minutes on Easy; the ] key speeds it up).","A ring shows how far each one shoots, also while you place it. Both fire by themselves. The Pillbox is good against soldiers, the Gun Turret against tanks. In a power shortage the Pillbox keeps firing and the Gun Turret stops.",2026-12-26
+BRB-40,Fighting,Should,Any match under attack,Attack alert,"1. Let the enemy hit one of your buildings or an Ore Miner while you look elsewhere.
+2. Press L.","Above the minimap a yellow line says what is under attack, with a mark on the minimap and a warning sound. L moves the view to that place. The same fight doesn't repeat the alert all the time.",2026-12-26
+BRB-41,Air,Should,"Skirmish: Switchyard, Normal",Defend against enemy jets,"1. Build a Power Plant, a Barracks and two Flak Turrets within the first 3 minutes.
+2. Place them next to your Construction Yard and wait.",Enemy jets come after about 4 to 5 minutes. The Flak Turrets fire only at jets in the air. A jet that is hit enough falls burning to the ground. Without flak or Rocket Infantry the jets can destroy the whole base in under 6 minutes.,2026-12-26
+BRB-42,Air,Should,"Skirmish: Proving Ground, Easy",Jets: call back and safe click,"1. Send the jets far away and press S while they are in the air.
+2. Select them and move the pointer close to one of your own buildings.","S brings them back with the bombs they have left. Next to your own buildings the pointer turns green, and a click means return to base instead of dropping bombs.",2026-12-26
+BRB-43,Air,Should,"Skirmish: Proving Ground, Easy",Build an Airfield and more jets,"1. Build an Ore Refinery and then a second Airfield.
+2. Train jets in Aircraft until all pads are taken, then one more.",Each Airfield has 4 pads. The Aircraft tab hint shows how many are in use. With no free pad the last jet is not lost: its card shows NO PAD and it comes out as soon as a pad is free.,2026-12-26
+BRB-44,Hints,Should,"Settings: Hints on, Switchyard, Easy",Beginner hints,"1. Turn Hints on in Settings and start a match.
+2. Do exactly what each yellow hint says.","The hints lead you from Power Plant to Ore Refinery, Barracks, soldiers, attack-move and finding the enemy base. Each goes away when its step is done, and the card you need has a yellow frame. With Hints off none appear.",2026-12-26
+BRB-45,Menu,Should,Any match,Restart and change map,"1. Press Esc and click Restart match.
+2. Press Esc and click Change map / difficulty.","Restart begins the same map and opponent from zero, with full credits and no old units. Change map returns to the start screen with your last choice still selected.",2026-12-26
+BRB-46,Menu,Should,Start screen and paused match,Controls page,"1. Open Controls from the start screen and scroll to the end.
+2. Open it again from the pause menu.
+3. Close it with Esc, then with Back.","All keys are listed and readable. Closing returns to the page you came from, and in a match it stays paused.",2026-12-26
+BRB-47,Menu,Should,Start screen and paused match,Field guide,"1. Open Field guide.
+2. Click All, Units and Buildings, and a few entries.
+3. Scroll with Page Down.","There are 6 units and 9 buildings, each with price, health, strengths and a short note. Known fault: they are sorted by internal names (task BB-D34).",2026-12-26
+BRB-48,Settings,Should,"Start screen, then a match",Settings are remembered,"1. Change the volume, Mute sound, Reduced effects, Game speed, Team colors and Text size.
+2. Quit the game and start it again.
+3. Open Settings, also from the pause menu.","Everything is as you left it in both places, and each change works at once. Set it back to what you like afterwards.",2026-12-26
+BRB-49,Settings,Should,Any match,Volume and mute,"1. Pause and open Settings.
+2. Set the volume low, resume and listen. Do the same with Mute sound.",The volume follows the slider. With Mute sound on you hear nothing.,2026-12-26
+BRB-50,Settings,Should,Any match,Game speed,"1. Press ] twice, then [ until it stops.
+2. Set it back to 1×.","The speeds are 0.5×, 1×, 1.5× and 2×. A sign at the top shows any speed except 1×. Units, building and earning all change together.",2026-12-26
+BRB-51,Settings,Should,Any match,Full screen,"1. Press F11, then Alt+Enter.
+2. Use the Full Screen button in the sidebar and the switch in Settings.
+3. Alt+Tab to another program and back.","Every way switches between full screen and window, and nothing is cut off. After Alt+Tab the map doesn't scroll by itself, and the game reacts normally.",2026-12-26
+BRB-52,Settings,Should,"Large text, start screen and a match",Large text,"1. Set Text size to Large (125%).
+2. Look at the start screen, a mission briefing, the sidebar, the pause menu and the field guide.","All text is larger, nothing overlaps, and everything can still be reached by scrolling. Known fault: in a small window only one production card fits at a time (task BB-D33).",2026-12-26
+BRB-53,Settings,Should,Any match,Team colors,"1. In Settings try Sky blue / orange and Yellow / deep blue.
+2. Look at units, buildings, health bars and the minimap.","Units, buildings and minimap change at once. You can always tell your side from the enemy, also by shape on the minimap: circles and squares are yours, diamonds are the enemy.",2026-12-26
+BRB-54,Keys,Should,"Skirmish: Switchyard, Easy",Sidebar keys,"1. Press F1 to F5.
+2. Press the letters printed on the cards (Z X C V B).
+3. In Infantry press Shift+Z.
+4. Press H several times.","F1 to F5 open Buildings, Defenses, Infantry, Vehicles and Aircraft. The letter does the same as a click on its card, and cards never change place. Shift queues five soldiers. H jumps from one production building to the next.",2026-12-26
+BRB-55,Opponent,Should,"Skirmish: Switchyard, Normal",Play against Normal,1. Play a full match against Normal.,"The opponent builds a base, mines ore, scouts, attacks in growing groups and uses jets. It is harder than Easy, but you can beat it. Write down how long it took and whether it felt fair.",2026-12-26
+BRB-56,Speed,Should,"Skirmish: Gridiron Basin, Normal, full screen",Smooth in a large fight,"1. Play until both sides have 20 or more units, then fight in one place.
+2. Zoom all the way out.","The game stays playable: clicks react at once and the picture doesn't freeze. A known speed problem is being worked on (PR 48), so note how bad it is and how many screens were connected.",2026-12-26
+BRB-57,Missions,Should,Mission 2: Blackout Watch,Hold out for 3 minutes,"1. Launch Mission 2.
+2. Build an Ore Refinery and more defenses, and repair between attacks.","Four attacks come, each stronger than the last. A timer in the goal list runs to 3 minutes, and then VICTORY appears if the Construction Yard still stands.",2026-12-26
+BRB-58,Missions,Should,Mission 5: Grid Defense,Lose a mission and retry,"1. Launch Mission 5.
+2. Click Sell and sell two Power Plants.","DEFEAT appears at once, with Failed goal: Never drop into Low Power and a tip. The buttons say Retry mission and Mission select. Retry starts the mission from the beginning.",2026-12-26
+BRB-59,Missions,Should,Mission 3: Substation Strike,Attack without a base,"1. Launch Mission 3.
+2. Lead your group to the opposite corner and destroy the Command Relay.",You have no base and can't build. The goal list counts your units. The mission is won when the relay falls and lost when your last unit dies.,2026-12-26
+BRB-60,Missions,Should,Mission 4: Convoy Run,Escort the Ore Miners,"1. Launch Mission 4.
+2. Clear the way with the tanks, then send the Ore Miners to the refinery at the top of the map.",With 2 of 3 miners at the refinery you win. Losing two of them or the refinery loses the mission.,2026-12-26
+BRB-61,Missions,Should,Mission 6: Final Surge,Beat a full enemy base,"1. Launch Mission 6.
+2. Build an Airfield and destroy all enemy buildings.",Both goals must be done: the enemy base is gone and your Airfield stands. Losing the Airfield before the end means you need a new one.,2026-12-26
+BRB-62,Missions,Extra,Mission 7: Causeway Raid,Destroy the factory and the refinery,"1. Launch Mission 7.
+2. Attack the far corner with your group.",Destroying the War Factory and the Ore Refinery wins. Losing every unit loses.,2026-12-26
+BRB-63,Missions,Extra,Mission 8: Causeway Hold,Hold the causeway,"1. Launch Mission 8.
+2. Build a Power Plant first, then defenses, and hold out.","The timer runs to 3 minutes. The mission is lost if the Construction Yard falls or low power adds up to 10 seconds, and the goal list shows that count.",2026-12-26
+BRB-64,Missions,Extra,Mission 9: Lock Breach,Cross the canal,"1. Launch Mission 9.
+2. Build a War Factory, then destroy both canal Power Plants and the enemy Construction Yard.","There are only three ways across the canal. Each goal is marked [Done] when it happens, and all four are needed to win.",2026-12-26
+BRB-65,Missions,Extra,Mission 10: Ring Runner,Bring three Mauler Tanks through,"1. Launch Mission 10.
+2. Take one side of the ring road to the bottom corner of the map.",Three Mauler Tanks in the far corner win. With only two left the mission is lost.,2026-12-26
+BRB-66,Missions,Extra,Mission 11: Corridor Blackout,Destroy the three relays,"1. Launch Mission 11.
+2. Build an Airfield, clear the Flak Turrets with tanks, then bomb the three Relay Power Plants.",Each relay is its own goal. All three and the Airfield are needed to win.,2026-12-26
+BRB-67,Missions,Extra,Mission 12: Reservoir Siege,The last mission,"1. Launch Mission 12.
+2. Destroy the enemy Airfield and every other enemy building.",VICTORY appears and there is no Next mission button. After winning all missions the start screen shows 12/12 completed.,2026-12-26
+BRB-68,Missions,Extra,Any mission,Pause menu in a mission,"1. Press Esc during a mission.
+2. Click Restart mission, then press Esc and click Mission select.",The title says MISSION PAUSED. Restart begins the same mission again. Mission select returns to the start screen with that mission chosen.,2026-12-26
+BRB-69,Maps,Extra,"Easy, one minute on each map",Small and medium maps,"1. Start Switchyard, Rail Causeway, Proving Ground, Spillway, Three Locks and Ring Road one after the other.
+2. Look around your base and find the ore.","Each map starts without an error and matches its preview. You have room to build, and ore is close to your base. Known fault: near the corner a large part of the picture is black.",2026-12-26
+BRB-70,Maps,Extra,"Easy, one minute on each map",Large maps,"1. Start Gridiron Basin, Iron Beltway, Relay Corridor and Twin Reservoirs one after the other.
+2. Scroll across the whole map with the minimap.",Each map starts without an error and matches its preview. The view stops at the edge of the map.,2026-12-26
+BRB-71,Opponent,Extra,"Skirmish: any map, Brutal",Play against Brutal,1. Play a match against Brutal.,It is clearly harder than Normal: it decides faster and pulls damaged tanks back for repair. It must not know things it hasn't seen.,2026-12-26
+BRB-72,Air,Extra,"Skirmish: Proving Ground, Easy",Bombs hurt your own base,"1. Select both jets, press A, then click your own Construction Yard.","The jets bomb it even though it is yours, because A was pressed. The Construction Yard loses more than half its health, smokes and still stands. An alert appears.",2026-12-26
+BRB-73,Air,Extra,"Skirmish: Proving Ground, Easy",A jet without an Airfield,1. Send a jet far away and sell the Airfield while it flies.,The jet comes back and circles. Its state says NO PAD: build an Airfield. After about 30 seconds without a pad it crashes.,2026-12-26
+BRB-74,Settings,Extra,Any match with a fight,Reduced effects,"1. Fight or bomb something with Reduced effects off, then turn it on and do the same.","With it on there is no shaking of the picture, no bright flashes and less dust. Explosions and hits can still be seen.",2026-12-26
+BRB-75,Settings,Extra,Window mode and full screen,Free or trap the mouse,"1. In a window move the mouse out of the game.
+2. Press F10 and try again.
+3. Do the same in full screen.",In a window the mouse is free until you press F10. In full screen it stays inside until you press F10. Alt+Tab always frees it.,2026-12-26
+BRB-76,Keys,Extra,Any match with units selected,Key combinations do nothing by accident,"1. Press Ctrl+A, Ctrl+S and Alt+S with units selected.
+2. Pause and press letters, F1 and numbers.",None of them gives an order or changes the selection. In the pause menu the game keys do nothing.,2026-12-26
+BRB-77,Looks,Extra,Any match after a fight,Wrecks and ruins,"1. Destroy some vehicles and buildings and watch the place for a minute or two.
+2. Drive away so that it becomes dim.","Wrecks burn, then sink and fade. Buildings collapse and leave ruins for a while. In the dim area no smoke or wrecks show.",2026-12-26
+BRB-78,Results,Extra,Any long match,Numbers on the results screen,"1. Count your own Barracks and other buildings during a short match.
+2. Compare with the results at the end.",Your built and lost numbers fit what happened. One line names the biggest fight with its time.,2026-12-26
+BRB-79,Window,Extra,Window mode,Change the window size,"1. Make the window small, very wide and full height.
+2. Open the start screen and a match in each.","The picture always fills the window. Sidebar and menus stay complete and readable, and clicks hit what you point at.",2026-12-26
