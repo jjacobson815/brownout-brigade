@@ -109,9 +109,10 @@ public partial class MatchOverlay : CanvasLayer
         buttons.AddThemeConstantOverride("separation", 12);
         column.AddChild(buttons);
 
+        bool isMission = _sim.MatchChoice.MissionId is not null;
         _nextMission = new Button { Name = "NextMission", Text = "Next mission", CustomMinimumSize = new Vector2(150, 46), Visible = false };
         _again = new Button { Name = "PlayAgain", Text = "Play again", CustomMinimumSize = new Vector2(150, 46) };
-        var change = new Button { Name = "ChangeMap", Text = "Change map", CustomMinimumSize = new Vector2(150, 46) };
+        var change = new Button { Name = "ChangeMap", Text = isMission ? "Mission select" : "Change map", CustomMinimumSize = new Vector2(150, 46) };
         var quit = new Button { Name = "Quit", Text = "Quit", CustomMinimumSize = new Vector2(130, 46) };
         buttons.AddChild(_nextMission);
         buttons.AddChild(_again);
