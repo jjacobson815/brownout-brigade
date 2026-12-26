@@ -320,7 +320,17 @@ public partial class SidebarKeySmoke : Node
         try
         {
             ProcessMode = ProcessModeEnum.Always;
-            foreach (var size in new[] { new Vector2I(1280,720), new Vector2I(1920,1080) }) await RunSize(size);
+            // Shard real software-renderer CI by resolution, with the same full assertions per shard.
+            // No selector means both resolutions, as in the native smoke.
+            string? requestedSize = System.Environment.GetEnvironmentVariable("BB_D30_SIZE");
+            var sizes = requestedSize switch
+            {
+                null or "" => new[] { new Vector2I(1280,720), new Vector2I(1920,1080) },
+                "1280x720" => new[] { new Vector2I(1280,720) },
+                "1920x1080" => new[] { new Vector2I(1920,1080) },
+                _ => throw new InvalidOperationException("Unexpected BB_D30_SIZE: " + requestedSize)
+            };
+            foreach (var size in sizes) await RunSize(size);
             await SmokeSceneCleanup.Finish(this);
             GD.Print("BB-D30 SIDEBAR KEYS SMOKE OK");
             GetTree().Quit();
