@@ -251,8 +251,9 @@ public partial class SimDriver : Node3D
     private void BuildTerrain(MapDefinition map)
     {
         var ground = GetNode<MeshInstance3D>("Ground");
-        var plane = (PlaneMesh)ground.Mesh.Duplicate();
-        plane.Size = new Vector2(map.Width, map.Height);
+        // The scene template is shared. Do not reacquire its managed mesh wrapper
+        // after a match was freed; allocate an independent plane for this match.
+        var plane = new PlaneMesh { Size = new Vector2(map.Width, map.Height) };
         ground.Mesh = plane;
         ground.Position = new Vector3(map.Width / 2f, 0, map.Height / 2f);
         var layer = new Node3D { Name = "TerrainLayer" };
