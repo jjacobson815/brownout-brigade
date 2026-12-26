@@ -1,5 +1,6 @@
 using Godot;
 using Rts.Core.Missions;
+using Rts.Core.Replay;
 using Rts.Core.Simulation;
 
 namespace Rts.GodotApp;
@@ -22,6 +23,10 @@ public partial class MatchOverlay : CanvasLayer
     private Button _nextMission = null!;
     private Button _again = null!;
     private bool _leaving;
+    private Button _watch = null!;
+    private Label _watchStatus = null!;
+    private Task<MatchSaveSession.ReplayPlayback>? _preparing;
+    private MatchSaveSession? _originalForReplay;
     private bool _resultsPopulatedForEnd;
     private bool _progressRecorded;
 
@@ -105,6 +110,15 @@ public partial class MatchOverlay : CanvasLayer
         _biggestFightLabel.Modulate = new Color(0.95f, 0.85f, 0.45f);
         column.AddChild(_biggestFightLabel);
 
+        var watchRow = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+        _watch = new Button { Name = "WatchReplay", Text = "Watch replay", CustomMinimumSize = new Vector2(200, 46), Visible = false };
+        watchRow.AddChild(_watch);
+        column.AddChild(watchRow);
+        _watch.Pressed += BeginWatch;
+        _watchStatus = new Label { Name = "WatchReplayStatus", AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            HorizontalAlignment = HorizontalAlignment.Center, Visible = false };
+        column.AddChild(_watchStatus);
+
         var buttons = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         buttons.AddThemeConstantOverride("separation", 12);
         column.AddChild(buttons);
@@ -130,6 +144,58 @@ public partial class MatchOverlay : CanvasLayer
         };
     }
 
+    private void BeginWatch()
+    {
+        if (_leaving || _preparing is not null || _sim.CurrentSnapshot.Match.Phase != MatchPhase.Ended) return;
+        try
+        {
+            // Capture only managed state here. The completed original no
+            // longer advances; the worker never calls Godot or touches files.
+            var original = _sim.CompletedSessionForReplay();
+            _originalForReplay = original;
+            _watch.Disabled = true;
+            _watchStatus.Text = "Preparing replay…";
+            _watchStatus.Show();
+            _preparing = Task.Run(original.WatchCompletedMatch);
+        }
+        catch (ReplayValidationException)
+        {
+            ShowWatchFailure();
+        }
+    }
+
+    private void ShowWatchFailure()
+    {
+        _watch.Disabled = false;
+        _watchStatus.Text = "Could not prepare this replay. Your result is still available.";
+        _watchStatus.Show();
+    }
+
+    private void PollWatch()
+    {
+        if (_leaving || _preparing is not { IsCompleted: true } task) return;
+        _preparing = null;
+        try
+        {
+            var playback = task.GetAwaiter().GetResult();
+            SkirmishLaunch.SelectReplay(playback, _originalForReplay!, _sim.MatchChoice);
+            _leaving = true;
+            SkirmishLaunch.ChangeScene(GetTree(), SkirmishLaunch.MatchScene);
+        }
+        catch (ReplayValidationException)
+        {
+            ShowWatchFailure();
+        }
+    }
+
+    public override void _ExitTree()
+    {
+        // The worker owns only managed recording data, even if the user
+        // navigates away before preparation completes. Observe any fault.
+        if (_preparing is { } task)
+            _ = task.ContinueWith(t => { _ = t.Exception; }, TaskScheduler.Default);
+    }
+
     private void OpenNextMission()
     {
         if (_leaving || _sim.NextMission is not { } next) return;
@@ -148,6 +214,8 @@ public partial class MatchOverlay : CanvasLayer
 
     public override void _Process(double delta)
     {
+        PollWatch();
+        if (_leaving) return;
         var snap = _sim.CurrentSnapshot;
         bool ended = snap.Match.Phase == MatchPhase.Ended;
         bool localDefeated = snap.GetPlayer(SimDriver.LocalPlayerId)?.IsDefeated ?? false;
@@ -164,13 +232,14 @@ public partial class MatchOverlay : CanvasLayer
             _ => ("DEFEAT", new Color(1f, 0.3f, 0.3f))
         };
 
-        if (won && !_progressRecorded && snap.Mission is { } finishedMission)
+        if (won && !_sim.IsReturningResult && !_progressRecorded && snap.Mission is { } finishedMission)
         {
             _progressRecorded = true;
             MissionProgress.MarkCompleted(finishedMission.MissionId);
         }
 
         _nextMission.Visible = won && _sim.NextMission is not null;
+        _watch.Visible = ended;
 
         if (becomingVisible || (ended && !_resultsPopulatedForEnd))
         {

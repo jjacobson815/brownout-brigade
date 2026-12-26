@@ -95,6 +95,7 @@ public partial class BoxSelector : Control
 
     public override void _UnhandledInput(InputEvent @event)
     {
+        if (_sim.IsWatchingReplay) return;
         if (@event is InputEventKey { Pressed: true, Echo: false } key)
         {
             bool noCommandModifier = !key.CtrlPressed && !key.AltPressed && !key.MetaPressed;

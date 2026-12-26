@@ -247,6 +247,26 @@ jobs:
           if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL|WARNING:.*leak' "$RUNNER_TEMP/save-menu-smoke.log"; then exit 1; fi
           test "$(find "$BB_D25_SCREENSHOTS" -name '*.png' | wc -l)" -eq 32
           (cd "$BB_D25_SCREENSHOTS" && sha256sum *.png > image-sha256.txt)
+      - name: Run replay spectator smoke with real rendering
+        run: |
+          set -euo pipefail
+          godot="$(ls ~/godot/*/Godot_v*_linux.x86_64)"
+          export BB_D26_SCREENSHOTS="$RUNNER_TEMP/bb-d26-screenshots"
+          mkdir -p "$BB_D26_SCREENSHOTS" "$RUNNER_TEMP/bb-d26-settings"
+          BB_D26_ISOLATED_SETTINGS=1 XDG_DATA_HOME="$RUNNER_TEMP/bb-d26-settings" timeout 300 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/ReplaySpectatorSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/replay-smoke.log"
+          grep -F "BB-D26 REPLAY SPECTATOR SMOKE OK" "$RUNNER_TEMP/replay-smoke.log"
+          if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL|WARNING:.*leak' "$RUNNER_TEMP/replay-smoke.log"; then exit 1; fi
+          test "$(find "$BB_D26_SCREENSHOTS" -name '*.png' | wc -l)" -eq 20
+          (cd "$BB_D26_SCREENSHOTS" && sha256sum *.png > image-sha256.txt)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: BB-D26-replay-spectator
+          path: |
+            ${{ runner.temp }}/bb-d26-screenshots
+            ${{ runner.temp }}/replay-smoke.log
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@v7
         if: always()
         with:

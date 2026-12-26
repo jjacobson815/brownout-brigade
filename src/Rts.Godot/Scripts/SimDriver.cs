@@ -6,6 +6,7 @@ using Rts.Core.World;
 using Rts.Core.Rules;
 using Rts.Core.Simulation;
 using Rts.Core.Units;
+using Rts.Core.Vision;
 
 namespace Rts.GodotApp;
 
@@ -84,6 +85,15 @@ public partial class SimDriver : Node3D
     private MatchStatsRecorder _matchRecorder = null!;
     private MatchSaveSession _saveSession = null!;
     private bool _completedSlotHandled;
+    private SkirmishLaunch.ReplayRequest? _replay;
+    private VisibilitySnapshot? _replayVisibility;
+    private bool _leavingReplay;
+    public bool IsWatchingReplay => _replay is not null;
+    public bool IsReturningResult { get; private set; }
+    public bool ReplayPaused { get; private set; }
+    public bool ReplayFinished => _replay?.Playback.Finished == true;
+    public bool ReplayFailed { get; private set; }
+    public int ReplayTotalTicks => _replay?.Playback.TotalTicks ?? 0;
     public SkirmishChoice MatchChoice { get; private set; } = null!;
     public MissionDefinition? NextMission { get; private set; }
     public ulong MatchSeed { get; private set; }
@@ -101,9 +111,9 @@ public partial class SimDriver : Node3D
     {
         if (!Enum.IsDefined(speed)) return;
         Speed = speed;
-        _speedPanel.Visible = Speed != MatchSpeed.Normal;
-        _speedBadge.Text = $"SPEED  {MatchSpeedPreferences.Label(Speed)}";
-        if (remember) MatchSpeedPreferences.Save(Speed);
+        if (_speedPanel is not null) _speedPanel.Visible = Speed != MatchSpeed.Normal;
+        if (_speedBadge is not null) _speedBadge.Text = $"SPEED  {MatchSpeedPreferences.Label(Speed)}";
+        if (remember && !IsWatchingReplay) MatchSpeedPreferences.Save(Speed);
     }
 
     private void CreateSpeedBadge()
@@ -146,7 +156,7 @@ public partial class SimDriver : Node3D
     public override void _UnhandledInput(InputEvent @event)
     {
         if (@event is not InputEventKey { Pressed: true, Echo: false, CtrlPressed: false, AltPressed: false, MetaPressed: false, ShiftPressed: false } key ||
-            GetTree().Paused || _snapshot.Match.Phase == MatchPhase.Ended) return;
+            GetTree().Paused || _snapshot.Match.Phase == MatchPhase.Ended || IsReturningResult) return;
         int direction = key.Keycode switch { Key.Bracketleft => -1, Key.Bracketright => 1, _ => 0 };
         if (direction == 0) return;
         SetMatchSpeed((MatchSpeed)System.Math.Clamp((int)Speed + direction, 0, (int)MatchSpeed.Double));
@@ -250,18 +260,42 @@ public partial class SimDriver : Node3D
         _camera = GetNode<Camera3D>("Camera3D");
         string data = SkirmishLaunch.DataDirectory();
         MatchChoice = SkirmishLaunch.Choice ?? new SkirmishChoice("proving_ground", "normal");
-        _saveSession = SkirmishLaunch.TakeRestored() ?? MatchSaveSession.Create(data,
-            MatchChoice.MapId, MatchChoice.Difficulty, MatchChoice.Seed ?? SkirmishLaunch.NewSeed(), MatchChoice.MissionId);
-        _world = _saveSession.World;
-        _matchRecorder = _saveSession.Stats;
+        _replay = SkirmishLaunch.TakeReplay();
+        IsReturningResult = SkirmishLaunch.TakeReturningResult();
+        MapDefinition map;
+        MissionDefinition? mission;
+        string difficulty;
+        if (_replay is { } request)
+        {
+            var playback = request.Playback;
+            _world = playback.World;
+            _matchRecorder = playback.Stats;
+            map = playback.Map;
+            mission = playback.Mission;
+            difficulty = playback.Difficulty;
+            MatchSeed = playback.Seed;
+            var visible = Enumerable.Repeat(VisibilityState.Visible, map.Width * map.Height).ToArray();
+            _replayVisibility = new VisibilitySnapshot(map.Width, map.Height, visible);
+        }
+        else
+        {
+            _saveSession = SkirmishLaunch.TakeRestored() ?? MatchSaveSession.Create(data,
+                MatchChoice.MapId, MatchChoice.Difficulty, MatchChoice.Seed ?? SkirmishLaunch.NewSeed(), MatchChoice.MissionId);
+            _world = _saveSession.World;
+            _matchRecorder = _saveSession.Stats;
+            map = _saveSession.Map;
+            mission = _saveSession.Mission;
+            difficulty = _saveSession.Difficulty;
+            MatchSeed = _saveSession.Seed;
+            // The retained original result must not retire a file or record
+            // mission progress a second time when returning from the viewer.
+            _completedSlotHandled = IsReturningResult;
+        }
         _rules = _world.Rules;
         _tickIntervalSeconds = 1.0 / _rules.Sim.TickRateHz;
         AttackAlerts = new AttackAlertTracker(_rules, LocalPlayerId);
-        var map = _saveSession.Map;
-        var mission = _saveSession.Mission;
-        MatchSeed = _saveSession.Seed;
         NextMission = null;
-        if (mission is not null)
+        if (mission is not null && !IsWatchingReplay)
         {
             var missions = SkirmishLaunch.LoadMissions(data, _rules, SkirmishLaunch.LoadMaps(data, _rules));
             int idx = Array.FindIndex(missions, m => m.Id == mission.Id);
@@ -274,10 +308,10 @@ public partial class SimDriver : Node3D
         }
         else
         {
-            GD.Print($"SKIRMISH READY map={map.Id} difficulty={_saveSession.Difficulty} size={map.Width}x{map.Height} seed={MatchSeed}");
+            GD.Print($"SKIRMISH READY map={map.Id} difficulty={difficulty} size={map.Width}x{map.Height} seed={MatchSeed}");
         }
-        _snapshot = _world.CreateSnapshotForPlayer(LocalPlayerId);
-        HintsEnabled = HintPreferences.Load();
+        _snapshot = ReadSnapshot();
+        HintsEnabled = !IsWatchingReplay && HintPreferences.Load();
         RefreshTutorialHint();
 
         _unitVisualScene = GD.Load<PackedScene>("res://Scenes/UnitVisual.tscn");
@@ -304,10 +338,28 @@ public partial class SimDriver : Node3D
         CreateRallyMarker();
         _orderVisuals = new OrderVisuals { Name = "OrderVisuals" };
         AddChild(_orderVisuals);
-        AddChild(new MissionGoalOverlay { Name = "MissionGoalOverlay" });
-        AddChild(new MatchOverlay { Name = "MatchOverlay" });
-        CreateSpeedBadge();
-        AddChild(new PauseOverlay { Name = "PauseOverlay" });
+        if (IsWatchingReplay)
+        {
+            // No playable sidebar, selector, pause/save or campaign result
+            // overlay exists in the spectator presentation. Camera remains live.
+            var sidebar = GetNode<CanvasLayer>("Sidebar");
+            sidebar.Hide();
+            sidebar.ProcessMode = ProcessModeEnum.Disabled;
+            var selector = GetNode<BoxSelector>("BoxSelector");
+            selector.Hide();
+            selector.SetProcess(false);
+            selector.SetProcessUnhandledInput(false);
+            selector.ProcessMode = ProcessModeEnum.Disabled;
+            SetMatchSpeed(MatchSpeed.Normal, remember: false);
+            AddChild(new ReplayOverlay { Name = "ReplayOverlay" });
+        }
+        else
+        {
+            AddChild(new MissionGoalOverlay { Name = "MissionGoalOverlay" });
+            AddChild(new MatchOverlay { Name = "MatchOverlay" });
+            CreateSpeedBadge();
+            AddChild(new PauseOverlay { Name = "PauseOverlay" });
+        }
         TextSizePreferences.ApplyTree(this);
         SyncVisuals(1f, 1f);
 
@@ -368,21 +420,50 @@ public partial class SimDriver : Node3D
         }
     }
 
+    private SimSnapshot ReadSnapshot()
+    {
+        // Only a completed-match replay is entitled to reveal every tile.
+        // Existing renderer adapters use a local-view visibility contract; a
+        // fully visible replay-only snapshot is never produced for live play.
+        if (_replay is not null && _replayVisibility is { } visibility)
+            return _world.CreateSnapshot() with { ViewerPlayerId = LocalPlayerId, Visibility = visibility };
+        return _world.CreateSnapshotForPlayer(LocalPlayerId);
+    }
+
     public override void _Process(double delta)
     {
         double multiplier = MatchSpeedPreferences.Multiplier(Speed);
-        double matchDelta = delta * multiplier;
-        _presentationTicks += delta * Rules.Sim.TickRateHz;
-        AttackAlerts.UpdatePresentationTick(PresentationTick);
-        _accumulator += System.Math.Min(delta, 0.25) * multiplier;
+        bool advancing = !IsReturningResult && (IsWatchingReplay
+            ? !ReplayPaused && !ReplayFinished && !ReplayFailed
+            : _snapshot.Match.Phase != MatchPhase.Ended);
+        double matchDelta = advancing ? delta * multiplier : 0;
+        if (advancing)
+        {
+            _presentationTicks += delta * Rules.Sim.TickRateHz;
+            AttackAlerts.UpdatePresentationTick(PresentationTick);
+            _accumulator += System.Math.Min(delta, 0.25) * multiplier;
+        }
+        else _accumulator = 0;
 
         while (_accumulator >= _tickIntervalSeconds)
         {
             _accumulator -= _tickIntervalSeconds;
             var previous = _snapshot;
-            _saveSession.Step();
-            _snapshot = _world.CreateSnapshotForPlayer(LocalPlayerId);
-            if (!_completedSlotHandled && _saveSession.RestoredSaveDigest is { } digest &&
+            if (_replay is { } replay)
+            {
+                try { replay.Playback.Step(); }
+                catch (ReplayValidationException error)
+                {
+                    ReplayFailed = true;
+                    SetReplayPaused(true);
+                    GD.PushWarning("Replay stopped: " + error.Message);
+                    _accumulator = 0;
+                    break;
+                }
+            }
+            else _saveSession.Step();
+            _snapshot = ReadSnapshot();
+            if (!IsWatchingReplay && !_completedSlotHandled && _saveSession.RestoredSaveDigest is { } digest &&
                 (_snapshot.Match.Phase == MatchPhase.Ended || _snapshot.GetPlayer(LocalPlayerId)?.IsDefeated == true))
             {
                 _completedSlotHandled = true;
@@ -394,6 +475,13 @@ public partial class SimDriver : Node3D
             PlayTickEvents();
             PruneDeadSelections();
             RefreshTutorialHint();
+            // Do not keep stepping the finished original; its last hash and
+            // statistics are the source of the independently watched result.
+            if (_snapshot.Match.Phase == MatchPhase.Ended || ReplayFinished)
+            {
+                _accumulator = 0;
+                break;
+            }
         }
         RefreshTutorialHint();
 
@@ -403,7 +491,8 @@ public partial class SimDriver : Node3D
                             _snapshot.GetPlayer(LocalPlayerId)?.IsDefeated != true;
             if (_menuButton.Visible != canPause) _menuButton.Visible = canPause;
         }
-        SyncVisuals((float)(_accumulator / _tickIntervalSeconds), (float)matchDelta);
+        SyncVisuals(!advancing || _snapshot.Match.Phase == MatchPhase.Ended ? 1f :
+            (float)(_accumulator / _tickIntervalSeconds), (float)matchDelta);
         UpdatePlacementGhost();
         UpdateRallyMarker();
         UpdateDefenseRange();
@@ -413,12 +502,45 @@ public partial class SimDriver : Node3D
         _effects.Advance((float)matchDelta);
     }
 
-    public void SaveMatch(string path) => _saveSession.Save(path);
+    public void SaveMatch(string path)
+    {
+        if (IsWatchingReplay || IsReturningResult)
+            throw new ReplayValidationException("A watched or completed match cannot overwrite the saved slot.");
+        _saveSession.Save(path);
+    }
 
-    public void OpenPauseMenu() => GetNode<PauseOverlay>("PauseOverlay").Open();
+    internal MatchSaveSession CompletedSessionForReplay()
+    {
+        if (IsWatchingReplay || _world.Match.Phase != MatchPhase.Ended)
+            throw new ReplayValidationException("Only a completed live match can be watched.");
+        return _saveSession;
+    }
+
+    public void SetReplayPaused(bool paused)
+    {
+        if (!IsWatchingReplay) return;
+        ReplayPaused = paused;
+        _accumulator = 0;
+        Audio.SetPaused(paused);
+    }
+
+    public void ReturnFromReplay()
+    {
+        if (_leavingReplay || _replay is not { } replay) return;
+        _leavingReplay = true;
+        SkirmishLaunch.SelectCompletedResult(replay.Original, replay.Choice);
+        SkirmishLaunch.ChangeScene(GetTree(), SkirmishLaunch.MatchScene);
+    }
+
+    public void OpenPauseMenu()
+    {
+        if (IsWatchingReplay) { SetReplayPaused(!ReplayPaused); return; }
+        GetNode<PauseOverlay>("PauseOverlay").Open();
+    }
 
     public void SubmitCommand(ISimCommand command)
     {
+        if (IsWatchingReplay || IsReturningResult || _snapshot.Match.Phase == MatchPhase.Ended) return;
         _world.EnqueueCommand(command);
         _orderVisuals.ObserveSubmission(command, _snapshot);
         // The acknowledgement says the local UI submitted an order, not that
@@ -430,12 +552,14 @@ public partial class SimDriver : Node3D
 
     public void BeginPlacementMode(string buildingDefId)
     {
+        if (IsWatchingReplay || IsReturningResult || _snapshot.Match.Phase == MatchPhase.Ended) return;
         _placingBuildingDefId = buildingDefId;
         _cursorMode = CursorMode.Select;
     }
 
     public void SetCursorMode(CursorMode mode)
     {
+        if (IsWatchingReplay || IsReturningResult || _snapshot.Match.Phase == MatchPhase.Ended) return;
         _cursorMode = mode;
         if (mode != CursorMode.Select)
         {
@@ -462,6 +586,7 @@ public partial class SimDriver : Node3D
 
     public void SetSelectedUnits(IEnumerable<int> unitIds)
     {
+        if (IsWatchingReplay || IsReturningResult || _snapshot.Match.Phase == MatchPhase.Ended) return;
         // Snapshot the request before replacing it: additive gestures may enumerate the current selection.
         var requested = unitIds.ToHashSet();
         _selectedBuildingId = null;
@@ -496,6 +621,7 @@ public partial class SimDriver : Node3D
 
     public void SelectBuilding(int buildingId)
     {
+        if (IsWatchingReplay || IsReturningResult || _snapshot.Match.Phase == MatchPhase.Ended) return;
         _selectedUnitIds.Clear();
         _selectedBuildingId = buildingId;
     }
