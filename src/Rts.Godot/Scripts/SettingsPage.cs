@@ -9,7 +9,7 @@ public partial class SettingsPage : Control
     private readonly Action<TeamPalette>? _paletteChanged;
     private HSlider _volume = null!;
     private CheckButton _mute = null!, _hints = null!, _reduced = null!, _fullScreen = null!;
-    private OptionButton _speed = null!, _palette = null!;
+    private OptionButton _speed = null!, _palette = null!, _textSize = null!;
     private Control? _returnFocus, _previousPanel;
 
     public SettingsPage() { }
@@ -33,11 +33,11 @@ public partial class SettingsPage : Control
         {
             BgColor = new Color("#1c2a30"), BorderColor = new Color("#68848b"),
             BorderWidthLeft = 1, BorderWidthRight = 1, BorderWidthTop = 1, BorderWidthBottom = 1,
-            ContentMarginLeft = 28, ContentMarginRight = 28, ContentMarginTop = 24, ContentMarginBottom = 24
+            ContentMarginLeft = 28, ContentMarginRight = 28, ContentMarginTop = 20, ContentMarginBottom = 20
         });
         center.AddChild(panel);
         var col = new VBoxContainer();
-        col.AddThemeConstantOverride("separation", 16);
+        col.AddThemeConstantOverride("separation", 12);
         panel.AddChild(col);
         var title = new Label { Text = "SETTINGS", HorizontalAlignment = HorizontalAlignment.Center };
         title.AddThemeFontSizeOverride("font_size", 28);
@@ -92,6 +92,18 @@ public partial class SettingsPage : Control
         };
         paletteRow.AddChild(_palette);
         col.AddChild(paletteRow);
+        var textRow = new HBoxContainer();
+        textRow.AddChild(new Label { Text = "Text size", SizeFlagsHorizontal = SizeFlags.ExpandFill });
+        _textSize = new OptionButton { Name = "TextSize", CustomMinimumSize = new Vector2(195, 0) };
+        _textSize.AddItem("Normal");
+        _textSize.AddItem("Large (125%)");
+        _textSize.ItemSelected += index =>
+        {
+            TextSizePreferences.Save((UiTextSize)index);
+            TextSizePreferences.ApplyTree(_sim is not null ? _sim : GetParent());
+        };
+        textRow.AddChild(_textSize);
+        col.AddChild(textRow);
         _fullScreen = new CheckButton { Name = "FullScreenToggle", Text = "Full screen  (F11)" };
         _fullScreen.Toggled += enabled =>
         {
@@ -124,6 +136,7 @@ public partial class SettingsPage : Control
         _reduced.SetPressedNoSignal(_sim?.ReducedEffects ?? EffectsPreferences.Load());
         _speed.Select((int)(_sim?.Speed ?? MatchSpeedPreferences.Load()));
         _palette.Select((int)(_sim?.Palette ?? TeamPalettePreferences.Load()));
+        _textSize.Select((int)TextSizePreferences.Current);
         _fullScreen.SetPressedNoSignal(ReadFullScreenState());
         previousPanel.Visible = false;
         Visible = true;

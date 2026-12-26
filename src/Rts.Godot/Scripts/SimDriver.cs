@@ -127,9 +127,11 @@ public partial class SimDriver : Node3D
             Text = "Menu (Esc)",
             TooltipText = "Pause match, open Settings, Controls, or Field Guide (Esc)",
             FocusMode = Control.FocusModeEnum.None,
+            GrowHorizontal = Control.GrowDirection.Begin,
+            GrowVertical = Control.GrowDirection.End,
             AnchorLeft = 1f,
             AnchorRight = 1f,
-            OffsetLeft = -336,
+            OffsetLeft = -362,
             OffsetRight = -250,
             OffsetTop = 9,
             OffsetBottom = 38
@@ -318,6 +320,7 @@ public partial class SimDriver : Node3D
         AddChild(new MatchOverlay { Name = "MatchOverlay" });
         CreateSpeedBadge();
         AddChild(new PauseOverlay { Name = "PauseOverlay" });
+        TextSizePreferences.ApplyTree(this);
         SyncVisuals(1f, 1f);
 
         if (GetNodeOrNull<OrthoCamera>("Camera3D") is { } cam)

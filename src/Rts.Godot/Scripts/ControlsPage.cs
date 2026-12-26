@@ -7,7 +7,7 @@ public partial class ControlsPage : Control
 {
     internal static readonly (string Input, string Action)[] Rows =
     [
-        ("Arrow keys / screen edges / middle-drag", "Pan the camera"),
+        ("Arrow keys / screen edges / middle-drag", "Pan the camera (narrow screen-edge strip)"),
         ("WASD (no units selected)", "Pan the camera"),
         ("Mouse wheel", "Zoom camera in/out"),
         ("Space / Home", "Starting view / own living Construction Yard (starting view if none)"),
@@ -15,9 +15,9 @@ public partial class ControlsPage : Control
         ("Minimap left-click / drag", "Move camera; shows ground/known ore, own forces and currently visible enemies"),
         ("Ctrl+1–9", "Save selected living units to a control group"),
         ("1–9 / double press", "Recall group / center camera on group"),
-        ("F11 / Alt+Enter / Sidebar Full Screen", "Toggle full screen (remembered)"),
+        ("F11 / Alt+Enter / Settings or Sidebar Full Screen", "Toggle full screen (remembered)"),
         ("Esc", "Cancel placement, cursor tool or selection drag first; otherwise pause / resume"),
-        ("F10", "Free or trap mouse; Alt-Tab always frees it"),
+        ("F10", "Trap or free mouse (trapped by default in Full Screen, free in Windowed; Alt-Tab always frees it)"),
         ("[ / ]", "Slower / faster match speed (0.5×, 1×, 1.5×, 2×; remembered)"),
         ("Left-click own unit / building", "Select it"),
         ("Left-drag", "Box-select units; box stays map-anchored while panning/zooming; empty box keeps selection"),

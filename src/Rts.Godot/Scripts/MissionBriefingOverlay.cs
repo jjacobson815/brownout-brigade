@@ -48,7 +48,7 @@ public partial class MissionBriefingOverlay : Control
             ContentMarginTop = 24,
             ContentMarginBottom = 24
         });
-        center.AddChild(panel);
+        TextSizePreferences.AddScrollablePanel(center, panel, new Vector2(800, 650));
 
         var col = new VBoxContainer();
         col.AddThemeConstantOverride("separation", 14);
@@ -66,6 +66,7 @@ public partial class MissionBriefingOverlay : Control
         _titleLabel = new Label
         {
             Name = "BriefingTitle",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
             HorizontalAlignment = HorizontalAlignment.Center
         };
         _titleLabel.AddThemeFontSizeOverride("font_size", 30);
@@ -157,6 +158,7 @@ public partial class MissionBriefingOverlay : Control
                 ? new Color("#e4f2e9")
                 : new Color("#f3b2a6"));
             _goalsList.AddChild(label);
+            TextSizePreferences.ApplyTree(label);
         }
 
         if (!string.IsNullOrWhiteSpace(mission.Hint))

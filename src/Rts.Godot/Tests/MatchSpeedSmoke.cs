@@ -52,14 +52,26 @@ public partial class MatchSpeedSmoke : Node
         string? folder = System.Environment.GetEnvironmentVariable("BB_D23_SCREENSHOTS");
         if (DisplayServer.GetName() == "headless" || string.IsNullOrWhiteSpace(folder)) return;
         Directory.CreateDirectory(folder);
-        await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
-        using var image = GetViewport().GetTexture().GetImage();
-        Check(image.GetWidth() == size.X && image.GetHeight() == size.Y, $"actual {tag} {size}");
-        Check(image.SavePng(Path.Combine(folder, $"{tag}-{size.X}x{size.Y}.png")) == Error.Ok, $"saved {tag}");
+        // Keep real 3D for screenshots; the intervening input/layout checks only need UI.
+        bool disabled = GetViewport().Disable3D;
+        try
+        {
+            if (disabled)
+            {
+                GetViewport().Disable3D = false;
+                await Frames(3);
+            }
+            await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+            using var image = GetViewport().GetTexture().GetImage();
+            Check(image.GetWidth() == size.X && image.GetHeight() == size.Y, $"actual {tag} {size}");
+            Check(image.SavePng(Path.Combine(folder, $"{tag}-{size.X}x{size.Y}.png")) == Error.Ok, $"saved {tag}");
+        }
+        finally { GetViewport().Disable3D = disabled; }
     }
     private async Task<ulong> CheckSpeed(MatchSpeed speed)
     {
         var sim = await CreateFixture();
+        GetViewport().Disable3D = true;
         sim.SetMatchSpeed(speed, remember: false);
         var panel = sim.GetNode<PanelContainer>("MatchSpeedOverlay/MatchSpeedPanel");
         Check(panel.Visible == (speed != MatchSpeed.Normal), $"{speed} badge state correct");
@@ -77,6 +89,7 @@ public partial class MatchSpeedSmoke : Node
         GD.Print($"BB-D23 SPEED {speed} tick=1000 hash={hash:X16} frames={frames}");
         sim.QueueFree();
         await Frames(3);
+        GetViewport().Disable3D = false;
         return hash;
     }
     private static void AlertClock(SimDriver sim)
@@ -103,6 +116,7 @@ public partial class MatchSpeedSmoke : Node
     private async Task CheckClocks()
     {
         var sim = await CreateFixture("proving_ground");
+        GetViewport().Disable3D = true;
         sim.SetMatchSpeed(MatchSpeed.Double, remember: false);
         AlertClock(sim);
         var view = sim.CurrentSnapshot;
@@ -124,6 +138,7 @@ public partial class MatchSpeedSmoke : Node
         Check(Engine.TimeScale == 1.0, "global engine time scale unchanged (camera/audio remain real time)");
         sim.QueueFree();
         await Frames(3);
+        GetViewport().Disable3D = false;
     }
 
     private async Task CheckControls(Vector2I size)
@@ -132,6 +147,7 @@ public partial class MatchSpeedSmoke : Node
         SkirmishLaunch.Select(new SkirmishChoice("proving_ground", "normal", 2026));
         SkirmishLaunch.ChangeScene(GetTree(), SkirmishLaunch.MatchScene);
         var sim = await Scene<SimDriver>();
+        GetViewport().Disable3D = true;
         sim.SetProcess(false);
         sim.SetMatchSpeed(MatchSpeed.Normal, remember: false);
         await KeyPress(Key.Bracketleft);
@@ -176,11 +192,14 @@ public partial class MatchSpeedSmoke : Node
         ((Button)fresh.GetNode<PauseOverlay>("PauseOverlay").FindChild("ChangeMap", true, false)!).EmitSignal(Button.SignalName.Pressed);
         await Scene<StartScreen>();
         Check(!GetTree().Paused && !IsInstanceValid(fresh), "change map frees match");
+        GetViewport().Disable3D = false;
     }
 
     private async Task Profile(Vector2I size)
     {
         if (DisplayServer.GetName() != "headless") GetWindow().Size = size;
+        // This is a real renderer performance measurement, not a UI-only test.
+        GetViewport().Disable3D = false;
         var sim = await CreateFixture("proving_ground");
         sim.SetMatchSpeed(MatchSpeed.Double, remember: false);
         var world = World(sim);

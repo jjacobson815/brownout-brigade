@@ -59,6 +59,7 @@ public partial class StartScreen : Control
                 return;
             }
             BuildMenu();
+            TextSizePreferences.ApplyTree(this);
         }
         catch (Exception e)
         {
@@ -82,7 +83,7 @@ public partial class StartScreen : Control
             BorderWidthLeft = 1, BorderWidthRight = 1, BorderWidthTop = 1, BorderWidthBottom = 1,
             ContentMarginLeft = 32, ContentMarginRight = 32, ContentMarginTop = 24, ContentMarginBottom = 24
         });
-        center.AddChild(_mainPanel);
+        TextSizePreferences.AddScrollablePanel(center, _mainPanel, new Vector2(920, 650));
         var column = new VBoxContainer();
         column.AddThemeConstantOverride("separation", 12);
         _mainPanel.AddChild(column);

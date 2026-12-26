@@ -173,6 +173,33 @@ jobs:
           done
           test "$(find "$BB_D30_SCREENSHOTS" -name '*.png' | wc -l)" -eq 14
           (cd "$BB_D30_SCREENSHOTS" && sha256sum *.png > image-sha256.txt)
+          export BB_D29_SCREENSHOTS="$RUNNER_TEMP/bb-d29-screenshots"
+          mkdir -p "$BB_D29_SCREENSHOTS"
+          XDG_DATA_HOME="$RUNNER_TEMP/bb-d29-settings" BB_D29_ISOLATED_SETTINGS=1 timeout 600 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/TextSizeSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/text-size-smoke.log"
+          grep -F "BB-D29 TEXT SIZE SMOKE OK" "$RUNNER_TEMP/text-size-smoke.log"
+          if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL|ObjectDB instances were leaked' "$RUNNER_TEMP/text-size-smoke.log"; then exit 1; fi
+          for mode in normal large; do
+            for dims in 1280x720 1920x1080; do
+              folder="$BB_D29_SCREENSHOTS/$mode-$dims"
+              test "$(find "$folder" -name '*.png' | wc -l)" -eq 17
+              (cd "$folder" && sha256sum *.png > image-sha256.txt)
+            done
+          done
+          for mode in write read; do
+            XDG_DATA_HOME="$RUNNER_TEMP/bb-d29-persistence" BB_D29_ISOLATED_SETTINGS=1 timeout 60 "$godot" --headless --path src/Rts.Godot --audio-driver Dummy res://Tests/TextSizeSmoke.tscn -- --bb-d29-$mode 2>&1 | tee "$RUNNER_TEMP/d29-settings-$mode.log"
+            grep -F "BB-D29 SETTINGS ${mode^^} OK" "$RUNNER_TEMP/d29-settings-$mode.log"
+            if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL' "$RUNNER_TEMP/d29-settings-$mode.log"; then exit 1; fi
+          done
+          export BB_D31_SCREENSHOTS="$RUNNER_TEMP/bb-d31-screenshots"
+          mkdir -p "$BB_D31_SCREENSHOTS"
+          for size in 1280x720 1920x1080; do
+            BB_D31_SIZE="$size" BB_D31_ISOLATED_SETTINGS=1 XDG_DATA_HOME="$RUNNER_TEMP/bb-d31-settings-$size" timeout 180 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/CardStabilitySmoke.tscn 2>&1 | tee "$RUNNER_TEMP/card-stability-$size.log"
+            grep -F "BB-D31 CARD STABILITY SMOKE OK" "$RUNNER_TEMP/card-stability-$size.log"
+            if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL|ObjectDB instances were leaked' "$RUNNER_TEMP/card-stability-$size.log"; then exit 1; fi
+            test "$(find "$BB_D31_SCREENSHOTS" -name "*-$size.png" | wc -l)" -eq 6
+          done
+          test "$(find "$BB_D31_SCREENSHOTS" -name '*.png' | wc -l)" -eq 12
+          (cd "$BB_D31_SCREENSHOTS" && sha256sum *.png > image-sha256.txt)
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/order-visual-smoke.log"; then exit 1; fi
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/attack-alert-smoke.log"; then exit 1; fi
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/selection-smoke.log"; then exit 1; fi
@@ -235,6 +262,59 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
+          name: BB-D31-fixed-card-slots
+          path: |
+            ${{ runner.temp }}/bb-d31-screenshots
+            ${{ runner.temp }}/card-stability-*.log
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: BB-D29-text-normal-1280x720
+          path: |
+            ${{ runner.temp }}/bb-d29-screenshots/normal-1280x720
+            ${{ runner.temp }}/text-size-smoke.log
+            ${{ runner.temp }}/d29-settings-write.log
+            ${{ runner.temp }}/d29-settings-read.log
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: BB-D29-text-normal-1920x1080
+          path: |
+            ${{ runner.temp }}/bb-d29-screenshots/normal-1920x1080
+            ${{ runner.temp }}/text-size-smoke.log
+            ${{ runner.temp }}/d29-settings-write.log
+            ${{ runner.temp }}/d29-settings-read.log
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: BB-D29-text-large-1280x720
+          path: |
+            ${{ runner.temp }}/bb-d29-screenshots/large-1280x720
+            ${{ runner.temp }}/text-size-smoke.log
+            ${{ runner.temp }}/d29-settings-write.log
+            ${{ runner.temp }}/d29-settings-read.log
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: BB-D29-text-large-1920x1080
+          path: |
+            ${{ runner.temp }}/bb-d29-screenshots/large-1920x1080
+            ${{ runner.temp }}/text-size-smoke.log
+            ${{ runner.temp }}/d29-settings-write.log
+            ${{ runner.temp }}/d29-settings-read.log
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
           name: BB-D30-sidebar-keys-screenshots
           path: |
             ${{ runner.temp }}/bb-d30-screenshots
@@ -287,6 +367,26 @@ jobs:
         with:
           name: BB-D11-hints-controls-screenshots
           path: ${{ runner.temp }}/bb-d11-screenshots
+          if-no-files-found: error
+          retention-days: 14
+      - name: Run AG04 play-test regression smoke
+        run: |
+          set -euo pipefail
+          godot="$(ls ~/godot/*/Godot_v*_linux.x86_64)"
+          export AG04_FAULTS_SCREENSHOTS="$RUNNER_TEMP/ag04-faults-screenshots"
+          mkdir -p "$AG04_FAULTS_SCREENSHOTS" "$RUNNER_TEMP/ag04-faults-settings"
+          XDG_DATA_HOME="$RUNNER_TEMP/ag04-faults-settings" timeout 180 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/Ag04FaultsSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/ag04-faults-smoke.log"
+          grep -F "AG04_FAULTS_SMOKE_OK" "$RUNNER_TEMP/ag04-faults-smoke.log"
+          if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL|ObjectDB instances were leaked' "$RUNNER_TEMP/ag04-faults-smoke.log"; then exit 1; fi
+          test "$(find "$AG04_FAULTS_SCREENSHOTS" -name '*.png' | wc -l)" -eq 5
+          (cd "$AG04_FAULTS_SCREENSHOTS" && sha256sum *.png > image-sha256.txt)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: AG04-faults-screenshots
+          path: |
+            ${{ runner.temp }}/ag04-faults-screenshots
+            ${{ runner.temp }}/ag04-faults-smoke.log
           if-no-files-found: error
           retention-days: 14
       - name: Capture actual map edges and terrain

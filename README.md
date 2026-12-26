@@ -114,7 +114,7 @@ seed is retained on restart.
 
 | Input | Action |
 | :--- | :--- |
-| **Arrow Keys / Screen Edges / Middle-Drag** | Pan the 45° orthographic camera |
+| **Arrow Keys / Screen Edges / Middle-Drag** | Pan the 45° orthographic camera (edge-panning uses a narrow screen-edge strip) |
 | **WASD** | Pan the camera while no units are selected |
 | **Mouse Wheel** | Zoom orthographic camera in/out |
 | **Space / Home** | Return to starting view / center the living own Construction Yard (starting view if none) |
@@ -122,9 +122,9 @@ seed is retained on restart.
 | **Minimap Left-Click / Drag** | Move the camera to a map location; ground and known ore, own forces, and currently visible enemies only |
 | **Ctrl+1–9** | Save the selected living units to a control group (overwrites that group) |
 | **1–9** | Recall a nonempty group (dead units are removed); press the same number twice quickly to center the camera on the group |
-| **F11 / Alt+Enter / Sidebar Full Screen** | Toggle full screen (remembered between launches) |
+| **F11 / Alt+Enter / Settings or Sidebar Full Screen** | Toggle full screen (remembered between launches) |
 | **Esc** | Cancel placement, cursor tool or selection drag first; otherwise pause / resume the match |
-| **F10** | Free the mouse from the window, or trap it again. It starts trapped so that panning does not stop at the window border; Alt-Tab always frees it |
+| **F10** | Trap or free the mouse inside the window. Full screen traps the mouse by default; windowed mode leaves it free until toggled; Alt-Tab always frees it |
 | **[ / ]** | Slower / faster match speed (0.5×, 1×, 1.5×, 2×; remembered, also in pause menu) |
 | **Left-Click (own unit / building)** | Select it |
 | **Left-Drag** | Box-select units. The box stays anchored to the map while you pan or zoom; an empty box keeps the current selection |
@@ -152,7 +152,7 @@ seed is retained on restart.
 | **Playfield Left-Click (Placement)** | Place `READY` building when ghost is green (within 6-tile build radius) |
 | **Playfield Right-Click (Placement)** | Exit building placement mode |
 
-The production shortcuts use the labels printed on the current keyboard layout (not physical US-key positions) and do nothing while the pause menu or its pages are open.
+The production shortcuts use the labels printed on the current keyboard layout (not physical US-key positions) and do nothing while the pause menu or its pages are open. Card positions and keys stay fixed as prerequisites unlock or are lost; the early-tech path is listed first.
 
 Order feedback on currently visible ground uses a brief arrow for move, diamond-arrow for attack-move,
 and crossed ring for attack. A selected Barracks or War Factory shows its rally flag and straight indicator
@@ -188,7 +188,7 @@ locations from the local player's snapshot; they never affect the simulation.
 ### Sound effects
 
 The Settings page (from the start screen or pause menu) holds Sound volume, Mute,
-Hints, Reduced effects, Game speed and Team colors. Esc or Back returns to the previous menu.
+Hints, Reduced effects, Game speed, Team colors, Text size (Normal / Large 125%) and Full screen (F11). Text size is remembered; only interface fonts and scrollable layouts change, not the match view. Esc or Back returns to the previous menu.
 The Sound volume slider and Mute switch are remembered in the local
 `user://settings.cfg` audio section. All audio is generated in `art/build_sounds.py`
 (Python standard library); no recorded sound, voice lines or music. Regenerate with

@@ -14,6 +14,18 @@ public partial class SidebarKeySmoke : Node
     private static readonly Key[] TabKeys = [Key.F1, Key.F2, Key.F3, Key.F4, Key.F5];
     private static readonly Key[] Keys = [Key.Z, Key.X, Key.C, Key.V, Key.B, Key.N, Key.M, Key.Comma];
     private static readonly string[] Names = ["Z", "X", "C", "V", "B", "N", "M", ","];
+    private static readonly string[][] FixedIds =
+    [
+        ["power_plant", "refinery", "barracks", "war_factory", "airfield"],
+        ["pillbox", "gun_turret", "flak_turret"],
+        ["infantry", "rocket_infantry"],
+        ["harvester", "light_tank", "heavy_tank"],
+        ["bomber"]
+    ];
+    private static TechItemSnapshot[] ExpectedCards(PlayerSnapshot player, int tab) =>
+        FixedIds[tab].Select(id => player.AvailableBuildings.Concat(player.AvailableUnits)
+            .Single(item => item.DefId == id && item.Tab == Tabs[tab])).ToArray();
+
     private static void Check(bool condition, string label)
     {
         if (!condition) throw new InvalidOperationException(label);
@@ -49,10 +61,21 @@ public partial class SidebarKeySmoke : Node
         string? folder = System.Environment.GetEnvironmentVariable("BB_D30_SCREENSHOTS");
         if (DisplayServer.GetName() == "headless" || string.IsNullOrWhiteSpace(folder)) return;
         Directory.CreateDirectory(folder);
-        await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
-        using var image = GetViewport().GetTexture().GetImage();
-        Check(image.GetWidth() == size.X && image.GetHeight() == size.Y, $"actual {tag} {size}");
-        Check(image.SavePng(Path.Combine(folder, $"{tag}-{size.X}x{size.Y}.png")) == Error.Ok, "screenshot saved: " + tag);
+        // Keep real 3D for screenshots; the intervening input/layout checks only need UI.
+        bool disabled = GetViewport().Disable3D;
+        try
+        {
+            if (disabled)
+            {
+                GetViewport().Disable3D = false;
+                await Frames(3);
+            }
+            await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+            using var image = GetViewport().GetTexture().GetImage();
+            Check(image.GetWidth() == size.X && image.GetHeight() == size.Y, $"actual {tag} {size}");
+            Check(image.SavePng(Path.Combine(folder, $"{tag}-{size.X}x{size.Y}.png")) == Error.Ok, "screenshot saved: " + tag);
+        }
+        finally { GetViewport().Disable3D = disabled; }
     }
 
     private async Task RunSize(Vector2I size)
@@ -64,6 +87,7 @@ public partial class SidebarKeySmoke : Node
         sim.SetProcess(false);
         sim.Audio.SetPaused(true);
         await Frames(4);
+        GetViewport().Disable3D = true;
         var world = new SimWorld(sim.Rules, seed: 2026, mapWidth: 64, mapHeight: 64, playerIds: [1, 2]);
         typeof(SimDriver).GetField("_world", Private)!.SetValue(sim, world);
         var snapshotField = typeof(SimDriver).GetField("_snapshot", Private)!;
@@ -126,8 +150,7 @@ public partial class SidebarKeySmoke : Node
             {
                 await Choose(t);
                 var player = sim.CurrentSnapshot.GetPlayer(1)!;
-                var items = player.AvailableBuildings.Concat(player.AvailableUnits)
-                    .Where(i => i.Tab == Tabs[t]).OrderByDescending(i => i.IsUnlocked).ToArray();
+                var items = ExpectedCards(player, t);
                 var cards = Cards();
                 Check(cards.Length == items.Length && cards.Select(c => c.Text.Split('\n')[0]).SequenceEqual(items.Select(i => i.DisplayName)),
                     $"{Tabs[t]} actual grid matches own ordered catalog");
@@ -209,8 +232,7 @@ public partial class SidebarKeySmoke : Node
 
         // Label, rather than physical/Latin code, wins when both are supplied.
         await Choose(2);
-        var firstInfantry = sim.CurrentSnapshot.GetPlayer(1)!.AvailableUnits.Where(i => i.Tab == ProductionTab.Infantry)
-            .OrderByDescending(i => i.IsUnlocked).First();
+        var firstInfantry = ExpectedCards(sim.CurrentSnapshot.GetPlayer(1)!, 2).First();
         await KeyPress(Key.X, label: Key.Z);
         Check(Take().Commands.Single() is QueueBuildCommand layoutCommand && layoutCommand.DefId == firstInfantry.DefId,
             "printed Z label controls mapping even when Keycode X");
@@ -244,7 +266,7 @@ public partial class SidebarKeySmoke : Node
             await Choose(t);
             string readyId = t == 0 ? "power_plant" : "pillbox";
             var player = sim.CurrentSnapshot.GetPlayer(1)!;
-            var ordered = player.AvailableBuildings.Where(i => i.Tab == Tabs[t]).OrderByDescending(i => i.IsUnlocked).ToArray();
+            var ordered = ExpectedCards(player, t);
             int k = Array.FindIndex(ordered, i => i.DefId == readyId);
             Check(k >= 0 && k < Keys.Length, $"{readyId} has actual card key");
             var card = Cards()[k];
@@ -313,6 +335,7 @@ public partial class SidebarKeySmoke : Node
         Check(!pause.Visible && !GetTree().Paused, "live game resumed");
         sim.QueueFree();
         await Frames(4);
+        GetViewport().Disable3D = false;
     }
 
     private async void Run()
