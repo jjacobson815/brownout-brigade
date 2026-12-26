@@ -85,7 +85,16 @@ public sealed record UnitSnapshot(
     Heading? AimHeading,
     int PrevAltitudeMilli,
     int AltitudeMilli,
-    AircraftSnapshot? Aircraft);
+    AircraftSnapshot? Aircraft,
+    IReadOnlyList<QueuedGroundOrderSnapshot>? QueuedOrders = null);
+
+public enum GroundOrderKind { Move = 0, AttackMove = 1, Attack = 2 }
+
+/// <summary>Only the owner (or omniscient snapshot) may see pending ground orders.</summary>
+public sealed record QueuedGroundOrderSnapshot(GroundOrderKind Kind, Int2? TargetTile, int? TargetEntityId, long Sequence);
+
+internal readonly record struct QueuedGroundOrder(
+    long Sequence, GroundOrderKind Kind, Int2? TargetTile, int? TargetEntityId);
 
 /// <summary>What only the owner of an aircraft knows about it.</summary>
 public sealed record AircraftSnapshot(

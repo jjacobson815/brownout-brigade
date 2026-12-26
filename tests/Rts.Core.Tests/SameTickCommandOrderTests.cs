@@ -247,7 +247,7 @@ public sealed class SameTickCommandOrderTests
     {
         RulesDatabase rules = TestRules.Load();
         ReplayData replay = ReplayData.FromJson(RecordContest(rules).ToJson());
-        Assert.Equal(2, replay.FormatVersion);
+        Assert.Equal(ReplayData.CurrentFormatVersion, replay.FormatVersion);
         Assert.Equal([1, 2], replay.TickCommands[^1].Commands.Select(c => c.PlayerId));
 
         SimWorld world = CreateReplayWorld(rules);
@@ -262,10 +262,10 @@ public sealed class SameTickCommandOrderTests
 
     [Theory]
     [InlineData(0)]
-    [InlineData(3)]
+    [InlineData(4)]
     public void UnknownReplayVersions_AreRejected(int version)
     {
-        string json = RecordContest(TestRules.Load()).ToJson().Replace("\"formatVersion\":2", $"\"formatVersion\":{version}");
+        string json = RecordContest(TestRules.Load()).ToJson().Replace($"\"formatVersion\":{ReplayData.CurrentFormatVersion}", $"\"formatVersion\":{version}");
         Assert.Throws<ReplayValidationException>(() => ReplayData.FromJson(json));
     }
 

@@ -9,14 +9,14 @@ using Xunit;
 namespace Rts.Core.Tests;
 
 /// <summary>
-/// NEON-9 (Milestone 6) tests covering deterministic lockstep replay serialization (all 13 ISimCommand types),
+/// NEON-9 (Milestone 6) tests covering deterministic lockstep replay serialization (all 16 ISimCommand types),
 /// rules-hash drift rejection, full AI-vs-AI bit-exact state-hash replay parity, and automated DesyncFinder
 /// exact-tick pinpointing with structured StateDiff reporting.
 /// </summary>
 public sealed class ReplayTests
 {
     [Fact]
-    public void AllThirteenCommandTypes_RoundTripThroughJson_Losslessly()
+    public void AllSixteenCommandTypes_RoundTripThroughJson_Losslessly()
     {
         var rules = TestRules.Load();
         string rulesHash = RulesHasher.ComputeHexHash(rules);
@@ -35,7 +35,10 @@ public sealed class ReplayTests
             new RepairBuildingCommand(1, 1002),
             new SetRallyPointCommand(1, 1003, new Int2(15, 16)),
             new SetPrimaryBuildingCommand(1, 1003),
-            new UpgradeTierCommand(1, 1003)
+            new UpgradeTierCommand(1, 1003),
+            new QueueMoveUnitsCommand(1, [101, 102], new Int2(20, 22)),
+            new QueueAttackMoveCommand(1, [101, 103], new Int2(30, 31)),
+            new QueueAttackTargetCommand(1, [101], 2001)
         ];
 
         var original = new ReplayData(
@@ -467,6 +470,21 @@ public sealed class ReplayTests
                 var am = (AttackMoveCommand)actual;
                 Assert.Equal(e.UnitIds, am.UnitIds);
                 Assert.Equal(e.TargetTile, am.TargetTile);
+                break;
+            case QueueMoveUnitsCommand e:
+                var qm = (QueueMoveUnitsCommand)actual;
+                Assert.Equal(e.UnitIds, qm.UnitIds);
+                Assert.Equal(e.TargetTile, qm.TargetTile);
+                break;
+            case QueueAttackMoveCommand e:
+                var qa = (QueueAttackMoveCommand)actual;
+                Assert.Equal(e.UnitIds, qa.UnitIds);
+                Assert.Equal(e.TargetTile, qa.TargetTile);
+                break;
+            case QueueAttackTargetCommand e:
+                var qt = (QueueAttackTargetCommand)actual;
+                Assert.Equal(e.UnitIds, qt.UnitIds);
+                Assert.Equal(e.TargetEntityId, qt.TargetEntityId);
                 break;
             case AirStrikeCommand e:
                 var air = (AirStrikeCommand)actual;

@@ -346,6 +346,9 @@ public static class DesyncFinder
             CompareField(entries, "Unit", $"{key}.AimHeading", r.AimHeading, c.AimHeading);
             CompareField(entries, "Unit", $"{key}.AltitudeMilli", r.AltitudeMilli, c.AltitudeMilli);
             CompareField(entries, "Unit", $"{key}.Aircraft", r.Aircraft, c.Aircraft);
+            if (!(r.QueuedOrders ?? []).SequenceEqual(c.QueuedOrders ?? []))
+                CompareField(entries, "Unit", $"{key}.QueuedOrders",
+                    string.Join(", ", r.QueuedOrders ?? []), string.Join(", ", c.QueuedOrders ?? []));
         }
     }
 

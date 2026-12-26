@@ -1,0 +1,111 @@
+{
+  "formatVersion": 2,
+  "seed": "501",
+  "rulesHash": "6FE578B50C789432",
+  "mapId": "d19-legacy",
+  "mapWidth": 48,
+  "mapHeight": 48,
+  "playerIds": [
+    1,
+    2
+  ],
+  "totalTicks": 200,
+  "tickCommands": [
+    {
+      "tick": 0,
+      "commands": [
+        {
+          "type": "attack_move",
+          "playerId": 1,
+          "unitIds": [
+            1
+          ],
+          "tile": {
+            "x": 12,
+            "y": 12
+          }
+        },
+        {
+          "type": "move_units",
+          "playerId": 2,
+          "unitIds": [
+            2
+          ],
+          "tile": {
+            "x": 28,
+            "y": 28
+          }
+        }
+      ]
+    },
+    {
+      "tick": 100,
+      "commands": [
+        {
+          "type": "move_units",
+          "playerId": 1,
+          "unitIds": [
+            1
+          ],
+          "tile": {
+            "x": 18,
+            "y": 15
+          }
+        },
+        {
+          "type": "stop",
+          "playerId": 2,
+          "unitIds": [
+            2
+          ]
+        }
+      ]
+    }
+  ],
+  "checkpoints": [
+    {
+      "tick": 0,
+      "stateHash": "79E90D565A59A058"
+    },
+    {
+      "tick": 20,
+      "stateHash": "64D6F243C134539D"
+    },
+    {
+      "tick": 40,
+      "stateHash": "E9F317538B231E0D"
+    },
+    {
+      "tick": 60,
+      "stateHash": "9A9928B182BF0AF5"
+    },
+    {
+      "tick": 80,
+      "stateHash": "4F3321EEC719A9AD"
+    },
+    {
+      "tick": 100,
+      "stateHash": "4D0E0CBE21895B8C"
+    },
+    {
+      "tick": 120,
+      "stateHash": "2E13F26EC1C5AC8C"
+    },
+    {
+      "tick": 140,
+      "stateHash": "CE0327015325BBE3"
+    },
+    {
+      "tick": 160,
+      "stateHash": "4ED8217084D163D5"
+    },
+    {
+      "tick": 180,
+      "stateHash": "E8978149425336CE"
+    },
+    {
+      "tick": 200,
+      "stateHash": "C9190D5D8F951AF2"
+    }
+  ]
+}
