@@ -142,6 +142,30 @@ public partial class SimDriver : Node3D
     public SkirmishAudio Audio { get; private set; } = null!;
     private readonly TutorialHints _tutorialHints = new();
     public bool HintsEnabled { get; private set; } = true;
+    public TeamPalette Palette { get; private set; } = TeamPalette.Standard;
+
+    public void SetTeamPalette(TeamPalette palette, bool remember = true)
+    {
+        if (!Enum.IsDefined(palette)) return;
+        Palette = palette;
+        bool contrast = Palette != TeamPalette.Standard;
+        foreach (var building in _snapshot.Buildings)
+        {
+            if (!_buildingVisuals.TryGetValue(building.Id, out var visual)) continue;
+            ModelLibrary.ApplyTeamColor(visual.Model, GetTeamColor(building.OwnerId));
+            HealthBar.Update(visual.HpFill, visual.HpMaterial, building.MaxHp > 0 ? (float)building.Hp / building.MaxHp : 1f,
+                building.Footprint.X * .85f, contrast);
+        }
+        foreach (var unit in _snapshot.Units)
+        {
+            if (_unitViews.TryGetValue(unit.Id, out var visual))
+                visual.ApplyTeamPalette(unit, GetTeamColor(unit.OwnerId), contrast);
+        }
+        if (GetNodeOrNull("Sidebar")?.FindChild("Minimap", true, false) is Minimap minimap)
+            minimap.SetPalette(palette);
+        if (remember) TeamPalettePreferences.Save(palette);
+    }
+
     public bool ReducedEffects => _effects.ReducedEffects;
     public void SetReducedEffects(bool enabled)
     {
@@ -267,6 +291,7 @@ public partial class SimDriver : Node3D
         AddChild(_fog);
         _effects.Initialize(_camera, new Vector2(_world.Map.Width, _world.Map.Height));
         _effects.SetReducedEffects(EffectsPreferences.Load());
+        SetTeamPalette(TeamPalettePreferences.Load(), remember: false);
 
         CreatePlacementGhost();
         CreateRallyMarker();
@@ -715,7 +740,7 @@ public partial class SimDriver : Node3D
             }
 
             float ratio = b.MaxHp > 0 ? (float)b.Hp / b.MaxHp : 1f;
-            HealthBar.Update(vis.HpFill, vis.HpMaterial, ratio, b.Footprint.X * 0.85f);
+            HealthBar.Update(vis.HpFill, vis.HpMaterial, ratio, b.Footprint.X * 0.85f, Palette != TeamPalette.Standard);
             // A building in fog may have changed since it was seen, so do not claim to know its health.
             vis.HpFill.Visible = vis.HpBackground.Visible = !b.IsRemembered;
             vis.SelectionPlate.Visible = b.Id == _selectedBuildingId || b.Id == toolTargetId;
@@ -785,7 +810,7 @@ public partial class SimDriver : Node3D
                 _unitsLayer.AddChild(view.Root);
                 _unitViews[u.Id] = view;
             }
-            view.Update(u, _snapshot.MilliPerTile, alpha, delta, _selectedUnitIds.Contains(u.Id), _effects);
+            view.Update(u, _snapshot.MilliPerTile, alpha, delta, _selectedUnitIds.Contains(u.Id), _effects, Palette != TeamPalette.Standard);
         }
 
         foreach (int id in _unitViews.Keys.Where(id => !seen.Contains(id)).ToArray())
@@ -1272,8 +1297,5 @@ public partial class SimDriver : Node3D
     private Vector3 MilliToWorld(MilliPos pos, int altitudeMilli = 0) =>
         new Vector3(pos.X, altitudeMilli, pos.Y) / _snapshot.MilliPerTile;
 
-    private static Color GetTeamColor(int ownerId) =>
-        ownerId == LocalPlayerId
-            ? new Color(0.22f, 0.52f, 0.92f)
-            : new Color(0.88f, 0.24f, 0.22f);
+    private Color GetTeamColor(int ownerId) => TeamPalettePreferences.ModelColor(Palette, ownerId == LocalPlayerId);
 }

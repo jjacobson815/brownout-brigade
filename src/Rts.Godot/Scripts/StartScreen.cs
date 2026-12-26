@@ -17,6 +17,8 @@ public partial class StartScreen : Control
     private OptionButton _difficulty = null!;
     private Label _description = null!;
     private MapPreview _preview = null!;
+    private Label _paletteLegend = null!;
+    private TeamPalette _palette = TeamPalette.Standard;
     private Button _start = null!;
     private Button _startMission = null!;
     private bool _starting;
@@ -103,6 +105,18 @@ public partial class StartScreen : Control
         _difficulty = new OptionButton { Name = "Difficulty", CustomMinimumSize = new Vector2(0, 42) };
         foreach (string level in Difficulties) _difficulty.AddItem(char.ToUpperInvariant(level[0]) + level[1..]);
         options.AddChild(_difficulty);
+        _palette = TeamPalettePreferences.Load();
+        var palette = new OptionButton { Name = "TeamPalette", CustomMinimumSize = new Vector2(0, 36) };
+        foreach (var choice in Enum.GetValues<TeamPalette>()) palette.AddItem(TeamPalettePreferences.Label(choice));
+        palette.Select((int)_palette);
+        palette.ItemSelected += index =>
+        {
+            _palette = (TeamPalette)index;
+            TeamPalettePreferences.Save(_palette);
+            UpdatePalettePreview();
+        };
+        options.AddChild(new Label { Text = "TEAM COLORS" });
+        options.AddChild(palette);
         _start = new Button { Name = "StartMatch", Text = "START MATCH", CustomMinimumSize = new Vector2(0, 46) };
         options.AddChild(_start);
         var quit = new Button { Name = "Quit", Text = "QUIT TO DESKTOP", CustomMinimumSize = new Vector2(0, 42) };
@@ -127,7 +141,9 @@ public partial class StartScreen : Control
         details.AddChild(_preview);
         _description = new Label { Name = "Description", AutowrapMode = TextServer.AutowrapMode.WordSmart, CustomMinimumSize = new Vector2(380, 48) };
         details.AddChild(_description);
-        details.AddChild(new Label { Text = "Blue / you    Red / opponent    Gold / ore    Grey / terrain" });
+        _paletteLegend = new Label { Name = "TeamPaletteLegend", AutowrapMode = TextServer.AutowrapMode.WordSmart };
+        details.AddChild(_paletteLegend);
+        UpdatePalettePreview();
 
         var completedMissions = MissionProgress.Load();
         if (_missions.Length > 0)
@@ -162,8 +178,10 @@ public partial class StartScreen : Control
         _start.Pressed += StartSelected;
         _list.FocusNeighborBottom = _difficulty.GetPath();
         _difficulty.FocusNeighborTop = _list.GetPath();
-        _difficulty.FocusNeighborBottom = _start.GetPath();
-        _start.FocusNeighborTop = _difficulty.GetPath();
+        _difficulty.FocusNeighborBottom = palette.GetPath();
+        palette.FocusNeighborTop = _difficulty.GetPath();
+        palette.FocusNeighborBottom = _start.GetPath();
+        _start.FocusNeighborTop = palette.GetPath();
         _start.FocusNeighborBottom = quit.GetPath();
         quit.FocusNeighborTop = _start.GetPath();
 
@@ -237,6 +255,13 @@ public partial class StartScreen : Control
         _preview.Map = map;
         _preview.QueueRedraw();
         _description.Text = mission.Summary;
+    }
+
+    private void UpdatePalettePreview()
+    {
+        _preview.Palette = _palette;
+        _preview.QueueRedraw();
+        _paletteLegend.Text = $"{TeamPalettePreferences.OwnName(_palette)} / you (circle) · {TeamPalettePreferences.OpponentName(_palette)} / opponent (diamond)\nGold / ore · Grey / terrain";
     }
 
     private void StartSelected()

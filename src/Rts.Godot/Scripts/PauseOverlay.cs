@@ -9,6 +9,7 @@ public partial class PauseOverlay : CanvasLayer
     private SimDriver _sim = null!;
     private Button _resume = null!;
     private OptionButton _speed = null!;
+    private OptionButton _palette = null!;
     private bool _leaving;
     private ControlsPage _controls = null!;
     private FieldGuidePage _fieldGuide = null!;
@@ -72,6 +73,14 @@ public partial class PauseOverlay : CanvasLayer
         _speed.ItemSelected += index => _sim.SetMatchSpeed((MatchSpeed)index);
         speedRow.AddChild(_speed);
         column.AddChild(speedRow);
+        var paletteRow = new HBoxContainer { CustomMinimumSize = new Vector2(300, 0) };
+        paletteRow.AddChild(new Label { Text = "Team colors", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill });
+        _palette = new OptionButton { Name = "TeamPalette", CustomMinimumSize = new Vector2(150, 0) };
+        foreach (var choice in Enum.GetValues<TeamPalette>()) _palette.AddItem(TeamPalettePreferences.Label(choice));
+        _palette.Select((int)_sim.Palette);
+        _palette.ItemSelected += index => _sim.SetTeamPalette((TeamPalette)index);
+        paletteRow.AddChild(_palette);
+        column.AddChild(paletteRow);
         var refsRow = new HBoxContainer { CustomMinimumSize = new Vector2(300, 44) };
         refsRow.AddThemeConstantOverride("separation", 8);
         var controls = new Button { Name = "Controls", Text = "Controls", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
@@ -102,6 +111,7 @@ public partial class PauseOverlay : CanvasLayer
         if (Visible || _leaving || snapshot.Match.Phase == MatchPhase.Ended ||
             snapshot.GetPlayer(SimDriver.LocalPlayerId)?.IsDefeated == true) return;
         _speed.Select((int)_sim.Speed);
+        _palette.Select((int)_sim.Palette);
         Visible = true;
         _sim.Audio.SetPaused(true);
         GetTree().Paused = true;

@@ -242,6 +242,18 @@ public partial class SkirmishMenuSmoke : Node
                 await KeyPress(Key.Enter);
                 Check(difficulty.Selected != priorDifficulty, "keyboard selects opponent difficulty");
                 await KeyPress(Key.Tab);
+                var palette = (OptionButton)menu.FindChild("TeamPalette", true, false)!;
+                Check(palette.HasFocus() && palette.ItemCount == 3, "Tab reaches team palette");
+                int priorPalette = palette.Selected;
+                await KeyPress(Key.Enter);
+                await KeyPress(priorPalette == 2 ? Key.Up : Key.Down);
+                await KeyPress(Key.Enter);
+                Check(palette.Selected != priorPalette, "keyboard selects team palette");
+                await KeyPress(Key.Enter);
+                await KeyPress(priorPalette == 2 ? Key.Down : Key.Up);
+                await KeyPress(Key.Enter);
+                Check(palette.Selected == priorPalette, "keyboard restores prior palette");
+                await KeyPress(Key.Tab);
                 Check(start.HasFocus(), "Tab reaches Start");
                 string expectedDifficulty = difficulty.GetItemText(difficulty.Selected).ToLowerInvariant();
                 await KeyPress(Key.Enter);

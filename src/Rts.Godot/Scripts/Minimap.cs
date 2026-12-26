@@ -12,9 +12,28 @@ public partial class Minimap : Control
     private static readonly Color Explored = new(0.16f, 0.20f, 0.19f);
     private static readonly Color VisibleGround = new(0.32f, 0.39f, 0.34f);
     private static readonly Color Ore = new(0.92f, 0.72f, 0.22f);
-    private static readonly Color OwnBuilding = new(0.32f, 0.72f, 1f);
-    private static readonly Color OwnUnit = new(0.37f, 1f, 0.48f);
-    private static readonly Color Enemy = new(1f, 0.30f, 0.28f);
+    private TeamPalette _palette = TeamPalette.Standard;
+    private readonly Vector2[] _diamond = new Vector2[4];
+    private readonly Vector2[] _outline = new Vector2[5];
+
+    public void SetPalette(TeamPalette palette)
+    {
+        _palette = palette;
+        TooltipText = "Minimap: circle = our units, square = our buildings, diamond = enemy. Click or drag.";
+        QueueRedraw();
+    }
+
+    private void DrawEnemyDiamond(Vector2 center, Vector2 half, Color color)
+    {
+        _diamond[0] = center + new Vector2(0, -half.Y);
+        _diamond[1] = center + new Vector2(half.X, 0);
+        _diamond[2] = center + new Vector2(0, half.Y);
+        _diamond[3] = center + new Vector2(-half.X, 0);
+        DrawColoredPolygon(_diamond, color);
+        _diamond.CopyTo(_outline, 0);
+        _outline[4] = _outline[0];
+        DrawPolyline(_outline, Unexplored, 1f, true);
+    }
 
     private SimSnapshot? _snapshot;
     private AttackAlertTracker? _attackAlerts;
@@ -29,7 +48,7 @@ public partial class Minimap : Control
         MouseFilter = MouseFilterEnum.Stop;
         MouseDefaultCursorShape = CursorShape.PointingHand;
         FocusMode = FocusModeEnum.None;
-        TooltipText = "Minimap: click or drag to move the camera.";
+        SetPalette(TeamPalette.Standard);
     }
 
     public void SetSnapshot(SimSnapshot snapshot, AttackAlertTracker? attackAlerts = null)
@@ -104,12 +123,27 @@ public partial class Minimap : Control
         {
             Vector2 origin = map.Position + new Vector2(building.OriginTile.X * tile.X, building.OriginTile.Y * tile.Y);
             Vector2 size = new(building.Footprint.X * tile.X, building.Footprint.Y * tile.Y);
-            DrawRect(new Rect2(origin, size), building.OwnerId == SimDriver.LocalPlayerId ? OwnBuilding : Enemy);
+            bool own = building.OwnerId == SimDriver.LocalPlayerId;
+            Color color = TeamPalettePreferences.MinimapColor(_palette, own, building: true);
+            if (own)
+            {
+                DrawRect(new Rect2(origin, size), color);
+                DrawRect(new Rect2(origin, size), Unexplored, false, 1f);
+            }
+            else DrawEnemyDiamond(origin + size * .5f, new Vector2(Mathf.Max(3, size.X * .5f), Mathf.Max(3, size.Y * .5f)), color);
         }
         foreach (var unit in VisibleUnits(snap))
         {
             Vector2 center = map.Position + new Vector2(unit.Pos.X / (float)snap.MilliPerTile * tile.X, unit.Pos.Y / (float)snap.MilliPerTile * tile.Y);
-            DrawCircle(center, Mathf.Clamp(tile.X * 0.7f, 2f, 4f), unit.OwnerId == SimDriver.LocalPlayerId ? OwnUnit : Enemy);
+            float radius = Mathf.Clamp(tile.X * .7f, 2f, 4f);
+            bool own = unit.OwnerId == SimDriver.LocalPlayerId;
+            Color color = TeamPalettePreferences.MinimapColor(_palette, own, building: false);
+            if (own)
+            {
+                DrawCircle(center, radius + .6f, Unexplored);
+                DrawCircle(center, radius, color);
+            }
+            else DrawEnemyDiamond(center, Vector2.One * (radius + .65f), color);
         }
         if (_attackAlerts is { } alerts)
         {
