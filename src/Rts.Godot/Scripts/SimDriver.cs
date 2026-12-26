@@ -350,12 +350,31 @@ public partial class SimDriver : Node3D
 
     public void SetSelectedUnits(IEnumerable<int> unitIds)
     {
+        // Snapshot the request before replacing it: additive gestures may enumerate the current selection.
+        var requested = unitIds.ToHashSet();
         _selectedBuildingId = null;
         _selectedUnitIds.Clear();
-        foreach (int id in unitIds)
+        foreach (var unit in _snapshot.Units)
         {
-            _selectedUnitIds.Add(id);
+            if (IsLivingOwnUnit(unit) && requested.Contains(unit.Id)) _selectedUnitIds.Add(unit.Id);
         }
+    }
+
+    private static bool IsLivingOwnUnit(UnitSnapshot unit) => unit.OwnerId == LocalPlayerId && unit.Hp > 0;
+
+    /// <summary>Explicit selection gestures can pick a living own unit, including an aircraft in flight.</summary>
+    public bool TryPickOwnUnitForSelection(Vector3 worldPoint, out int unitId) =>
+        TryPickUnit(worldPoint, IsLivingOwnUnit, isNearEnough: false, out unitId);
+
+    public IEnumerable<int> FightingUnitIds() => _snapshot.Units.Where(u => IsLivingOwnUnit(u) &&
+        u.HarvesterState is null && (_rules.GetUnit(u.DefId).IsArmed || _rules.GetUnit(u.DefId).Bomb is not null))
+        .Select(u => u.Id);
+
+    public UnitSnapshot? NextIdleMiner(int previousId)
+    {
+        var idle = _snapshot.Units.Where(u => IsLivingOwnUnit(u) && u.HarvesterState == HarvesterFsmState.Idle &&
+            u.Pos == u.PrevPos).OrderBy(u => u.Id).ToArray();
+        return idle.FirstOrDefault(u => u.Id > previousId) ?? idle.FirstOrDefault();
     }
 
     public void SelectBuilding(int buildingId)
@@ -381,7 +400,7 @@ public partial class SimDriver : Node3D
         {
             bool setsRally = SelectedBuilding is { IsProducer: true } producer && !_rules.GetBuilding(producer.DefId).IsAirfield;
             // Nothing else competes for the click unless it can set a rally point, so it may miss a unit by a little.
-            if (TryPickUnit(worldPoint, u => u.OwnerId == LocalPlayerId, isNearEnough: !setsRally, out id))
+            if (TryPickUnit(worldPoint, IsLivingOwnUnit, isNearEnough: !setsRally, out id))
             {
                 return new ClickIntent(ClickAction.SelectUnit, worldPoint, id);
             }
@@ -398,7 +417,7 @@ public partial class SimDriver : Node3D
         }
 
         // Own jets in the air do not count: one flying over the target must not block another strike on it.
-        if (TryPickUnit(worldPoint, u => u.OwnerId == LocalPlayerId && u.AltitudeMilli == 0, isNearEnough: false, out id))
+        if (TryPickUnit(worldPoint, u => IsLivingOwnUnit(u) && u.AltitudeMilli == 0, isNearEnough: false, out id))
         {
             return new ClickIntent(ClickAction.SelectUnit, worldPoint, id);
         }
@@ -560,14 +579,14 @@ public partial class SimDriver : Node3D
         camera.UnprojectPosition(InterpolatedUnitPos(u, alpha) + new Vector3(0f, 0.3f, 0f));
 
     /// <summary>The player's units in a screen rectangle, which may reach beyond the screen after panning.</summary>
-    public List<int> GetPlayerUnitsInScreenRect(Rect2 screenRect, Camera3D camera)
+    public List<int> GetPlayerUnitsInScreenRect(Rect2 screenRect, Camera3D camera, string? defId = null)
     {
         var result = new List<int>();
         float alpha = (float)(_accumulator / _tickIntervalSeconds);
 
         foreach (var u in _snapshot.Units)
         {
-            if (u.OwnerId != LocalPlayerId) continue;
+            if (!IsLivingOwnUnit(u) || (defId is not null && u.DefId != defId)) continue;
             if (screenRect.HasPoint(ScreenPosition(u, alpha, camera)))
             {
                 result.Add(u.Id);
@@ -587,7 +606,7 @@ public partial class SimDriver : Node3D
         var alive = new HashSet<int>();
         foreach (var u in _snapshot.Units)
         {
-            if (u.OwnerId == LocalPlayerId)
+            if (IsLivingOwnUnit(u))
             {
                 alive.Add(u.Id);
             }

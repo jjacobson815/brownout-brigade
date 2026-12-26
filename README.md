@@ -117,6 +117,10 @@ seed is retained on restart.
 | **F10** | Free the mouse from the window, or trap it again. It starts trapped so that panning does not stop at the window border; Alt-Tab always frees it |
 | **Left-Click (own unit / building)** | Select it |
 | **Left-Drag** | Box-select units. The box stays anchored to the map while you pan or zoom; an empty box keeps the current selection |
+| **Double-click (own unit)** | Select living own units of that type in the visible playfield |
+| **Shift+Left-click (own unit) / Shift+Left-drag** | Add or remove one unit / add box members to the selection |
+| **F** | Select all living fighting units (not Ore Miners) |
+| **I** | Select and center the next standing-idle Ore Miner |
 | **Left-Click (Ground)** | Issue `MoveUnitsCommand` to selected units (green cursor) |
 | **Left-Click (Enemy)** | Issue `AttackTargetCommand` to selected units (red cursor, shown if any of them can hurt it) |
 | **Left-Click (Ground, Barracks / War Factory selected)** | Set its rally point |

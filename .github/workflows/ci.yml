@@ -97,6 +97,9 @@ jobs:
           mkdir -p "$BB_D11_SCREENSHOTS" "$RUNNER_TEMP/bb-d11-menu-settings"
           XDG_DATA_HOME="$RUNNER_TEMP/bb-d11-menu-settings" timeout 180 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/SkirmishMenuSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/menu-smoke.log"
           grep -F "BB-D04 SMOKE OK" "$RUNNER_TEMP/menu-smoke.log"
+          timeout 60 "$godot" --headless --path src/Rts.Godot --audio-driver Dummy --fixed-fps 60 res://Tests/UnitSelectionSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/selection-smoke.log"
+          grep -F "BB-D13 SELECTION SMOKE OK" "$RUNNER_TEMP/selection-smoke.log"
+          if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/selection-smoke.log"; then exit 1; fi
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/menu-smoke.log"; then exit 1; fi
           test "$(find "$BB_D04_SCREENSHOTS" -name '*.png' | wc -l)" -eq 6
           test "$(find "$BB_D11_SCREENSHOTS" -name '*.png' | wc -l)" -eq 6

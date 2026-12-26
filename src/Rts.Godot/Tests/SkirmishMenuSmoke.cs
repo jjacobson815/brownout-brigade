@@ -102,7 +102,10 @@ public partial class SkirmishMenuSmoke : Node
         Check(early.Observe(view with { Buildings = [local, power], Units = [] }, [], 1, true) is null, "D11 early completed refinery/training/order/base skipped");
         var ended = view with { Match = new MatchSnapshot(MatchPhase.Ended, 1, 1) };
         Check(new TutorialHints().Observe(ended, [], 1, true) is null, "D11 no hint after match ends");
-        Check(ControlsPage.Rows.Length == 24, "D11 controls reference has all README rows");
+        Check(ControlsPage.Rows.Length == 28, "controls reference has all README rows");
+        Check(ControlsPage.Rows.Any(r => r.Input == "F") && ControlsPage.Rows.Any(r => r.Input == "I") &&
+            ControlsPage.Rows.Any(r => r.Input.Contains("Double-click")) &&
+            ControlsPage.Rows.Any(r => r.Input.Contains("Shift+left-click")), "D13 selection controls documented");
     }
 
     private async Task VerifyD108(SimDriver sim, Vector2I size)
