@@ -35,6 +35,9 @@ public partial class AttackAlertSmoke : Node
     {
         string? dir = System.Environment.GetEnvironmentVariable("BB_D14_SCREENSHOTS");
         sim._Process(0);
+        // The disposable fixture spawns additional own units after _Ready. Settle ONLY the presentation fog fade
+        // from the same player-filtered snapshot so the camera proof does not show an artificially black tile.
+        sim.GetNode<FogOverlay>("FogOverlay").Advance(sim.CurrentSnapshot.Visibility!, 1f);
         await Frames();
         if (string.IsNullOrWhiteSpace(dir) || DisplayServer.GetName() == "headless") return;
         Directory.CreateDirectory(dir);
@@ -108,6 +111,9 @@ public partial class AttackAlertSmoke : Node
                 {
                     camera.FocusOnWorldPosition(World(distant.Units.Single(u => u.Id == far.Id).Pos, milli), setAsHome: false);
                     Check(actual.IsEqualApprox(camera.GlobalPosition) && actual.DistanceTo(before) > 1f, "L centers exact last own victim");
+                    Vector2 projected = camera.UnprojectPosition(World(distant.Units.Single(u => u.Id == far.Id).Pos, milli));
+                    Check(projected.DistanceTo(GetViewport().GetVisibleRect().Size * 0.5f) < 2f,
+                        "last victim projects to the actual viewport center");
                     Check(ActiveCount(tracker!, 3) == 2, "camera jump does not consume alerts");
                 }
                 else Check(actual.IsEqualApprox(before), "baseline has no last-alert shortcut");
