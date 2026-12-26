@@ -102,7 +102,7 @@ public partial class SkirmishMenuSmoke : Node
         Check(early.Observe(view with { Buildings = [local, power], Units = [] }, [], 1, true) is null, "D11 early completed refinery/training/order/base skipped");
         var ended = view with { Match = new MatchSnapshot(MatchPhase.Ended, 1, 1) };
         Check(new TutorialHints().Observe(ended, [], 1, true) is null, "D11 no hint after match ends");
-        Check(ControlsPage.Rows.Length == 33, "controls reference has all README rows");
+        Check(ControlsPage.Rows.Length == 37, "controls reference has all README rows");
         Check(ControlsPage.Rows.Any(r => r.Input == "L") && ControlsPage.Rows.Any(r => r.Input == "Space / Home"),
             "D14 alert and yard controls documented");
         Check(ControlsPage.Rows.Any(r => r.Input == "F") && ControlsPage.Rows.Any(r => r.Input == "I") &&
@@ -111,6 +111,10 @@ public partial class SkirmishMenuSmoke : Node
         Check(ControlsPage.Rows.Any(r => r.Input == "Shift+left-click ground or enemy" && r.Action.Contains("32 pending")) &&
             ControlsPage.Rows.Any(r => r.Input == "A, then Shift+left-click" && r.Action.Contains("jets do not queue")),
             "D19 queue controls and aircraft exclusion documented");
+        Check(ControlsPage.Rows.Any(r => r.Input == "F1–F5" && r.Action.Contains("Aircraft")) &&
+            ControlsPage.Rows.Any(r => r.Input == "Z X C V B N M ,") &&
+            ControlsPage.Rows.Any(r => r.Input == "Shift + card key") && ControlsPage.Rows.Any(r => r.Input == "H"),
+            "D30 five tab, card, batch and producer keys documented");
     }
 
     private async Task VerifyD108(SimDriver sim, Vector2I size)

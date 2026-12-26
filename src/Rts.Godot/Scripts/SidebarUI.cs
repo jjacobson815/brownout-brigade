@@ -17,8 +17,16 @@ public partial class SidebarUI : PanelContainer
         public required ProgressBar Progress { get; init; }
         public required Label StatusLabel { get; init; }
         public required Panel HintHighlight { get; init; }
+        public required Panel HotkeyBadge { get; init; }
+        public required Label HotkeyLabel { get; init; }
         public required string DefId { get; init; }
     }
+
+    private static readonly ProductionTab[] TabOrder =
+        [ProductionTab.Buildings, ProductionTab.Defenses, ProductionTab.Infantry, ProductionTab.Vehicles, ProductionTab.Aircraft];
+    private static readonly Key[] TabKeys = [Key.F1, Key.F2, Key.F3, Key.F4, Key.F5];
+    private static readonly Key[] CardKeys = [Key.Z, Key.X, Key.C, Key.V, Key.B, Key.N, Key.M, Key.Comma];
+    private static readonly string[] CardKeyText = ["Z", "X", "C", "V", "B", "N", "M", ","];
 
     private SimDriver _sim = null!;
     private ProductionTab _activeTab = ProductionTab.Buildings;
@@ -45,6 +53,9 @@ public partial class SidebarUI : PanelContainer
 
     private readonly Dictionary<string, TileSlot> _slotById = new();
     private string _lastCatalogKey = string.Empty;
+    private PlayerSnapshot? _catalogPlayer;
+    private ProductionTab _catalogTab;
+    private TechItemSnapshot[] _orderedCatalog = [];
     private sealed record ExplanationTarget(Control Focus, Button Button, Func<string> Text);
     private ExplanationTarget? _hoveredExplanation;
     private ExplanationTarget? _focusedExplanation;
@@ -242,14 +253,7 @@ public partial class SidebarUI : PanelContainer
         tabGrid.AddThemeConstantOverride("v_separation", 4);
         mainCol.AddChild(tabGrid);
 
-        foreach (var tab in new[]
-        {
-            ProductionTab.Buildings,
-            ProductionTab.Defenses,
-            ProductionTab.Infantry,
-            ProductionTab.Vehicles,
-            ProductionTab.Aircraft
-        })
+        foreach (var tab in TabOrder)
         {
             var tabBtn = CreateRowButton(TabText(tab, ""), toggle: true);
             // A stable second text line, even at zero state, keeps neighbouring cards in position.
@@ -383,7 +387,7 @@ public partial class SidebarUI : PanelContainer
         var player = _sim.CurrentSnapshot.ViewerPlayerId == SimDriver.LocalPlayerId
             ? _sim.CurrentSnapshot.GetPlayer(SimDriver.LocalPlayerId) : null;
         string state = TabState(player, tab);
-        return $"{tab}\n{(_activeTab == tab ? "Current production category." : "Show this production category.")}" +
+        return $"{tab} · F{Array.IndexOf(TabOrder, tab) + 1}\n{(_activeTab == tab ? "Current production category." : "Show this production category.")}" +
             (state == "READY" ? "\nA completed structure is ready to place." :
                 state == "NO $" ? "\nProduction is paused for lack of credits." : "");
     }
@@ -517,31 +521,7 @@ public partial class SidebarUI : PanelContainer
         UpdatePowerBar(player);
         UpdateTools();
 
-        TechItemSnapshot[] items = player.AvailableBuildings
-            .Concat(player.AvailableUnits)
-            .Where(i => i.Tab == _activeTab)
-            .ToArray();
-
-        string catalogKey = $"{_activeTab}:{string.Join(",", items.Select(i => i.DefId))}";
-        if (catalogKey != _lastCatalogKey)
-        {
-            RebuildBuildGrid(items.OrderByDescending(i => i.IsUnlocked).ToArray());
-            _lastCatalogKey = catalogKey;
-        }
-
-        // Keep all pre-existing unlocked cards first in the same catalog order; locked cards follow.
-        // Moving wrappers on unlock preserves the actual focus target instead of rebuilding it.
-        int index = 0;
-        for (int pass = 0; pass < 2; pass++)
-        {
-            foreach (var item in items)
-            {
-                if (item.IsUnlocked != (pass == 0)) continue;
-                var control = _slotById[item.DefId].Button.GetParent();
-                if (control.GetIndex() != index) _grid.MoveChild(control, index);
-                index++;
-            }
-        }
+        var items = RefreshCatalog(player);
         ProductionQueueSnapshot queue = GetQueue(player, _activeTab);
 
         foreach (var item in items)
@@ -591,6 +571,71 @@ public partial class SidebarUI : PanelContainer
             }
         }
         RefreshExplanation();
+    }
+
+    // Use the same ordering for visible wrappers, badges and shortcut activation. Updating
+    // synchronously also handles a tab key followed by a card key before the next frame.
+    private TechItemSnapshot[] RefreshCatalog(PlayerSnapshot player)
+    {
+        if (ReferenceEquals(_catalogPlayer, player) && _catalogTab == _activeTab && _lastCatalogKey.Length > 0)
+            return _orderedCatalog;
+        var catalog = player.AvailableBuildings.Concat(player.AvailableUnits).Where(i => i.Tab == _activeTab).ToArray();
+        var items = catalog.OrderByDescending(i => i.IsUnlocked).ToArray();
+        string catalogKey = $"{_activeTab}:{string.Join(",", catalog.Select(i => i.DefId))}";
+        if (catalogKey != _lastCatalogKey)
+        {
+            RebuildBuildGrid(items);
+            _lastCatalogKey = catalogKey;
+        }
+        for (int index = 0; index < items.Length; index++)
+        {
+            var slot = _slotById[items[index].DefId];
+            var control = slot.Button.GetParent();
+            if (control.GetIndex() != index) _grid.MoveChild(control, index);
+            bool keyed = index < CardKeys.Length;
+            slot.HotkeyBadge.Visible = keyed;
+            string badge = keyed ? CardKeyText[index] : "";
+            if (slot.HotkeyLabel.Text != badge) slot.HotkeyLabel.Text = badge;
+        }
+        _catalogPlayer = player;
+        _catalogTab = _activeTab;
+        _orderedCatalog = items;
+        return items;
+    }
+
+    public bool TryHandleProductionHotkey(InputEventKey key)
+    {
+        if (!key.Pressed || key.Echo || key.CtrlPressed || key.AltPressed || key.MetaPressed ||
+            GetTree().Paused || !IsVisibleInTree() || _sim.GetNode<PauseOverlay>("PauseOverlay").Visible ||
+            _sim.CurrentSnapshot.Match.Phase == MatchPhase.Ended)
+            return false;
+        // KeyLabel is the printed label in the current keyboard layout, not the physical
+        // US-QWERTY location. A synthetic event may only supply Keycode.
+        Key printed = key.KeyLabel != Key.None ? key.KeyLabel : key.Keycode;
+        int tab = Array.IndexOf(TabKeys, printed);
+        int card = Array.IndexOf(CardKeys, printed);
+        bool nextProducer = printed == Key.H && !key.ShiftPressed;
+        if ((tab < 0 || key.ShiftPressed) && card < 0 && !nextProducer) return false;
+        var view = _sim.CurrentSnapshot;
+        var player = view.ViewerPlayerId == SimDriver.LocalPlayerId ? view.GetPlayer(SimDriver.LocalPlayerId) : null;
+        if (player is null || player.IsDefeated) return true;
+        if (tab >= 0 && !key.ShiftPressed)
+        {
+            SwitchTab(TabOrder[tab]);
+            RefreshCatalog(player);
+            return true;
+        }
+        if (nextProducer)
+        {
+            _sim.GetNode<BoxSelector>("BoxSelector").SelectNextProductionBuilding();
+            return true;
+        }
+        var items = RefreshCatalog(player);
+        if (card < 0 || card >= items.Length) return true;
+        var item = items[card];
+        int repeat = key.ShiftPressed && item.Tab is not (ProductionTab.Buildings or ProductionTab.Defenses) ? 5 : 1;
+        for (int i = 0; i < repeat; i++) ActivateTile(item.DefId, MouseButton.Left);
+        return true;
     }
 
     private void UpdatePowerWarning(int shortfall)
@@ -687,6 +732,20 @@ public partial class SidebarUI : PanelContainer
             statusLabel.AddThemeColorOverride("font_outline_color", Colors.Black);
             btn.AddChild(statusLabel);
 
+            var badge = new Panel { Name = "CardHotkey", Position = new Vector2(2, 2), Size = new Vector2(17, 18),
+                MouseFilter = MouseFilterEnum.Ignore, Visible = false };
+            badge.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+            {
+                BgColor = new Color("#16232df5"), BorderColor = new Color("#89a7b5"),
+                BorderWidthLeft = 1, BorderWidthRight = 1, BorderWidthTop = 1, BorderWidthBottom = 1
+            });
+            var hotkeyLabel = new Label { Name = "Key", HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center, MouseFilter = MouseFilterEnum.Ignore };
+            hotkeyLabel.AddThemeFontSizeOverride("font_size", 12);
+            badge.AddChild(hotkeyLabel);
+            hotkeyLabel.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+            btn.AddChild(badge);
+
             // A transparent outline outside the icon/text; never intercept
             // mouse input, never force a tab or alter production eligibility.
             var highlight = new Panel
@@ -716,6 +775,8 @@ public partial class SidebarUI : PanelContainer
                 Progress = progress,
                 StatusLabel = statusLabel,
                 HintHighlight = highlight,
+                HotkeyBadge = badge,
+                HotkeyLabel = hotkeyLabel,
                 DefId = defId
             };
             _slotById.Add(defId, slot);

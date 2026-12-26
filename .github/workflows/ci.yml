@@ -162,6 +162,17 @@ jobs:
           if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL' "$RUNNER_TEMP/idle-status-smoke.log"; then exit 1; fi
           test "$(find "$BB_D28_SCREENSHOTS" -name '*.png' | wc -l)" -eq 12
           (cd "$BB_D28_SCREENSHOTS" && sha256sum *.png > image-sha256.txt)
+          export BB_D30_SCREENSHOTS="$RUNNER_TEMP/bb-d30-screenshots"
+          mkdir -p "$BB_D30_SCREENSHOTS"
+          # Run the same exhaustive smoke independently at each resolution to bound software-renderer time.
+          for size in 1280x720 1920x1080; do
+            BB_D30_SIZE="$size" XDG_DATA_HOME="$RUNNER_TEMP/bb-d30-settings-$size" timeout 300 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/SidebarKeySmoke.tscn 2>&1 | tee "$RUNNER_TEMP/sidebar-key-smoke-$size.log"
+            grep -F "BB-D30 SIDEBAR KEYS SMOKE OK" "$RUNNER_TEMP/sidebar-key-smoke-$size.log"
+            if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL' "$RUNNER_TEMP/sidebar-key-smoke-$size.log"; then exit 1; fi
+            test "$(find "$BB_D30_SCREENSHOTS" -name "*-$size.png" | wc -l)" -eq 7
+          done
+          test "$(find "$BB_D30_SCREENSHOTS" -name '*.png' | wc -l)" -eq 14
+          (cd "$BB_D30_SCREENSHOTS" && sha256sum *.png > image-sha256.txt)
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/order-visual-smoke.log"; then exit 1; fi
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/attack-alert-smoke.log"; then exit 1; fi
           if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/selection-smoke.log"; then exit 1; fi
@@ -219,6 +230,15 @@ jobs:
           path: |
             ${{ runner.temp }}/bb-d23-screenshots
             ${{ runner.temp }}/match-speed-smoke.log
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: BB-D30-sidebar-keys-screenshots
+          path: |
+            ${{ runner.temp }}/bb-d30-screenshots
+            ${{ runner.temp }}/sidebar-key-smoke-*.log
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v7
