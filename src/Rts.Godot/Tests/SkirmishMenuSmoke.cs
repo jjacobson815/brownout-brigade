@@ -229,6 +229,58 @@ public partial class SkirmishMenuSmoke : Node
                     "D11 keyboard scrolls Controls");
                 await KeyPress(Key.Escape);
                 Check(!startPage.Visible && startControls.HasFocus(), "D11 start Controls Escape restores focus");
+                var startSettings = (Button)menu.FindChild("Settings", true, false)!;
+                var settingsPage = (SettingsPage)menu.FindChild("SettingsPage", true, false)!;
+                startSettings.GrabFocus();
+                await KeyPress(Key.Enter);
+                Check(settingsPage.Visible && !start.IsVisibleInTree(), "Settings opens from start by keyboard");
+                var volume = (HSlider)settingsPage.FindChild("SoundVolume", true, false)!;
+                var mute = (CheckButton)settingsPage.FindChild("MuteSound", true, false)!;
+                var startHints = (CheckButton)settingsPage.FindChild("Hints", true, false)!;
+                var reduced = (CheckButton)settingsPage.FindChild("ReducedEffects", true, false)!;
+                var speed = (OptionButton)settingsPage.FindChild("MatchSpeed", true, false)!;
+                var back = (Button)settingsPage.FindChild("SettingsBack", true, false)!;
+                Check(volume.HasFocus() && speed.ItemCount == 4, "Settings focuses volume and offers four speeds");
+                if (DisplayServer.GetName() != "headless")
+                    Check(GetViewport().GetVisibleRect().Encloses(((Control)settingsPage.FindChild("SettingsPanel", true, false)!).GetGlobalRect()), "start Settings panel fits viewport");
+                await Capture("settings-start", size, "BB_D24_SETTINGS_SCREENSHOTS");
+                double priorVolume = volume.Value;
+                bool priorMute = mute.ButtonPressed, priorHints = startHints.ButtonPressed, priorReduced = reduced.ButtonPressed;
+                int priorSpeed = speed.Selected;
+                using (var sentinel = new ConfigFile())
+                {
+                    sentinel.Load("user://settings.cfg");
+                    sentinel.SetValue("settings_test", "preserve", "sentinel");
+                    Check(sentinel.Save("user://settings.cfg") == Error.Ok, "Settings preservation fixture saved");
+                }
+                volume.Value = priorVolume == 35 ? 45 : 35;
+                await Click(mute.GetGlobalRect().GetCenter());
+                await Click(startHints.GetGlobalRect().GetCenter());
+                await Click(reduced.GetGlobalRect().GetCenter());
+                speed.GrabFocus();
+                await KeyPress(Key.Enter);
+                await KeyPress(priorSpeed == 3 ? Key.Up : Key.Down);
+                await KeyPress(Key.Enter);
+                Check(speed.Selected != priorSpeed, "keyboard changes game speed in Settings");
+                var audioPref = SkirmishAudio.ReadSettings();
+                Check(Mathf.IsEqualApprox(audioPref.Volume, (float)(volume.Value / 100)) && audioPref.Muted != priorMute &&
+                    HintPreferences.Load() != priorHints && EffectsPreferences.Load() != priorReduced &&
+                    (int)MatchSpeedPreferences.Load() == speed.Selected, "all five start Settings changes persisted");
+                using (var saved = new ConfigFile())
+                    Check(saved.Load("user://settings.cfg") == Error.Ok && saved.GetValue("settings_test", "preserve", "").AsString() == "sentinel", "unrelated setting preserved");
+                await Click(back.GetGlobalRect().GetCenter());
+                Check(!settingsPage.Visible && startSettings.HasFocus(), "Settings Back restores start focus");
+                await KeyPress(Key.Enter);
+                Check(volume.Value != priorVolume && mute.ButtonPressed != priorMute && startHints.ButtonPressed != priorHints &&
+                    reduced.ButtonPressed != priorReduced && speed.Selected != priorSpeed, "reopened Settings reads new preferences");
+                volume.Value = priorVolume;
+                mute.ButtonPressed = priorMute;
+                startHints.ButtonPressed = priorHints;
+                reduced.ButtonPressed = priorReduced;
+                speed.Select(priorSpeed);
+                speed.EmitSignal(OptionButton.SignalName.ItemSelected, (long)priorSpeed);
+                await KeyPress(Key.Escape);
+                Check(!settingsPage.Visible && startSettings.HasFocus() && start.IsVisibleInTree(), "Settings Escape restores start screen and focus");
                 // Actual keyboard selection and focus traversal.
                 list.GrabFocus();
                 int old = list.GetSelectedItems().Single();
@@ -290,12 +342,22 @@ public partial class SkirmishMenuSmoke : Node
                 await Frames(18);
                 Check(pausedWorld.CurrentTick == pausedTick && pausedWorld.ComputeStateHash() == pausedHash, "simulation and opponent unchanged during pause");
                 await Capture("pause", size);
+                var pauseSettings = (Button)pauseOverlay.FindChild("Settings", true, false)!;
+                await Click(pauseSettings.GetGlobalRect().GetCenter());
+                var pauseSettingsPage = (SettingsPage)pauseOverlay.FindChild("SettingsPage", true, false)!;
+                Check(pauseSettingsPage.Visible && GetTree().Paused && !resume.IsVisibleInTree(), "Settings opens from pause without resuming");
+                if (DisplayServer.GetName() != "headless")
+                    Check(GetViewport().GetVisibleRect().Encloses(((Control)pauseSettingsPage.FindChild("SettingsPanel", true, false)!).GetGlobalRect()), "pause Settings panel fits viewport");
+                await Capture("settings-pause", size, "BB_D24_SETTINGS_SCREENSHOTS");
                 var hintToggle = (CheckButton)pauseOverlay.FindChild("Hints", true, false)!;
                 await Click(hintToggle.GetGlobalRect().GetCenter());
                 Check(!first.HintsEnabled && first.CurrentHint is null && !HintPreferences.Load(), "D11 pause toggle off and persisted");
                 Check(first.HintBuildingCard is null, "D108 disabled hints clear target card");
                 await Click(hintToggle.GetGlobalRect().GetCenter());
                 Check(first.HintsEnabled && HintPreferences.Load(), "D11 pause toggle back on and persisted");
+                await KeyPress(Key.Escape);
+                Check(!pauseSettingsPage.Visible && GetTree().Paused && pauseSettings.HasFocus() &&
+                    pausedWorld.CurrentTick == pausedTick && pausedWorld.ComputeStateHash() == pausedHash, "Settings Escape returns one step and keeps simulation frozen");
                 var pauseControls = (Button)pauseOverlay.FindChild("Controls", true, false)!;
                 await Click(pauseControls.GetGlobalRect().GetCenter());
                 var pausePage = (ControlsPage)pauseOverlay.FindChild("ControlsPage", true, false)!;

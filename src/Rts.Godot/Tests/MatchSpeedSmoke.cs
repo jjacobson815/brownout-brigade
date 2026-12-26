@@ -142,6 +142,8 @@ public partial class MatchSpeedSmoke : Node
         await Capture("speed-badge", size);
         var pause = sim.GetNode<PauseOverlay>("PauseOverlay");
         pause.Open();
+        ((Button)pause.FindChild("Settings", true, false)!).EmitSignal(Button.SignalName.Pressed);
+        await Frames();
         var speed = (OptionButton)pause.FindChild("MatchSpeed", true, false)!;
         Check(speed.Selected == (int)MatchSpeed.OneAndHalf && speed.ItemCount == 4, "pause selector shows active speed and exactly four choices");
         speed.Select((int)MatchSpeed.Double);
@@ -155,9 +157,11 @@ public partial class MatchSpeedSmoke : Node
         if (DisplayServer.GetName() != "headless")
         {
             Check(GetViewport().GetVisibleRect().Encloses(speed.GetGlobalRect()), "pause speed selector fits actual screen");
-            Check(GetViewport().GetVisibleRect().Encloses(((Button)pause.FindChild("Quit", true, false)!).GetGlobalRect()), "pause buttons fit actual screen");
+            Check(GetViewport().GetVisibleRect().Encloses(((Control)pause.FindChild("SettingsPanel", true, false)!).GetGlobalRect()), "Settings panel fits actual screen");
         }
         await Capture("pause-speed", size);
+        ((SettingsPage)pause.FindChild("SettingsPage", true, false)!).Close();
+        Check(GetTree().Paused && ((Button)pause.FindChild("Settings", true, false)!).HasFocus(), "closing Settings returns focus without resuming");
         ((Button)pause.FindChild("Resume", true, false)!).EmitSignal(Button.SignalName.Pressed);
         await Frames(12);
         Check(!GetTree().Paused && sim.CurrentSnapshot.CurrentTick > pausedTick, "resume advances simulation");

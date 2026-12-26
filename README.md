@@ -171,7 +171,9 @@ locations from the local player's snapshot; they never affect the simulation.
 
 ### Sound effects
 
-The pause menu's Sound volume slider and Mute switch are remembered in the local
+The Settings page (from the start screen or pause menu) holds Sound volume, Mute,
+Hints, Reduced effects and Game speed. Esc or Back returns to the previous menu.
+The Sound volume slider and Mute switch are remembered in the local
 `user://settings.cfg` audio section. All audio is generated in `art/build_sounds.py`
 (Python standard library); no recorded sound, voice lines or music. Regenerate with
 `python art/build_sounds.py`. Sound cues use only the local player's filtered

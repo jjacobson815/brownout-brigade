@@ -143,6 +143,8 @@ public partial class SkirmishAudioSmoke : Node
         var pause = sim.GetNode<PauseOverlay>("PauseOverlay");
         Check(GetTree().Paused && audio.IsPaused && audio.ActiveVoiceCount == 0, "real pause stops all voices");
         Check(!audio.TryPlay(SkirmishSound.Bomb, 200), "paused playback rejected");
+        ((Button)pause.FindChild("Settings", true, false)!).EmitSignal(Button.SignalName.Pressed);
+        Check(pause.FindChild("SettingsPage", true, false) is SettingsPage { Visible: true }, "audio settings page opened");
         var slider = (HSlider)pause.FindChild("SoundVolume", true, false)!;
         var mute = (CheckButton)pause.FindChild("MuteSound", true, false)!;
         slider.Value = 35;
@@ -154,6 +156,7 @@ public partial class SkirmishAudioSmoke : Node
             Mathf.IsEqualApprox((float)saved.GetValue("audio", "volume").AsDouble(), .35f) &&
             saved.GetValue("audio", "muted").AsBool(), "volume and mute saved to disk");
 
+        ((SettingsPage)pause.FindChild("SettingsPage", true, false)!).Close();
         // Real restart takes a fresh sound player reading the configuration.
         ((Button)pause.FindChild("Restart", true, false)!).EmitSignal(BaseButton.SignalName.Pressed);
         for (int i = 0; i < 180 && ReferenceEquals(GetTree().CurrentScene, sim); i++) await Frames(1);
