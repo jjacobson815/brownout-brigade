@@ -375,9 +375,10 @@ public partial class TextSizeSmoke : Node
         world.SpawnBuildingDirect(1, "barracks", buildSpot);
         foreach (var plant in world.Buildings.Where(b => b.OwnerId == 1 && b.Def.Power > 0).ToArray())
             world.EnqueueCommand(new SellBuildingCommand(1, plant.Id));
-        world.Step();
-        typeof(SimDriver).GetField("_snapshot", Private)!.SetValue(sim, world.CreateSnapshotForPlayer(1));
-        sim._Process(0);
+        // Advance through the live recording driver. This layout fixture later
+        // resumes the match for its real defeat; a direct World.Step would skip
+        // the save session's tick boundary. The actual power state is unchanged.
+        sim._Process(1.0 / sim.Rules.Sim.TickRateHz);
         await Frames();
         var warning = (Label)sidebar.FindChild("PowerWarning", true, false)!;
         Check(world.GetPlayer(1).IsLowPower && warning.Visible, "actual newly powered demand creates shortfall warning");

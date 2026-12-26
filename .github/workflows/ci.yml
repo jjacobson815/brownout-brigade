@@ -232,6 +232,26 @@ jobs:
             if grep -E '^(SCRIPT |USER )?ERROR|Exception' "$RUNNER_TEMP/seed-hints-$state.log"; then exit 1; fi
             cmp "$RUNNER_TEMP/seed-1.hash" "$RUNNER_TEMP/seed-hints-$state.hash"
           done
+      - name: Run save and continue menu smoke with real rendering
+        run: |
+          set -euo pipefail
+          godot="$(ls ~/godot/*/Godot_v*_linux.x86_64)"
+          export BB_D25_SCREENSHOTS="$RUNNER_TEMP/bb-d25-screenshots"
+          mkdir -p "$BB_D25_SCREENSHOTS" "$RUNNER_TEMP/bb-d25-settings"
+          BB_D25_ISOLATED_SETTINGS=1 XDG_DATA_HOME="$RUNNER_TEMP/bb-d25-settings" timeout 300 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/MatchSaveMenuSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/save-menu-smoke.log"
+          grep -F "BB-D25 SAVE MENU SMOKE OK" "$RUNNER_TEMP/save-menu-smoke.log"
+          if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL|WARNING:.*leak' "$RUNNER_TEMP/save-menu-smoke.log"; then exit 1; fi
+          test "$(find "$BB_D25_SCREENSHOTS" -name '*.png' | wc -l)" -eq 32
+          (cd "$BB_D25_SCREENSHOTS" && sha256sum *.png > image-sha256.txt)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: BB-D25-save-menu
+          path: |
+            ${{ runner.temp }}/bb-d25-screenshots
+            ${{ runner.temp }}/save-menu-smoke.log
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@v7
         if: always()
         with:
