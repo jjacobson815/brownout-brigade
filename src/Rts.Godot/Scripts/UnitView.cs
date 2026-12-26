@@ -38,9 +38,13 @@ public sealed class UnitView
     private readonly Node3D? _gear;
     private readonly MeshInstance3D _selectionRing;
     private readonly MeshInstance3D _hpFill;
-    private readonly StandardMaterial3D _hpMaterial;
     private readonly List<StandardMaterial3D> _pips = new();
     private readonly string _category;
+    private float _lastHpRatio = -1f;
+    private bool _lastHighContrast;
+    private int _lastCargo = -1;
+    private int _lastAmmo = -1;
+    private bool _lastSelected;
 
     private float _yaw;
     private float _aimYaw;
@@ -86,15 +90,23 @@ public sealed class UnitView
         {
             _selectionRing.Scale = new Vector3(0.55f, 1f, 0.55f);
             Model.Scale = Vector3.One * 1.35f; // true to scale, soldiers are too small to read
+            // Soldiers are tiny sub-pixel shadow casters when zoomed out; skipping their shadow pass saves draw calls.
+            foreach (var part in ModelLibrary.Meshes(Model))
+            {
+                part.CastShadow = GeometryInstance3D.ShadowCastingSetting.Off;
+            }
         }
         else
         {
             float ring = Mathf.Max(1f, def.RadiusMilli / 380f);
             _selectionRing.Scale = new Vector3(ring, 1f, ring);
+            if (_barrel is MeshInstance3D barrelMesh)
+            {
+                barrelMesh.CastShadow = GeometryInstance3D.ShadowCastingSetting.Off;
+            }
         }
 
-        _hpMaterial = HealthBar.CreateFillMaterial();
-        _hpFill.MaterialOverride = _hpMaterial;
+        _hpFill.MaterialOverride = HealthBar.CreateFillMaterial();
         if (unit.Aircraft is { } aircraft)
         {
             CreatePips(aircraft.MaxAmmo);
@@ -151,25 +163,46 @@ public sealed class UnitView
             EmitGroundEffects(u, perTick, delta, effects);
         }
 
-        _selectionRing.Visible = isSelected;
-        if (_cargo is not null && u.CarryCapacity > 0)
+        if (_lastSelected != isSelected)
         {
+            _lastSelected = isSelected;
+            _selectionRing.Visible = isSelected;
+        }
+        if (_cargo is not null && u.CarryCapacity > 0 && _lastCargo != u.Cargo)
+        {
+            _lastCargo = u.Cargo;
             float fill = (float)u.Cargo / u.CarryCapacity;
             _cargo.Visible = u.Cargo > 0;
             _cargo.Scale = new Vector3(1f, 0.25f + fill * 0.75f, 1f);
         }
-        HealthBar.Update(_hpFill, _hpMaterial, u.MaxHp > 0 ? (float)u.Hp / u.MaxHp : 1f, 0.85f, highContrastHealth);
-        for (int i = 0; i < _pips.Count; i++)
+        float hpRatio = u.MaxHp > 0 ? (float)u.Hp / u.MaxHp : 1f;
+        if (_lastHpRatio != hpRatio || _lastHighContrast != highContrastHealth)
         {
-            _pips[i].AlbedoColor = i < (u.Aircraft?.Ammo ?? 0) ? FullPip : EmptyPip;
+            _lastHpRatio = hpRatio;
+            _lastHighContrast = highContrastHealth;
+            HealthBar.Update(_hpFill, hpRatio, 0.85f, highContrastHealth);
+        }
+        if (_pips.Count > 0)
+        {
+            int ammo = u.Aircraft?.Ammo ?? 0;
+            if (_lastAmmo != ammo)
+            {
+                _lastAmmo = ammo;
+                for (int i = 0; i < _pips.Count; i++)
+                {
+                    _pips[i].AlbedoColor = i < ammo ? FullPip : EmptyPip;
+                }
+            }
         }
     }
 
     public void ApplyTeamPalette(UnitSnapshot unit, Color color, bool highContrastHealth)
     {
         ModelLibrary.ApplyTeamColor(Model, color);
-        HealthBar.Update(_hpFill, _hpMaterial, unit.MaxHp > 0 ? (float)unit.Hp / unit.MaxHp : 1f,
-            .85f, highContrastHealth);
+        float hpRatio = unit.MaxHp > 0 ? (float)unit.Hp / unit.MaxHp : 1f;
+        _lastHpRatio = hpRatio;
+        _lastHighContrast = highContrastHealth;
+        HealthBar.Update(_hpFill, hpRatio, .85f, highContrastHealth);
     }
 
     /// <summary>Kicks the gun back and rocks the hull. Returns where the shots leave from.</summary>

@@ -43,9 +43,21 @@ void fragment() {
 	}
 
 	vec2 known = texture(knowledge, world.xz / map_size).rg;
-	float cloud = (fbm(world.xz * 0.9 + TIME * 0.05) - 0.5) * 0.22;
-	float unexplored = 1.0 - smoothstep(0.3, 0.75, known.r + cloud);
-	float unseen = 1.0 - smoothstep(0.25, 0.8, known.g + cloud * 0.6);
-	ALBEDO = mix(vec3(0.025, 0.035, 0.055), vec3(0.012, 0.015, 0.02), unexplored);
-	ALPHA = max(unexplored * 0.97, unseen * 0.52);
+	// Cloud noise is bounded to [-0.11, +0.11], so pixels outside the narrow transition band
+	// produce exact constant shroud/fog/clear outputs without evaluating procedural fbm().
+	if (known.g > 0.87 && known.r > 0.87) {
+		discard;
+	} else if (known.r < 0.18) {
+		ALBEDO = vec3(0.012, 0.015, 0.02);
+		ALPHA = 0.97;
+	} else if (known.r > 0.87 && known.g < 0.18) {
+		ALBEDO = vec3(0.025, 0.035, 0.055);
+		ALPHA = 0.52;
+	} else {
+		float cloud = (fbm(world.xz * 0.9 + TIME * 0.05) - 0.5) * 0.22;
+		float unexplored = 1.0 - smoothstep(0.3, 0.75, known.r + cloud);
+		float unseen = 1.0 - smoothstep(0.25, 0.8, known.g + cloud * 0.6);
+		ALBEDO = mix(vec3(0.025, 0.035, 0.055), vec3(0.012, 0.015, 0.02), unexplored);
+		ALPHA = max(unexplored * 0.97, unseen * 0.52);
+	}
 }

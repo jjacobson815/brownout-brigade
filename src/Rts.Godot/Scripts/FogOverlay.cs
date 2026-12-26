@@ -16,6 +16,8 @@ public partial class FogOverlay : MeshInstance3D
     private readonly ImageTexture _texture;
     private readonly int _width;
     private readonly int _height;
+    private VisibilitySnapshot? _lastVisibility;
+    private bool _isFading = true;
 
     public FogOverlay(int width, int height)
     {
@@ -60,16 +62,44 @@ public partial class FogOverlay : MeshInstance3D
 
     public void Advance(VisibilitySnapshot visibility, float delta)
     {
+        if (ReferenceEquals(_lastVisibility, visibility) && !_isFading)
+        {
+            return;
+        }
+        _lastVisibility = visibility;
+
         float step = FadePerSecond * delta;
+        bool stillFading = false;
+        bool anyPixelChanged = false;
+        var states = visibility.States;
         for (int i = 0; i < _explored.Length; i++)
         {
-            var state = visibility.States[i];
-            _explored[i] = Mathf.MoveToward(_explored[i], state == VisibilityState.Unexplored ? 0f : 1f, step);
-            _visible[i] = Mathf.MoveToward(_visible[i], state == VisibilityState.Visible ? 1f : 0f, step);
-            _pixels[i * 2] = (byte)(_explored[i] * 255f);
-            _pixels[i * 2 + 1] = (byte)(_visible[i] * 255f);
+            var state = states[i];
+            float targetExplored = state == VisibilityState.Unexplored ? 0f : 1f;
+            float targetVisible = state == VisibilityState.Visible ? 1f : 0f;
+            float e = Mathf.MoveToward(_explored[i], targetExplored, step);
+            float v = Mathf.MoveToward(_visible[i], targetVisible, step);
+            _explored[i] = e;
+            _visible[i] = v;
+            if (e != targetExplored || v != targetVisible)
+            {
+                stillFading = true;
+            }
+            byte eb = (byte)(e * 255f);
+            byte vb = (byte)(v * 255f);
+            int p = i * 2;
+            if (_pixels[p] != eb || _pixels[p + 1] != vb)
+            {
+                _pixels[p] = eb;
+                _pixels[p + 1] = vb;
+                anyPixelChanged = true;
+            }
         }
-        _image.SetData(_width, _height, false, Image.Format.Rg8, _pixels);
-        _texture.Update(_image);
+        _isFading = stillFading;
+        if (anyPixelChanged)
+        {
+            _image.SetData(_width, _height, false, Image.Format.Rg8, _pixels);
+            _texture.Update(_image);
+        }
     }
 }
