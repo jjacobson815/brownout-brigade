@@ -27,6 +27,8 @@ public partial class ControlsPage : Control
         ("I", "Select and center the next standing-idle Ore Miner"),
         ("Left-click ground (units selected)", "Move selected units"),
         ("Left-click enemy", "Attack target when a selected unit can hurt it"),
+        ("Shift+left-click ground or enemy", "Queue a ground unit's move or attack (up to 32 pending); select units to see their numbered line; ordinary order or S clears it"),
+        ("A, then Shift+left-click", "Queue attack-move or attack for ground units only; jets do not queue or strike"),
         ("Left-click ground (Barracks / War Factory selected)", "Set its rally point"),
         ("Left-click (only jets selected)", "Bomb ground/enemy; near own building, return to base"),
         ("Right-click", "Deselect or cancel selection box"),

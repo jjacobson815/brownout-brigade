@@ -33,6 +33,30 @@ public sealed class QueuedGroundOrderTests
     }
 
     [Fact]
+    public void LineKeepsFirst32PerUnitAndAdmitsNewOrderAfterSpaceOpens()
+    {
+        var w = new SimWorld(TestRules.Load());
+        var a = w.SpawnUnitDirect(1, "light_tank", new Int2(5, 5));
+        var b = w.SpawnUnitDirect(1, "light_tank", new Int2(5, 8));
+        w.EnqueueCommand(new MoveUnitsCommand(1, [a.Id, b.Id], new Int2(8, 5)));
+        for (int i = 0; i < 32; i++)
+            w.EnqueueCommand(new QueueMoveUnitsCommand(1, [a.Id], new Int2(10, 10 + i)));
+        var extra = new Int2(40, 40);
+        w.EnqueueCommand(new QueueAttackMoveCommand(1, [a.Id, b.Id], extra));
+        w.Step();
+        Assert.Equal(32, Pending(w, a).Count);
+        Assert.Equal(Enumerable.Range(0, 32).Select(i => (Int2?)new Int2(10, 10 + i)), Pending(w, a).Select(x => x.TargetTile));
+        Assert.Equal(extra, Assert.Single(Pending(w, b)).TargetTile);
+        w.RunUntil(() => Pending(w, a).Count < 32);
+        Assert.Equal(31, Pending(w, a).Count);
+        w.Execute(new QueueMoveUnitsCommand(1, [a.Id], extra));
+        Assert.Equal(32, Pending(w, a).Count);
+        Assert.Equal(extra, Pending(w, a)[^1].TargetTile);
+        w.Execute(new StopCommand(1, [a.Id]));
+        Assert.Empty(Pending(w, a));
+    }
+
+    [Fact]
     public void QueueBehindOrdinaryMove_ThenAttack_ThenAnotherMove()
     {
         var w = new SimWorld(TestRules.Load());
@@ -148,7 +172,10 @@ public sealed class QueuedGroundOrderTests
         Assert.Empty(Pending(w, jet));
         Assert.Null(jet.Aircraft!.Strike);
         Assert.Single(w.CreateSnapshotForPlayer(1).Units.Single(u => u.Id == a.Id).QueuedOrders!);
-        Assert.Null(w.CreateSnapshotForPlayer(2).Units.Single(u => u.Id == a.Id).QueuedOrders);
+        var redacted = w.CreateSnapshotForPlayer(2).Units.Single(u => u.Id == a.Id);
+        Assert.Null(redacted.QueuedOrders);
+        Assert.Null(redacted.QueuedLineActiveMoveGoal);
+        Assert.Equal(new Int2(8, 5), w.CreateSnapshotForPlayer(1).Units.Single(u => u.Id == a.Id).QueuedLineActiveMoveGoal);
     }
 
     [Fact]

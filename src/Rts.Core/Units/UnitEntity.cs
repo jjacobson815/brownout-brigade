@@ -129,8 +129,14 @@ public sealed class UnitEntity : ITierable
     internal IReadOnlyList<QueuedGroundOrder> PendingGroundOrders =>
         _pendingGroundOrders ?? (IReadOnlyList<QueuedGroundOrder>)Array.Empty<QueuedGroundOrder>();
 
-    internal void EnqueueGroundOrder(QueuedGroundOrder order) =>
+    public const int MaxPendingGroundOrders = 32;
+
+    internal void EnqueueGroundOrder(QueuedGroundOrder order)
+    {
+        // Preserve the first 32 pending orders; a full line rejects only the new order.
+        if (PendingGroundOrders.Count >= MaxPendingGroundOrders) return;
         (_pendingGroundOrders ??= new()).Add(order);
+    }
 
     internal void RemoveFirstGroundOrder()
     {

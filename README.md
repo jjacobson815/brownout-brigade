@@ -137,6 +137,8 @@ seed is retained on restart.
 | **Left-Click (Ground, Barracks / War Factory selected)** | Set its rally point |
 | **Left-Click** (only jets selected) | Bomb the ground point or enemy (red cursor). Next to one of your own buildings, call the jets home instead (green cursor) |
 | **Right-Click** | Deselect, or cancel the selection box |
+| **Shift+Left-click ground/enemy** (ground units selected) | Queue move/attack; up to 32 pending per unit. Select units to see their numbered line; ordinary move/attack or Stop clears it. |
+| **A, then Shift+Left-Click** | Queue attack-move or attack for ground units only; jets do not queue or strike. |
 | **A, then Left-Click** (units selected) | Attack-move to the ground, or attack the clicked enemy. Jets bomb the spot, even next to your own base |
 | **S** (units selected) | Stop. Jets return to base |
 | **Sidebar Repair / Sell** | Toggle the tool, then left-click your buildings; right-click or Esc to finish |

@@ -389,6 +389,7 @@ public partial class SimDriver : Node3D
         UpdatePlacementGhost();
         UpdateRallyMarker();
         UpdateDefenseRange();
+        _orderVisuals.SetQueuedOrders(_snapshot, _selectedUnitIds);
         _orderVisuals.Advance(delta, _snapshot);
         UpdateStrikeMarkers();
         _effects.Advance((float)matchDelta);
@@ -403,7 +404,7 @@ public partial class SimDriver : Node3D
         // The acknowledgement says the local UI submitted an order, not that
         // a hidden target was hit or that the command succeeded.
         if (command.PlayerId == LocalPlayerId && command is (MoveUnitsCommand or AttackTargetCommand or
-            AttackMoveCommand or AirStrikeCommand or StopCommand or SetRallyPointCommand))
+            AttackMoveCommand or AirStrikeCommand or StopCommand or SetRallyPointCommand or IQueuedGroundCommand))
             Audio.TryPlay(SkirmishSound.Order, PresentationTick);
     }
 

@@ -12,8 +12,14 @@ public partial class OrderVisuals : Node3D
     private MeshInstance3D? _activeOrder;
     private Int2 _orderTile;
     private float _remaining;
+    private int[]? _queuedPreviewIds;
     private ImmediateMesh _rangeMesh = null!;
     private (float X, float Y, float Radius) _rangeShape;
+    private MeshInstance3D _queuedLine = null!;
+    private ImmediateMesh _queuedLineMesh = null!;
+    private readonly List<(Node3D Root, MeshInstance3D Icon, Label3D Number)> _queueMarkers = new();
+    private readonly HashSet<int> _queuedSelection = new();
+    private SimSnapshot? _queuedView;
 
     public override void _Ready()
     {
@@ -52,6 +58,11 @@ public partial class OrderVisuals : Node3D
         _range = new MeshInstance3D { Name = "DefenseRange", Visible = false, Mesh = _rangeMesh,
             MaterialOverride = Material(new Color("#f9d477")), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
         AddChild(_range);
+        _queuedLineMesh = new ImmediateMesh();
+        _queuedLine = new MeshInstance3D { Name = "QueuedOrderLine", Visible = false, Mesh = _queuedLineMesh,
+            Position = new Vector3(0, .11f, 0), MaterialOverride = Material(new Color("#d5edf0b0")),
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
+        AddChild(_queuedLine);
     }
 
     private static StandardMaterial3D Material(Color color) => new()
@@ -92,6 +103,23 @@ public partial class OrderVisuals : Node3D
     {
         if (command.PlayerId != SimDriver.LocalPlayerId || view.ViewerPlayerId != SimDriver.LocalPlayerId ||
             view.Match.Phase == MatchPhase.Ended) return;
+        // A queued click is an acknowledgement of submission, like the ordinary short marker.
+        // The persistent line below is derived only from accepted Core state.
+        int[]? queuePreviewIds = null;
+        if (command is IQueuedGroundCommand queued)
+        {
+            int[] ground = view.Units.Where(u => u.OwnerId == SimDriver.LocalPlayerId &&
+                u.Hp > 0 && u.Aircraft is null && queued.UnitIds.Contains(u.Id)).Select(u => u.Id).ToArray();
+            if (ground.Length == 0) return;
+            queuePreviewIds = ground;
+            command = command switch
+            {
+                QueueMoveUnitsCommand move => new MoveUnitsCommand(move.PlayerId, ground, move.TargetTile),
+                QueueAttackMoveCommand move => new AttackMoveCommand(move.PlayerId, ground, move.TargetTile),
+                QueueAttackTargetCommand attack => new AttackTargetCommand(attack.PlayerId, ground, attack.TargetEntityId),
+                _ => command
+            };
+        }
         MeshInstance3D marker;
         Vector3 position;
         IReadOnlyList<int> ids;
@@ -132,6 +160,156 @@ public partial class OrderVisuals : Node3D
         _activeOrder = marker;
         _orderTile = tile;
         _remaining = OrderSeconds;
+        _queuedPreviewIds = queuePreviewIds;
+    }
+
+    /// <summary>Persistent, grouped line for selected living own ground units only. All destinations are
+    /// either the player's own orders or currently visible target coordinates from the filtered snapshot.</summary>
+    public void SetQueuedOrders(SimSnapshot view, IReadOnlyCollection<int> selected)
+    {
+        if (ReferenceEquals(_queuedView, view) && _queuedSelection.SetEquals(selected)) return;
+        _queuedView = view;
+        _queuedSelection.Clear();
+        _queuedSelection.UnionWith(selected);
+        if (_queuedPreviewIds is { } preview && !preview.Any(selected.Contains)) ClearOrder();
+        foreach (var marker in _queueMarkers) marker.Root.Visible = false;
+        _queuedLine.Visible = false;
+        _queuedLineMesh.ClearSurfaces();
+        if (view.ViewerPlayerId != SimDriver.LocalPlayerId || view.Match.Phase == MatchPhase.Ended || selected.Count == 0)
+            return;
+
+        var owners = view.Units.Where(u => u.OwnerId == SimDriver.LocalPlayerId && u.Hp > 0 &&
+            u.Aircraft is null && selected.Contains(u.Id) && u.QueuedOrders is { Count: > 0 }).ToArray();
+        if (owners.Length == 0) return;
+
+        // Equal sequences refer to a single shared order, even when different members are completing earlier orders.
+        long[] sequences = owners.SelectMany(u => u.QueuedOrders!).Select(o => o.Sequence).Distinct().Order().ToArray();
+        var numbers = new Dictionary<long, int>(sequences.Length);
+        for (int i = 0; i < sequences.Length; i++) numbers.Add(sequences[i], i + 1);
+        var marks = new Dictionary<(Vector2 Point, GroundOrderKind Kind), SortedSet<int>>();
+        var segments = new HashSet<(Vector2 Start, Vector2 End)>();
+        void AddMark(Vector2 point, GroundOrderKind kind, int number)
+        {
+            if (!marks.TryGetValue((point, kind), out var labels))
+                marks.Add((point, kind), labels = new());
+            labels.Add(number);
+        }
+
+        foreach (var owner in owners)
+        {
+            Vector2? previous = new Vector2(owner.Pos.X / (float)view.MilliPerTile, owner.Pos.Y / (float)view.MilliPerTile);
+            GroundOrderKind activeKind = owner.TargetEntityId.HasValue ? GroundOrderKind.Attack :
+                owner.AttackMoveGoal.HasValue ? GroundOrderKind.AttackMove : GroundOrderKind.Move;
+            Int2? activeTile = owner.TargetEntityId.HasValue ? null : owner.AttackMoveGoal ?? owner.QueuedLineActiveMoveGoal;
+            // Start at the active goal instead of falsely showing the next queued destination as the current order.
+            if (owner.TargetEntityId.HasValue || activeTile.HasValue)
+                AppendDestination(activeKind, Destination(view, activeTile, owner.TargetEntityId), 0);
+            foreach (var order in owner.QueuedOrders!)
+                AppendDestination(order.Kind, Destination(view, order.TargetTile, order.TargetEntityId), numbers[order.Sequence]);
+
+            void AppendDestination(GroundOrderKind kind, Vector2? point, int number)
+            {
+                if (point is not { } p)
+                {
+                    // Never join a line through a hidden enemy location, or infer its position.
+                    previous = null;
+                    return;
+                }
+                AddMark(p, kind, number);
+                if (previous is { } from && from.DistanceSquaredTo(p) > .01f)
+                    segments.Add((from, p));
+                previous = p;
+            }
+        }
+
+        if (segments.Count > 0)
+        {
+            _queuedLineMesh.SurfaceBegin(Mesh.PrimitiveType.Triangles);
+            foreach (var (start, end) in segments)
+            {
+                Vector2 delta = end - start;
+                float length = delta.Length();
+                Vector2 direction = delta / length;
+                for (float distance = 0; distance < length; distance += .65f)
+                    Stroke(_queuedLineMesh, start + direction * distance,
+                        start + direction * Mathf.Min(length, distance + .40f), .075f);
+            }
+            _queuedLineMesh.SurfaceEnd();
+            _queuedLine.Visible = true;
+        }
+
+        int index = 0;
+        var offsets = new Dictionary<Vector2, int>();
+        foreach (var entry in marks.OrderBy(m => m.Value.Min).ThenBy(m => m.Key.Point.X).ThenBy(m => m.Key.Point.Y).ThenBy(m => m.Key.Kind))
+        {
+            var marker = QueueMarker(index++);
+            var (point, kind) = entry.Key;
+            var template = kind switch { GroundOrderKind.Move => _move, GroundOrderKind.AttackMove => _attackMove, _ => _attack };
+            marker.Icon.Mesh = template.Mesh;
+            marker.Icon.MaterialOverride = template.MaterialOverride;
+            marker.Root.Position = new Vector3(point.X, .12f, point.Y);
+            marker.Number.Text = NumberText(entry.Value);
+            int offset = offsets.GetValueOrDefault(point);
+            offsets[point] = offset + 1;
+            marker.Number.Position = new Vector3(0, .75f + offset * .65f, 0);
+            marker.Root.Visible = true;
+        }
+    }
+
+    private (Node3D Root, MeshInstance3D Icon, Label3D Number) QueueMarker(int index)
+    {
+        if (index < _queueMarkers.Count) return _queueMarkers[index];
+        var root = new Node3D { Name = $"QueuedOrder{index}", Visible = false };
+        var icon = new MeshInstance3D { Name = "Icon", Scale = new Vector3(.7f, 1, .7f),
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
+        var label = new Label3D { Name = "Number", Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+            NoDepthTest = true, FontSize = 48, OutlineSize = 12, PixelSize = .015f,
+            Modulate = new Color("#ffffff") };
+        root.AddChild(icon);
+        root.AddChild(label);
+        AddChild(root);
+        var result = (root, icon, label);
+        _queueMarkers.Add(result);
+        return result;
+    }
+
+    private static string NumberText(SortedSet<int> numbers)
+    {
+        // Repeated moves to a single tile share one marker, including a full 32-order line.
+        var ranges = new List<string>();
+        if (numbers.Contains(0)) ranges.Add("NOW");
+        int start = -1, last = -1;
+        foreach (int number in numbers)
+        {
+            if (number == 0) continue;
+            if (start < 0) start = last = number;
+            else if (number == last + 1) last = number;
+            else { ranges.Add(start == last ? $"{start}" : $"{start}–{last}"); start = last = number; }
+        }
+        if (start >= 0) ranges.Add(start == last ? $"{start}" : $"{start}–{last}");
+        return string.Join(" · ", ranges);
+    }
+
+    private static Vector2? Destination(SimSnapshot view, Int2? tile, int? target)
+    {
+        if (target is { } id)
+        {
+            var unit = view.Units.FirstOrDefault(u => u.Id == id && u.OwnerId != SimDriver.LocalPlayerId && u.Hp > 0);
+            var building = view.Buildings.FirstOrDefault(b => b.Id == id && b.OwnerId != SimDriver.LocalPlayerId &&
+                b.Hp > 0 && !b.IsRemembered);
+            if (unit is not null)
+            {
+                if (!IsVisible(view, unit.Pos.ToTile(view.MilliPerTile))) return null;
+                return new Vector2(unit.Pos.X / (float)view.MilliPerTile, unit.Pos.Y / (float)view.MilliPerTile);
+            }
+            if (building is not null && IsVisible(view, building.OriginTile))
+                return new Vector2(building.OriginTile.X + building.Footprint.X * .5f, building.OriginTile.Y + building.Footprint.Y * .5f);
+            return null;
+        }
+        // The player supplied these ground coordinates, so showing them in fog reveals no hidden entity.
+        if (tile is { } t && t.X >= 0 && t.Y >= 0 && t.X < view.MapWidth && t.Y < view.MapHeight)
+            return new Vector2(t.X + .5f, t.Y + .5f);
+        return null;
     }
 
     public void Advance(double delta, SimSnapshot view)
@@ -152,6 +330,7 @@ public partial class OrderVisuals : Node3D
         if (_activeOrder is not null) _activeOrder.Visible = false;
         _activeOrder = null;
         _remaining = 0;
+        _queuedPreviewIds = null;
     }
 
     public void SetRallyLine(Vector3? from, Vector3? to)

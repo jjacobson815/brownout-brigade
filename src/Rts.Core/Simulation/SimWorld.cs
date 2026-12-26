@@ -1144,7 +1144,8 @@ public sealed class SimWorld
                     a.Phase, a.Ammo, u.Def.Aircraft!.MaxAmmo, a.HomeAirfieldId is not null, a.Strike?.Aim, a.Strike?.TargetId)
                 : null,
             u.PendingGroundOrders.Count == 0 ? null : Array.AsReadOnly(u.PendingGroundOrders.Select(o =>
-                new QueuedGroundOrderSnapshot(o.Kind, o.TargetTile, o.TargetEntityId, o.Sequence)).ToArray()));
+                new QueuedGroundOrderSnapshot(o.Kind, o.TargetTile, o.TargetEntityId, o.Sequence)).ToArray()),
+            u.PendingGroundOrders.Count == 0 ? null : u.PathGoalTile);
 
     private BombSnapshot CreateBombSnapshot(BombEntity bomb)
     {
