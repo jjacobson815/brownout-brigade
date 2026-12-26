@@ -255,6 +255,20 @@ public partial class TextSizeSmoke : Node
             var grid = (GridContainer)typeof(SidebarUI).GetField("_grid", Private)!.GetValue(sidebar)!;
             var cards = grid.GetChildren().OfType<Control>()
                 .Select(w => w.GetChildren().OfType<Button>().Single()).ToArray();
+            if (mode == UiTextSize.Large && cards.Length > 0)
+            {
+                // No reveal/scroll of an individual card: count what actually fits at
+                // the start of the catalog, clipped by both scroll areas and the screen.
+                var scrolls = ScrollParents(cards[0]).ToArray();
+                foreach (var scroll in scrolls) scroll.ScrollVertical = 0;
+                GetViewport().GuiGetFocusOwner()?.ReleaseFocus();
+                await Frames(4);
+                var visible = GetViewport().GetVisibleRect();
+                foreach (var scroll in scrolls) visible = visible.Intersection(scroll.GetGlobalRect());
+                int complete = cards.Count(c => visible.Encloses(c.GetGlobalRect().Grow(-1)));
+                Check(complete >= System.Math.Min(2, cards.Length),
+                    $"BB-D33 {TabNames[i]} {size}: {complete}/{cards.Length} full cards initially visible (need {System.Math.Min(2, cards.Length)}), clip {visible}, first {cards[0].GetGlobalRect()}");
+            }
             foreach (var card in cards)
             {
                 await Reveal((Control)card.GetParent());
@@ -270,6 +284,41 @@ public partial class TextSizeSmoke : Node
                 Check(GetViewport().GetVisibleRect().Encloses(card.GetGlobalRect().Grow(-1)),
                     $"{TabNames[i]} entire selected card is on screen after scrolling");
                 Fit(card, "card " + card.Text.Split('\n')[0]);
+                var compact = card.GetNode<Control>("LargeCardContent");
+                var badge = card.GetNode<Panel>("CardHotkey");
+                string name = card.Text.Split('\n')[0];
+                if (mode == UiTextSize.Large)
+                {
+                    var icon = compact.GetNode<TextureRect>("LargeCardIcon");
+                    var label = compact.GetNode<Label>("LargeCardName");
+                    var price = compact.GetNode<Label>("LargeCardPrice");
+                    var status = card.GetChildren().OfType<Label>().Single();
+                    var progress = card.GetChildren().OfType<ProgressBar>().Single();
+                    var rect = card.GetGlobalRect();
+                    Check(compact.Visible && icon.Texture is not null && card.Icon is null &&
+                          label.Text == name && price.Text == card.Text.Split('\n')[1],
+                        $"BB-D33 {name}: actual icon/name/price retained");
+                    Check(new Control[] { icon, label, price, badge, status, progress }.All(c =>
+                            rect.Encloses(c.GetGlobalRect().Grow(-.5f))),
+                        $"BB-D33 {name}: all compact regions inside button");
+                    Check(icon.GetGlobalRect().End.X <= label.GetGlobalRect().Position.X &&
+                          label.GetGlobalRect().End.Y <= price.GetGlobalRect().Position.Y &&
+                          price.GetGlobalRect().End.X <= badge.GetGlobalRect().Position.X &&
+                          status.GetGlobalRect().End.X <= price.GetGlobalRect().Position.X &&
+                          icon.GetGlobalRect().End.Y <= status.GetGlobalRect().Position.Y &&
+                          new Control[] { price, badge, status }.All(c =>
+                            c.GetGlobalRect().End.Y <= progress.GetGlobalRect().Position.Y),
+                        $"BB-D33 {name}: image left, name/key/price right, status and progress separate");
+                    Check(label.GetThemeFontSize("font_size") == TextSizePreferences.Scaled(13) &&
+                          price.GetThemeFontSize("font_size") == TextSizePreferences.Scaled(13),
+                        $"BB-D33 {name}: 125 percent card text");
+                }
+                else
+                {
+                    Check(!compact.Visible && card.Icon is not null && card.CustomMinimumSize.Y == 96 &&
+                          badge.Position.IsEqualApprox(new Vector2(2, 2)) && badge.Size.IsEqualApprox(new Vector2(17, 18)),
+                        $"BB-D33 {name}: untouched normal card geometry");
+                }
             }
             if (cards.Length > 0)
             {
@@ -283,6 +332,39 @@ public partial class TextSizeSmoke : Node
         }
         Check(world.CurrentTick == tick && world.ComputeStateHash() == hash && camera.Size == cameraSize,
             "text layout, keyboard tabs and scroll did not change simulation or camera scale");
+
+        if (mode == UiTextSize.Large)
+        {
+            await KeyPress(Key.F1);
+            var power = sidebar.FindChildren("*", "Button", true, false).OfType<Button>()
+                .First(b => b.Text.StartsWith("Power Plant"));
+            var mouseCommands = new List<ISimCommand>();
+            var keyCommands = new List<ISimCommand>();
+            Check(world.CommandQueue.Count == 0, "BB-D33 initial command queue empty");
+            await Click(power);
+            world.CommandQueue.DrainInto(mouseCommands);
+            await KeyPress(Key.Z);
+            world.CommandQueue.DrainInto(keyCommands);
+            Check(mouseCommands.Count == 1 && mouseCommands[0] is QueueBuildCommand { PlayerId: 1, DefId: "power_plant" } &&
+                mouseCommands.SequenceEqual(keyCommands), "BB-D33 actual compact card click equals Z shortcut");
+            Check(world.CurrentTick == tick && world.ComputeStateHash() == hash,
+                "BB-D33 checking the same commands did not advance simulation");
+        }
+
+        async Task<Rect2[]> ReservedRects()
+        {
+            var grid = (GridContainer)typeof(SidebarUI).GetField("_grid", Private)!.GetValue(sidebar)!;
+            var cards = grid.GetChildren().OfType<Control>()
+                .Select(w => w.GetChildren().OfType<Button>().Single()).ToArray();
+            foreach (var scroll in ScrollParents(cards[0])) scroll.ScrollVertical = 0;
+            GetViewport().GuiGetFocusOwner()?.ReleaseFocus();
+            await Frames(4);
+            return new[] {
+                ((Control)sidebar.FindChild("PowerWarningSlot", true, false)!).GetGlobalRect(),
+                ((Control)sidebar.FindChild("AttackAlertSlot", true, false)!).GetGlobalRect()
+            }.Concat(cards.Take(2).Select(c => c.GetGlobalRect())).ToArray();
+        }
+        Rect2[]? reservedBefore = mode == UiTextSize.Large ? await ReservedRects() : null;
 
         // Actual power draw on the real local world, not a fabricated warning string.
         var footprint = world.Rules.GetBuilding("barracks").Footprint;
@@ -301,6 +383,9 @@ public partial class TextSizeSmoke : Node
         Check(world.GetPlayer(1).IsLowPower && warning.Visible, "actual newly powered demand creates shortfall warning");
         await Reveal(warning);
         Fit(sidebar, "power warning");
+        if (reservedBefore is not null)
+            Check(reservedBefore.SequenceEqual(await ReservedRects()),
+                "BB-D33 power warning leaves reserved spaces and card positions stable");
         await Capture("power-warning", size, mode);
 
         // Produce a real viewer-safe alert through the existing tracker from previous/current own health snapshots.
@@ -315,6 +400,9 @@ public partial class TextSizeSmoke : Node
         await Reveal(alert);
         Check(alert.Text != "MINIMAP · click / drag", "actual tracker alert displayed");
         Fit(sidebar, "alert sidebar");
+        if (reservedBefore is not null)
+            Check(reservedBefore.SequenceEqual(await ReservedRects()),
+                "BB-D33 attack alert leaves reserved spaces and card positions stable");
         await Capture("alert", size, mode);
         await KeyPress(Key.F1);
         var powerCard = sidebar.FindChildren("*", "Button", true, false).OfType<Button>().First(b => b.Text.StartsWith("Power Plant"));
