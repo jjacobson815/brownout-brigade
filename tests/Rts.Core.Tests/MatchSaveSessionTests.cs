@@ -103,6 +103,60 @@ public sealed class MatchSaveSessionTests(ITestOutputHelper output) : IDisposabl
     }
 
     [Theory]
+    [InlineData("iron_beltway", "normal", null, 501UL)]
+    [InlineData("spillway", "normal", "blackout_watch", 95001UL)]
+    public void FinishedMatchPlaybackMatchesEveryTickAndNeverWritesSavedSlot(
+        string map, string difficulty, string? mission, ulong seed)
+    {
+        var live = MatchSaveSession.Create(Data, map, difficulty, seed, mission);
+        Assert.Throws<ReplayValidationException>(() => live.WatchCompletedMatch());
+        var hashes = new List<ulong> { live.World.ComputeStateHash() };
+        void StepLive()
+        {
+            live.Step();
+            hashes.Add(live.World.ComputeStateHash());
+        }
+
+        live.Submit(new QueueBuildCommand(1, "refinery"));
+        for (int i = 0; i < 907; i++) StepLive();
+        Assert.Equal(MatchPhase.InProgress, live.World.Match.Phase);
+        live.Submit(new QueueBuildCommand(1, "power_plant"));
+        live.Save(Slot);
+        byte[] originalFile = File.ReadAllBytes(Slot);
+        var before = live.World.ComputeStateHash();
+        live = MatchSaveSession.Restore(Slot, Data);
+        Assert.Equal(before, live.World.ComputeStateHash());
+        for (int i = 0; i < 250; i++) StepLive();
+        Assert.Equal(MatchPhase.InProgress, live.World.Match.Phase);
+        foreach (var building in live.World.Buildings.Where(b => b.OwnerId == 1).ToArray())
+            live.Submit(new SellBuildingCommand(1, building.Id));
+        for (int i = 0; i < 120 && live.World.Match.Phase != MatchPhase.Ended; i++) StepLive();
+        Assert.Equal(MatchPhase.Ended, live.World.Match.Phase);
+        int finalTick = live.World.CurrentTick;
+        var finalHash = live.World.ComputeStateHash();
+        string finalStats = Stats(live.Stats);
+        var playback = live.WatchCompletedMatch();
+        Assert.Equal(0, playback.World.CurrentTick);
+        Assert.Equal(finalTick, playback.TotalTicks);
+        Assert.NotSame(live.World, playback.World);
+        Assert.Equal(hashes[0], playback.World.ComputeStateHash());
+        for (int tick = 1; tick <= finalTick; tick++)
+        {
+            Assert.True(playback.Step());
+            Assert.Equal(hashes[tick], playback.World.ComputeStateHash());
+            Assert.Equal(finalHash, live.World.ComputeStateHash());
+        }
+        Assert.True(playback.Finished);
+        Assert.False(playback.Step());
+        Assert.Equal(finalTick, playback.World.CurrentTick);
+        Assert.Equal(finalHash, playback.World.ComputeStateHash());
+        Assert.Equal(finalStats, Stats(playback.Stats));
+        Assert.Equal(finalStats, Stats(live.Stats));
+        Assert.Equal(originalFile, File.ReadAllBytes(Slot));
+        Assert.Single(Directory.GetFiles(_directory));
+    }
+
+    [Theory]
     [InlineData("easy")]
     [InlineData("normal")]
     [InlineData("brutal")]

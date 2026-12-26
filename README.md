@@ -115,6 +115,13 @@ continues the match, Restart starts a fresh world, and Quit exits. For automated
 The seed printed in SKIRMISH READY lets you replay the same starting randomness; an explicit
 seed is retained on restart.
 
+After a match ends, **Watch replay** on its results screen plays the last recorded
+match from its beginning with the whole map revealed, including previously hidden
+units and ore. It is read-only: use the replay sidebar to pause/resume, select
+0.5×, 1×, 1.5× or 2× speed, or return to the original results (Esc also works).
+The watched match does not change the saved match, mission progress or live speed
+preference. Replay is this completed match only; no saved replay files or seeking.
+
 
 | Input | Action |
 | :--- | :--- |
@@ -127,9 +134,9 @@ seed is retained on restart.
 | **Ctrl+1–9** | Save the selected living units to a control group (overwrites that group) |
 | **1–9** | Recall a nonempty group (dead units are removed); press the same number twice quickly to center the camera on the group |
 | **F11 / Alt+Enter / Settings or Sidebar Full Screen** | Toggle full screen (remembered between launches) |
-| **Esc** | Cancel placement, cursor tool or selection drag first; otherwise pause / resume the match |
+| **Esc** | Cancel placement, cursor tool or selection drag first; otherwise pause / resume the match; in a replay, back to results |
 | **F10** | Trap or free the mouse inside the window. Full screen traps the mouse by default; windowed mode leaves it free until toggled; Alt-Tab always frees it |
-| **[ / ]** | Slower / faster match speed (0.5×, 1×, 1.5×, 2×; remembered, also in pause menu) |
+| **[ / ]** | Slower / faster speed (0.5×, 1×, 1.5×, 2×; live match speed remembered, replay speed local) |
 | **Left-Click (own unit / building)** | Select it |
 | **Left-Drag** | Box-select units. The box stays anchored to the map while you pan or zoom; an empty box keeps the current selection |
 | **Double-click (own unit)** | Select living own units of that type in the visible playfield |

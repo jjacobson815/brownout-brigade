@@ -9,7 +9,7 @@ BRB-03,Missions,Must,"Start screen, Mission 1",Win Mission 1: First Shift,"1. In
 4. Open the Infantry tab and train 3 Rifle Infantry.","The briefing shows a story, the goals and a hint. In the match a goal list at the top left marks each goal [Done] when you finish it. No enemy attacks before the Barracks stands. The third soldier ends the mission with VICTORY.",2026-12-26
 BRB-04,Results,Must,Right after the Mission 1 victory,Results screen after a win,"1. Look at the results screen.
 2. Click Next mission.
-3. Press Esc to go back to the start screen.","The screen shows the match time and a table with You and Opponent: units built and lost, buildings built and lost, credits from ore. Next mission opens the briefing of Mission 2. Back on the start screen, Mission 1 is marked [Done] and the completed count is at least 1.",2026-12-26
+3. Press Esc to go back to the start screen.","The screen shows the match time and a table with You and Opponent: units built and lost, buildings built and lost, credits from ore. Watch replay opens a read-only replay of the completed match. Next mission opens the briefing of Mission 2. Back on the start screen, Mission 1 is marked [Done] and the completed count is at least 1.",2026-12-26
 BRB-05,Building,Must,"Skirmish: Switchyard, Easy",Place a building,"1. Choose Switchyard and Easy, then START MATCH.
 2. Click the Power Plant card in Buildings.
 3. When it says READY, click it again and move the mouse over the map near and far from your Construction Yard.
@@ -45,7 +45,7 @@ BRB-14,Menu,Must,Same match,Pause and resume,"1. Press Esc.
 3. Press Esc again.
 4. Click Menu (Esc) at the top right, then Resume.","SKIRMISH PAUSED appears with Resume, Restart match, Change map / difficulty, Save and quit, Quit to desktop, Settings, Controls and Field guide. Nothing moves and no sound plays while paused. The match goes on exactly where it was.",2026-12-26
 BRB-15,Results,Must,Same match,Lose a match,"1. Click Sell in the sidebar.
-2. Click every building you own, the Construction Yard last.","Selling gives back half the price each time. When the last building is gone, DEFEAT appears with the results. Play again starts a new match on the same map with the same opponent.",2026-12-26
+2. Click every building you own, the Construction Yard last.","Selling gives back half the price each time. When the last building is gone, DEFEAT appears with the results. Watch replay is available after the match ends. Play again starts a new match on the same map with the same opponent.",2026-12-26
 BRB-16,Air,Must,"Skirmish: Proving Ground, Easy",Bomb a target with jets,"1. Start Proving Ground with Easy.
 2. Right away, drag a box around the two jets on your Airfield.
 3. Click the ground about halfway to the bottom of the map, straight down the screen from your base.","The pointer is red. The jets take off one after the other, fly over everything, drop a row of bombs where you clicked, come back to their own pad and load new bombs. The hint line shows their state, for example Rearming. On this map tanks from a nearby enemy outpost attack within the first seconds. That is intended.",2026-12-26
@@ -213,3 +213,14 @@ BRB-86,Save,Extra,Isolated test profile only,Handle a damaged save,"1. In a thro
 BRB-87,Save,Extra,Isolated test profile only,Handle a save write failure,"1. In a throwaway profile with no saved match, make a directory named match.save in the game user folder.
 2. Open a match, pause and click Save and quit.
 3. Click Keep playing.",A clear write-failure message appears and Keep playing resumes the same match. No crash or lost progress. Remove only the throwaway directory after testing.,2026-12-26
+BRB-88,Replay,Must,After a completed skirmish,Watch the last match,"1. Complete a match by winning or losing (selling your buildings is quick).
+2. Click Watch replay on the results screen.
+3. Pan or use the minimap to look at the other side.","The same battlefield plays from the start, with all ground and units visible. The replay has its own clock and no production or order buttons.",2026-12-26
+BRB-89,Replay,Should,While watching a replay,Pause and four speeds,"1. Click Pause and wait.
+2. Click Resume, then try 0.5×, 1×, 1.5× and 2×.
+3. Let the replay finish.",The clock and action stop while paused. The speeds play the recorded match faster or slower; it stops at the original finishing time.,2026-12-26
+BRB-90,Replay,Should,While watching a replay,Replay is read-only,"1. Click units, left-click ground, press A, S, Z and the control-group keys.
+2. Click Back to results, then Watch replay again.","No unit selection, production, orders or saved-match writes happen. Back to results returns to the same result and watching again starts at the beginning.",2026-12-26
+BRB-91,Replay,Should,"After a completed mission, with a different saved match",Mission replay preserves progress and saved match,"1. Keep a saved match on another map.
+2. Win Mission 1 and choose Watch replay.
+3. Return to the results and go to the start screen.","The mission replays its wave and win once, without changing the outcome or mission completion. Continue still shows the earlier separate saved match.",2026-12-26

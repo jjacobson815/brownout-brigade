@@ -23,15 +23,20 @@ public static class SkirmishLaunch
     public const string MatchScene = "res://Scenes/Main.tscn";
     public static SkirmishChoice? Choice { get; private set; }
     private static MatchSaveSession? _restored;
+    internal sealed record ReplayRequest(MatchSaveSession.ReplayPlayback Playback, MatchSaveSession Original, SkirmishChoice Choice);
+    private static ReplayRequest? _replay;
+    private static bool _returningResult;
     public static void Select(SkirmishChoice choice)
     {
         Choice = choice;
         _restored = null;
+        _replay = null;
+        _returningResult = false;
     }
 
     public static void SelectRestored(MatchSaveSession session)
     {
-        Choice = new SkirmishChoice(session.Map.Id, session.Difficulty, MissionId: session.Mission?.Id);
+        Select(new SkirmishChoice(session.Map.Id, session.Difficulty, MissionId: session.Mission?.Id));
         _restored = session;
     }
 
@@ -41,6 +46,33 @@ public static class SkirmishLaunch
         _restored = null;
         return session;
     }
+    internal static void SelectReplay(MatchSaveSession.ReplayPlayback playback, MatchSaveSession original, SkirmishChoice choice)
+    {
+        Select(choice);
+        _replay = new ReplayRequest(playback, original, choice);
+    }
+
+    internal static ReplayRequest? TakeReplay()
+    {
+        var replay = _replay;
+        _replay = null;
+        return replay;
+    }
+
+    internal static void SelectCompletedResult(MatchSaveSession original, SkirmishChoice choice)
+    {
+        Select(choice);
+        _restored = original;
+        _returningResult = true;
+    }
+
+    internal static bool TakeReturningResult()
+    {
+        bool returning = _returningResult;
+        _returningResult = false;
+        return returning;
+    }
+
     private static ulong? _lastRandomSeed;
 
     public static ulong NewSeed()

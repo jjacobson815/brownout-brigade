@@ -36,6 +36,7 @@ public sealed class MatchSaveSession
     private sealed record Payload(string MapId, string Difficulty, string? MissionId, string Fingerprint, string ReplayJson);
     private sealed record Content(RulesDatabase Rules, MapDefinition Map, AiProfile Ai, MissionDefinition? Mission, string Fingerprint);
 
+    private readonly Content _content;
     private readonly ReplayRecorder _recorder;
     private readonly SkirmishAiController? _opponent;
     private readonly string _fingerprint;
@@ -55,6 +56,7 @@ public sealed class MatchSaveSession
 
     private MatchSaveSession(Content content, ulong seed)
     {
+        _content = content;
         Map = content.Map;
         Mission = content.Mission;
         Difficulty = content.Ai.Id;
@@ -273,19 +275,7 @@ public sealed class MatchSaveSession
             if (session.World.Match.Phase == MatchPhase.Ended)
                 throw new ReplayValidationException("Saved match ended before the saved tick.");
             var expected = frames.TryGetValue(tick, out var commands) ? commands : Array.Empty<ISimCommand>();
-            // Rebuild the actual AI's private state. Local input is queued first exactly
-            // as in live play. Compare its generated commands with the saved combined
-            // stream before applying that exact stream once.
-            session.QueueRecordedLocalSuffix(expected);
-            session._opponent?.Think(session.World);
-            generated.Clear();
-            session.World.CommandQueue.DrainInto(generated);
-            if (!ReplayData.CommandsEqual(generated, expected))
-                throw new ReplayValidationException($"Saved match opponent commands diverged at tick {tick}.");
-            foreach (var command in expected) session.World.EnqueueCommand(command);
-            session._recorder.CaptureAndStep(session.World);
-            session.Stats.RecordTick(session.World);
-            session.RecordBoundary();
+            session.ReplayRecordedTick(expected, generated);
             VerifyCheckpoint();
         }
         if (session.World.Match.Phase != MatchPhase.InProgress)
@@ -297,6 +287,101 @@ public sealed class MatchSaveSession
         session.RestoredSaveDigest = digest;
         progress?.Report(new RestoreProgress(replay.TotalTicks, replay.TotalTicks));
         return session;
+    }
+
+    // Shared reconstruction path for Continue and post-match viewing. Mission
+    // commands already waiting at the tick boundary are NOT submitted twice.
+    private void ReplayRecordedTick(IReadOnlyList<ISimCommand> expected, List<ISimCommand> generated)
+    {
+        RequireRecordedBoundary();
+        if (World.Match.Phase == MatchPhase.Ended)
+            throw new ReplayValidationException("Recorded match ended before the expected tick.");
+        QueueRecordedLocalSuffix(expected);
+        _opponent?.Think(World);
+        generated.Clear();
+        World.CommandQueue.DrainInto(generated);
+        if (!ReplayData.CommandsEqual(generated, expected))
+            throw new ReplayValidationException($"Recorded opponent commands diverged at tick {World.CurrentTick}.");
+        foreach (var command in expected) World.EnqueueCommand(command);
+        _recorder.CaptureAndStep(World);
+        Stats.RecordTick(World);
+        RecordBoundary();
+    }
+
+    /// <summary>
+    /// Creates an isolated read-only playback of a completed recording. The
+    /// original session is frozen and retained by the caller. No file is read
+    /// or written, and no generic replay reader is involved.
+    /// </summary>
+    public ReplayPlayback WatchCompletedMatch()
+    {
+        RequireRecordedBoundary();
+        if (World.Match.Phase != MatchPhase.Ended)
+            throw new ReplayValidationException("Only a completed match can be watched.");
+        if (World.CurrentTick > MaxSaveTicks)
+            throw new ReplayValidationException("The match exceeds the supported replay length.");
+        if (World.CommandQueue.KeepsArrivalOrder)
+            throw new ReplayValidationException("Legacy arrival order is not supported for last-match playback.");
+        // Build a detached snapshot and append its final checkpoint only to
+        // that snapshot. Watching must not change the original recorder either.
+        var replay = _recorder.Build();
+        ulong finalHash = World.ComputeStateHash();
+        if (replay.TotalTicks != World.CurrentTick)
+            throw new ReplayValidationException("Recorded match final tick differs from the original.");
+        if (!replay.Checkpoints.Any(c => c.Tick == replay.TotalTicks))
+            replay = replay with
+            {
+                Checkpoints = replay.Checkpoints.Append(new ReplayCheckpoint(replay.TotalTicks, finalHash)).ToArray()
+            };
+        return new ReplayPlayback(new MatchSaveSession(_content, Seed), replay, finalHash);
+    }
+
+    public sealed class ReplayPlayback
+    {
+        private readonly MatchSaveSession _session;
+        private readonly Dictionary<int, IReadOnlyList<ISimCommand>> _frames;
+        private readonly Dictionary<int, ulong> _checkpoints;
+        private readonly List<ISimCommand> _generated = new(32);
+        private readonly ulong _finalHash;
+
+        internal ReplayPlayback(MatchSaveSession session, ReplayData replay, ulong finalHash)
+        {
+            _session = session;
+            _frames = replay.TickCommands.ToDictionary(f => f.Tick, f => f.Commands);
+            _checkpoints = replay.Checkpoints.ToDictionary(c => c.Tick, c => c.StateHash);
+            _finalHash = finalHash;
+            TotalTicks = replay.TotalTicks;
+            if (!_checkpoints.ContainsKey(0) || !_checkpoints.ContainsKey(TotalTicks))
+                throw new ReplayValidationException("Recorded match has no initial or final checkpoint.");
+            VerifyCheckpoint();
+        }
+
+        public SimWorld World => _session.World;
+        public MatchStatsRecorder Stats => _session.Stats;
+        public MapDefinition Map => _session.Map;
+        public MissionDefinition? Mission => _session.Mission;
+        public string Difficulty => _session.Difficulty;
+        public ulong Seed => _session.Seed;
+        public int TotalTicks { get; }
+        public bool Finished => World.CurrentTick == TotalTicks;
+
+        private void VerifyCheckpoint()
+        {
+            if (_checkpoints.TryGetValue(World.CurrentTick, out ulong expected) && World.ComputeStateHash() != expected)
+                throw new ReplayValidationException($"Watched match diverged at tick {World.CurrentTick}.");
+        }
+
+        /// <returns>True if one original tick was played; false after the final tick.</returns>
+        public bool Step()
+        {
+            if (Finished) return false;
+            var expected = _frames.TryGetValue(World.CurrentTick, out var commands) ? commands : Array.Empty<ISimCommand>();
+            _session.ReplayRecordedTick(expected, _generated);
+            VerifyCheckpoint();
+            if (Finished && (World.Match.Phase != MatchPhase.Ended || World.ComputeStateHash() != _finalHash))
+                throw new ReplayValidationException("Watched match final state differs from the original.");
+            return true;
+        }
     }
 
     private static void ValidateCommandMetadata(ReplayData replay, RulesDatabase rules)
