@@ -41,6 +41,8 @@ public sealed class MatchSaveSession
     private readonly SkirmishAiController? _opponent;
     private readonly string _fingerprint;
     private int _recordedTick;
+    private bool _concessionDeclined;
+    private bool _concessionQueued;
     private ISimCommand[] _generatedAtBoundary = [];
     public SimWorld World { get; }
     public MatchStatsRecorder Stats { get; }
@@ -77,10 +79,26 @@ public sealed class MatchSaveSession
     public static MatchSaveSession Create(string dataDirectory, string mapId, string difficulty, ulong seed, string? missionId = null)
         => new(LoadContent(dataDirectory, mapId, difficulty, missionId), seed);
 
+    public bool ConcessionOffered => !_concessionDeclined && !_concessionQueued && Mission is null &&
+        World.CanAcceptConcession(LocalPlayer, OpponentPlayer);
+
+    public void DecideConcession(bool accept)
+    {
+        if (!ConcessionOffered) return;
+        if (accept) Submit(new AcceptConcessionCommand(LocalPlayer, OpponentPlayer));
+        else _concessionDeclined = true;
+    }
+
     public void Submit(ISimCommand command)
     {
         ArgumentNullException.ThrowIfNull(command);
         if (command.PlayerId != LocalPlayer) throw new ArgumentException("Only local-player commands can be submitted.", nameof(command));
+        if (command is AcceptConcessionCommand concession)
+        {
+            if (!ConcessionOffered || concession.OpponentPlayerId != OpponentPlayer)
+                throw new ReplayValidationException("No eligible opponent surrender offer.");
+            _concessionQueued = true;
+        }
         World.EnqueueCommand(command);
     }
 
@@ -90,6 +108,7 @@ public sealed class MatchSaveSession
         if (World.Match.Phase != MatchPhase.Ended) _opponent?.Think(World);
         _recorder.CaptureAndStep(World);
         Stats.RecordTick(World);
+        _concessionQueued = false;
         RecordBoundary();
     }
 
@@ -130,7 +149,11 @@ public sealed class MatchSaveSession
             !LocalPrefixMatches(_generatedAtBoundary, pending))
             throw new ReplayValidationException("Saved match has unexpected pending commands.");
         if (pending.Length > 0)
-            replay = replay with { TickCommands = replay.TickCommands.Append(new ReplayTickCommands(World.CurrentTick, pending)).ToArray() };
+            replay = replay with
+            {
+                FormatVersion = pending.Any(c => c is AcceptConcessionCommand) ? ReplayData.ConcessionFormatVersion : replay.FormatVersion,
+                TickCommands = replay.TickCommands.Append(new ReplayTickCommands(World.CurrentTick, pending)).ToArray()
+            };
 
         ValidateCommandMetadata(replay, World.Rules);
         string payload = JsonSerializer.Serialize(new Payload(Map.Id, Difficulty, Mission?.Id, _fingerprint, replay.ToJson()), JsonOptions);
@@ -207,7 +230,7 @@ public sealed class MatchSaveSession
 
         if (!string.Equals(content.Fingerprint, payload.Fingerprint, StringComparison.Ordinal))
             throw new ReplayValidationException("Saved match rules, opponent, map, mission or game version fingerprint differs.");
-        if (replay.FormatVersion != ReplayData.CurrentFormatVersion || replay.TotalTicks > MaxSaveTicks ||
+        if (replay.FormatVersion is not (ReplayData.CurrentFormatVersion or ReplayData.ConcessionFormatVersion) || replay.TotalTicks > MaxSaveTicks ||
             replay.MapId != content.Map.Id || replay.MapWidth != content.Map.Width || replay.MapHeight != content.Map.Height ||
             !replay.PlayerIds.SequenceEqual(new[] { LocalPlayer, OpponentPlayer }) ||
             !string.Equals(replay.RulesHash, RulesHasher.ComputeHexHash(content.Rules), StringComparison.Ordinal))
@@ -305,6 +328,7 @@ public sealed class MatchSaveSession
         foreach (var command in expected) World.EnqueueCommand(command);
         _recorder.CaptureAndStep(World);
         Stats.RecordTick(World);
+        _concessionQueued = false;
         RecordBoundary();
     }
 

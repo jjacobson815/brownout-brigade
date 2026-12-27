@@ -10,6 +10,9 @@ public interface ISimCommand
     int PlayerId { get; }
 }
 
+/// <summary>The receiving player accepts the designated opponent's surrender offer.</summary>
+public sealed record AcceptConcessionCommand(int PlayerId, int OpponentPlayerId) : ISimCommand;
+
 public sealed record QueueBuildCommand(int PlayerId, string DefId) : ISimCommand;
 
 public sealed record CancelBuildCommand(int PlayerId, string DefId) : ISimCommand;

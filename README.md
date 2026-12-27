@@ -136,6 +136,13 @@ units and ore. It is read-only: use the replay sidebar to pause/resume, select
 The watched match does not change the saved match, mission progress or live speed
 preference. Replay is this completed match only; no saved replay files or seeking.
 
+In skirmish, an opponent with no yard, unit producer, armed structure, fighting
+unit, in-flight bomb or queued production for twenty match seconds can offer to
+surrender instead of making you search for its last building. Accept victory
+ends the match normally; Not yet, let me finish dismisses the offer for the
+current live session. Missions retain their own victory conditions. Watch replay
+reproduces an accepted surrender at the recorded tick.
+
 The live match clock shows elapsed simulation minutes and seconds next to the speed
 badge. It stops when paused and follows the chosen speed. With units selected,
 Attack-move (A) and Stop (S) appear at the bottom of the playfield, use exactly the

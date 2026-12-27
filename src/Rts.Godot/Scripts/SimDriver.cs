@@ -427,6 +427,7 @@ public partial class SimDriver : Node3D
         {
             AddChild(new MissionGoalOverlay { Name = "MissionGoalOverlay" });
             AddChild(new MatchOverlay { Name = "MatchOverlay" });
+            AddChild(new ConcessionOfferOverlay { Name = "ConcessionOfferOverlay" });
             CreateSpeedBadge();
             AddChild(new PauseOverlay { Name = "PauseOverlay" });
         }
@@ -571,6 +572,12 @@ public partial class SimDriver : Node3D
         _orderVisuals.Advance(delta, _snapshot);
         UpdateStrikeMarkers();
         _effects.Advance((float)matchDelta);
+    }
+
+    public bool ConcessionOffered => !IsWatchingReplay && !IsReturningResult && _saveSession.ConcessionOffered;
+    public void DecideConcession(bool accept)
+    {
+        if (ConcessionOffered) _saveSession.DecideConcession(accept);
     }
 
     public void SaveMatch(string path)

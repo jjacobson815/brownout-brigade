@@ -278,7 +278,7 @@ jobs:
           BB_D37_ISOLATED_SETTINGS=1 XDG_DATA_HOME="$RUNNER_TEMP/bb-d37-settings" timeout 240 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/MatchCoachingSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/match-coaching-smoke.log"
           grep -F "BB-D37 MATCH COACHING SMOKE OK" "$RUNNER_TEMP/match-coaching-smoke.log"
           if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL|WARNING:.*leak' "$RUNNER_TEMP/match-coaching-smoke.log"; then exit 1; fi
-          test "$(find "$BB_D37_SCREENSHOTS" -name '*.png' | wc -l)" -eq 12
+          test "$(find "$BB_D37_SCREENSHOTS" -name '*.png' | wc -l)" -eq 20
           (cd "$BB_D37_SCREENSHOTS" && sha256sum *.png > image-sha256.txt)
       - name: Run First Shift lesson smoke with real rendering
         run: |

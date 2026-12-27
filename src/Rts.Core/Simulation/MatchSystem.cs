@@ -18,6 +18,7 @@ public sealed class MatchState
     public MatchPhase Phase { get; internal set; } = MatchPhase.InProgress;
     public int? WinnerPlayerId { get; internal set; }
     public int? EndedAtTick { get; internal set; }
+    public int? ConcededPlayerId { get; internal set; }
 }
 
 /// <summary>

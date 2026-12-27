@@ -1,3 +1,4 @@
+using Rts.Core.AI;
 using Rts.Core.Math;
 using Rts.Core.Missions;
 using Rts.Core.Progression;
@@ -14,6 +15,7 @@ namespace Rts.Core.Simulation;
 public sealed class SimWorld
 {
     private readonly Dictionary<int, PlayerState> _players = new();
+    private readonly Dictionary<int, ConcessionEligibility> _concession = new();
     private readonly List<PlayerState> _orderedPlayers = new();
     private readonly Dictionary<int, VisibilityGrid> _visibilityByPlayer = new();
     private readonly Dictionary<int, PlayerMap> _mapByPlayer = new();
@@ -68,6 +70,7 @@ public sealed class SimWorld
         {
             var player = new PlayerState(id, rules.Sim.StartingCredits);
             _players[id] = player;
+            _concession[id] = new ConcessionEligibility(id, rules.Sim.TickRateHz);
             _orderedPlayers.Add(player);
             _visibilityByPlayer[id] = new VisibilityGrid(mapWidth, mapHeight);
             _mapByPlayer[id] = new PlayerMap(Map);
@@ -364,6 +367,12 @@ public sealed class SimWorld
         CommandQueue.Enqueue(command);
     }
 
+    public bool CanAcceptConcession(int receiver, int opponent)
+        => receiver != opponent && _players.TryGetValue(receiver, out var winner) &&
+           !winner.IsDefeated && (winner.HasOwnedBuilding || winner.HasOwnedUnit) &&
+           _concession.TryGetValue(opponent, out var offer) && offer.Ready &&
+           ConcessionEligibility.HasNoRecovery(this, opponent);
+
     public void Step()
     {
         _lastTickAttacks.Clear();
@@ -376,10 +385,16 @@ public sealed class SimWorld
         _tickCommands.Clear();
         CommandQueue.DrainInto(_tickCommands);
 
+        AcceptConcessionCommand? accepted = null;
         foreach (var cmd in _tickCommands)
         {
             _commandsProcessedCount++;
-            ExecuteCommand(cmd);
+            if (cmd is AcceptConcessionCommand concession)
+            {
+                if (accepted is null && CanAcceptConcession(concession.PlayerId, concession.OpponentPlayerId))
+                    accepted = concession;
+            }
+            else ExecuteCommand(cmd);
         }
 
         AdvanceGroundOrders();
@@ -468,11 +483,23 @@ public sealed class SimWorld
             SweepDestroyedEntities();
         }
 
+        // Natural victory/defeat wins any simultaneous race; recheck the
+        // offer after production, combat and destruction on the acceptance tick.
+        if (accepted is { } decision && CanAcceptConcession(decision.PlayerId, decision.OpponentPlayerId))
+        {
+            GetPlayer(decision.OpponentPlayerId).IsDefeated = true;
+            Match.ConcededPlayerId = decision.OpponentPlayerId;
+            SetMatchEnded(decision.PlayerId, CurrentTick);
+        }
+
         RefreshVision();
         CombatSystem.TrackTargets(_units, _lastTickDestructions, _visibilityByPlayer, Map, milliPerTile);
         AircraftSystem.TrackTargets(_units, _lastTickDestructions, _visibilityByPlayer, milliPerTile);
 
         CurrentTick++;
+        // Derived from completed ticks, reconstructed by ordinary replay;
+        // never mixed into the historical hash and never commands on decline.
+        foreach (var witness in _concession.Values) witness.Observe(this);
     }
 
     private bool TryDeliverUnit(int playerId, string unitDefId, BuildingEntity producer)
@@ -836,7 +863,7 @@ public sealed class SimWorld
             _bombs.ConvertAll(CreateBombSnapshot),
             _lastTickExplosions.ToArray(),
             _lastTickDestructions.ToArray(),
-            new MatchSnapshot(Match.Phase, Match.WinnerPlayerId, Match.EndedAtTick),
+            new MatchSnapshot(Match.Phase, Match.WinnerPlayerId, Match.EndedAtTick, Match.ConcededPlayerId),
             Mission: _mission?.CreateSnapshot(this, MissionRuntime.HumanPlayerId));
     }
 
@@ -1031,7 +1058,7 @@ public sealed class SimWorld
             visibleBombs,
             visibleExplosions,
             visibleDestructions,
-            new MatchSnapshot(Match.Phase, Match.WinnerPlayerId, Match.EndedAtTick),
+            new MatchSnapshot(Match.Phase, Match.WinnerPlayerId, Match.EndedAtTick, Match.ConcededPlayerId),
             viewerPlayerId,
             visibility,
             _mission?.CreateSnapshot(this, viewerPlayerId));
@@ -1333,6 +1360,7 @@ public sealed class SimWorld
         hash = MixInt(hash, (int)Match.Phase);
         hash = MixInt(hash, Match.WinnerPlayerId ?? -1);
         hash = MixInt(hash, Match.EndedAtTick ?? -1);
+        if (Match.ConcededPlayerId is int conceded) hash = MixInt(hash, conceded);
 
         foreach (var b in _buildings)
         {

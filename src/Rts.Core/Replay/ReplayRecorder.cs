@@ -155,6 +155,8 @@ public sealed class ReplayRecorder
             list = new List<ISimCommand>(4);
             _commandsByTick[tick] = list;
         }
+        if (command is AcceptConcessionCommand)
+            _formatVersion = ReplayData.ConcessionFormatVersion;
         list.Add(command);
     }
 
