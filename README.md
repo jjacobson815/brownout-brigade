@@ -115,6 +115,13 @@ continues the match, Restart starts a fresh world, and Quit exits. For automated
 The seed printed in SKIRMISH READY lets you replay the same starting randomness; an explicit
 seed is retained on restart.
 
+In Mission 1, First Shift, the goal panel teaches one current objective at a
+time: queue, ready and place the Power Plant, refinery and Barracks, then train
+three Rifle Infantry. If power runs short, the lesson explains why and points
+to the Power Plant. **Skip hints** hides the teaching line and card highlights
+using the same Hints switch in Settings; the mission goals remain available.
+All missions and skirmish remain selectable from the start.
+
 Results show average unspent cash and time with too little power, plus the
 local best winning time for this map and difficulty (or mission). A faster
 win sets a new best; losses and watching or returning from a replay never

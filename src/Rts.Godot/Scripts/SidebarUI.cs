@@ -488,7 +488,9 @@ public partial class SidebarUI : PanelContainer
         _sellBtn.SetPressedNoSignal(_sim.CursorMode == CursorMode.Sell);
         _primaryBtn.Disabled = _sim.SelectedBuilding is not { IsProducer: true, IsPrimary: false };
         _hintLabel.Text = DescribeHint();
-        string? tutorial = _sim.CurrentHint;
+        // First Shift keeps the one teaching line alongside the actual
+        // objectives, not duplicated below the production cards.
+        string? tutorial = _sim.CurrentSnapshot.Mission?.MissionId == "first_shift" ? null : _sim.CurrentHint;
         _tutorialLabel.Visible = tutorial is not null;
         _tutorialLabel.Text = tutorial is null ? "" : "HINT  ·  " + tutorial;
     }
