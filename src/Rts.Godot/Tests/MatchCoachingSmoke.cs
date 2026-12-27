@@ -191,7 +191,11 @@ public partial class MatchCoachingSmoke : Node
     {
         Check(button.IsVisibleInTree() && GetViewport().GetVisibleRect().Encloses(button.GetGlobalRect().Grow(-.5f)),
             "offer button reachable: " + button.Name);
-        var p = button.GetGlobalRect().GetCenter();
+        await ClickPoint(button.GetGlobalRect().GetCenter());
+    }
+
+    private async Task ClickPoint(Vector2 p)
+    {
         GetViewport().PushInput(new InputEventMouseMotion { Position = p, GlobalPosition = p }, true);
         await Frames(2);
         GetViewport().PushInput(new InputEventMouseButton { Position = p, GlobalPosition = p, Pressed = true,
@@ -221,11 +225,58 @@ public partial class MatchCoachingSmoke : Node
             GetTree().Root.AddChild(sim);
             sim.SetProcess(false);
             sim.Audio.SetPaused(true);
-            await Frames(5);
             var offer = sim.GetNode<ConcessionOfferOverlay>("ConcessionOfferOverlay");
+            offer.SetProcess(false);
+            offer._Process(0);
+            await Frames(5);
             Check(offer.Visible, "live offer visible");
-            if (accept) await Capture("concession-offer", size, mode);
+            var yes = ButtonAt(offer, "AcceptConcession");
+            var no = ButtonAt(offer, "DeclineConcession");
+            var panel = (PanelContainer)offer.FindChild("ConcessionPanel", true, false)!;
+            sim.SetMatchSpeed(MatchSpeed.Double, remember: false);
+            await Frames(3);
             ulong before = session.World.ComputeStateHash();
+            await ClickPoint(GetViewport().GetVisibleRect().GetCenter());
+            Check(session.ConcessionOffered && session.World.Match.Phase == MatchPhase.InProgress,
+                "midfield click cannot accept surrender");
+            int pendingBefore = session.World.CommandQueue.Count;
+            await ClickOffer(yes);
+            Check(session.World.Match.Phase == MatchPhase.InProgress && session.ConcessionOffered &&
+                session.World.CommandQueue.Count == pendingBefore,
+                "midfield and first-second accept click cannot end the match");
+            await ClickOffer(no);
+            Check(session.ConcessionOffered, "first-second decline click cannot dismiss the offer");
+            Check(yes.Disabled && no.Disabled && yes.FocusMode == Control.FocusModeEnum.None && no.FocusMode == Control.FocusModeEnum.None,
+                "both buttons disabled initially and never take keyboard focus");
+            var rect = panel.GetGlobalRect();
+            var topHud = sim.GetNode<CanvasLayer>("MatchSpeedOverlay");
+            foreach (string name in new[]{"MatchClockPanel","MatchSpeedPanel","HudMenuButton"})
+            {
+                var hud = (Control)topHud.FindChild(name,true,false)!;
+                Check(rect.Position.Y >= hud.GetGlobalRect().End.Y && !rect.Intersects(hud.GetGlobalRect()),
+                    "offer is clear underneath " + name);
+            }
+            Check(GetViewport().GetVisibleRect().Encloses(rect) && rect.End.Y < GetViewport().GetVisibleRect().GetCenter().Y,
+                "offer is fully visible in the top half, clear of midfield");
+            offer._Process(.99);
+            await ClickOffer(yes);
+            Check(session.ConcessionOffered && session.World.CommandQueue.Count == pendingBefore,
+                "accept remains disabled at 990 ms");
+            // A press begun before the guard expires must not become an
+            // acceptance just because its release happens after enabling.
+            var held = yes.GetGlobalRect().GetCenter();
+            GetViewport().PushInput(new InputEventMouseButton { Position = held, GlobalPosition = held, Pressed = true,
+                ButtonIndex = MouseButton.Left }, true);
+            await Frames(1);
+            offer._Process(.02);
+            Check(!yes.Disabled && !no.Disabled, "both buttons available after one second");
+            GetViewport().PushInput(new InputEventMouseButton { Position = held, GlobalPosition = held, Pressed = false,
+                ButtonIndex = MouseButton.Left }, true);
+            await Frames(2);
+            Check(session.ConcessionOffered && session.World.CommandQueue.Count == pendingBefore,
+                "press begun during the guard cannot accept on late release");
+            if (accept) await Capture("concession-offer", size, mode);
+            sim.SetMatchSpeed(MatchSpeed.Normal, remember: false);
             await ClickOffer(ButtonAt(offer, accept ? "AcceptConcession" : "DeclineConcession"));
             Check(!offer.Visible && session.World.ComputeStateHash() == before, "offer choice does not mutate completed tick");
             if (!accept)
