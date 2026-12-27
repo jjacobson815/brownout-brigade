@@ -1,5 +1,6 @@
 using Godot;
 using Rts.Core.Simulation;
+using Rts.Core.Missions;
 
 namespace Rts.GodotApp;
 
@@ -17,6 +18,29 @@ public sealed class TutorialHints
         BuildingCardHint = null;
         if (snapshot.ViewerPlayerId != localPlayerId || snapshot.GetPlayer(localPlayerId) is not { IsDefeated: false } player ||
             snapshot.Match.Phase == MatchPhase.Ended) return null;
+
+        // First Shift already has a short, authored sequence and a real probe.
+        // Keep its teaching in sync with the public goal snapshot instead of
+        // advancing after one soldier or suggesting a generic enemy-base search.
+        if (snapshot.Mission is { MissionId: "first_shift" } mission)
+        {
+            if (!enabled) return null;
+            if (player.IsLowPower)
+                return BuildHint("power_plant", player.BuildingQueue, placementDefId, lowPower: true);
+            foreach (var goal in mission.Goals)
+            {
+                if (goal.Role != MissionGoalRole.Win || goal.Status != MissionGoalStatus.Pending) continue;
+                return goal.Id switch
+                {
+                    "build_power" => BuildHint("power_plant", player.BuildingQueue, placementDefId),
+                    "build_refinery" => BuildHint("refinery", player.BuildingQueue, placementDefId),
+                    "build_barracks" => BuildHint("barracks", player.BuildingQueue, placementDefId),
+                    "train_infantry" => "Train 3 Rifle Infantry: click Infantry, then the Rifle Infantry card.",
+                    _ => null
+                };
+            }
+            return null;
+        }
 
         bool barracks = false, canBuild = false;
         foreach (var building in snapshot.Buildings)
@@ -60,7 +84,7 @@ public sealed class TutorialHints
 
     // Constant strings for the frame-driven hint refresh; no new per-tick
     // string formatting, no simulation changes, and only local queue state.
-    private string BuildHint(string defId, ProductionQueueSnapshot queue, string? placementDefId)
+    private string BuildHint(string defId, ProductionQueueSnapshot queue, string? placementDefId, bool lowPower = false)
     {
         BuildingCardHint = defId;
         bool active = queue.ActiveDefId == defId;
@@ -70,6 +94,14 @@ public sealed class TutorialHints
         int stage = active && queue.IsReady
             ? (placementDefId == defId ? 3 : 2)
             : (active || queued ? 1 : 0);
+        if (lowPower)
+            return stage switch
+            {
+                0 => "Low power slows production and turns off powered defenses. Build a Power Plant: click its card in Buildings.",
+                1 => "Low power: Power Plant queued; wait for READY, then click its card.",
+                2 => "Low power: Power Plant READY; click its card, then left-click valid ground.",
+                _ => "Low power: Place Power Plant by left-clicking the green preview."
+            };
         return (defId, stage) switch
         {
             ("power_plant", 0) => "Build a Power Plant: click its card in Buildings to queue.",

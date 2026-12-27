@@ -15,6 +15,8 @@ public partial class MissionGoalOverlay : CanvasLayer
     private PanelContainer _panel = null!;
     private Label _titleLabel = null!;
     private VBoxContainer _goalsBox = null!;
+    private Label _lesson = null!;
+    private Button _skipHints = null!;
     private string _lastRenderKey = string.Empty;
 
     public override void _Ready()
@@ -66,6 +68,23 @@ public partial class MissionGoalOverlay : CanvasLayer
         };
         _goalsBox.AddThemeConstantOverride("separation", 4);
         col.AddChild(_goalsBox);
+
+        // Visible only in First Shift: keep the next step next to its actual
+        // goal progress and the skip control clear of the production grid.
+        _lesson = new Label
+        {
+            Name = "FirstShiftHint", Visible = false,
+            CustomMinimumSize = new Vector2(282, 0),
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        _lesson.AddThemeFontSizeOverride("font_size", 14);
+        _lesson.AddThemeColorOverride("font_color", new Color("#f9db8a"));
+        col.AddChild(_lesson);
+        _skipHints = new Button { Name = "SkipHints", Text = "Skip hints", Visible = false,
+            SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin, CustomMinimumSize = new Vector2(110, 32) };
+        _skipHints.Pressed += () => _sim.SetHintsEnabled(false);
+        col.AddChild(_skipHints);
     }
 
     public override void _Process(double delta)
@@ -79,6 +98,14 @@ public partial class MissionGoalOverlay : CanvasLayer
         }
 
         Visible = true;
+        string? lesson = mission.MissionId == "first_shift" ? _sim.CurrentHint : null;
+        bool showLesson = lesson is not null;
+        if (_lesson.Visible != showLesson || _lesson.Text != (lesson ?? string.Empty))
+        {
+            _lesson.Visible = _skipHints.Visible = showLesson;
+            _lesson.Text = lesson ?? string.Empty;
+            _panel.CallDeferred(Control.MethodName.ResetSize);
+        }
         int tickRate = System.Math.Max(1, _sim.Rules.Sim.TickRateHz);
         string key = BuildRenderKey(mission, tickRate);
         if (key == _lastRenderKey)
