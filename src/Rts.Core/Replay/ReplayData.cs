@@ -47,7 +47,8 @@ public sealed record ReplayData(
     /// Version 2 runs commands of the same tick in player order. Version 1 ran them in the order they were recorded,
     /// and its replays still play that way. Version 3 adds explicit queued ground commands.
     /// </summary>
-    public const int CurrentFormatVersion = 3;
+    public const int CurrentFormatVersion = 3; // Default writer format for matches without surrender.
+    public const int ConcessionFormatVersion = 4;
 
     /// <summary>Oldest version that can still be read and played.</summary>
     public const int OldestFormatVersion = 1;
@@ -268,10 +269,10 @@ public sealed record ReplayData(
 
     private static void ValidateFormatVersion(int version)
     {
-        if (version is < OldestFormatVersion or > CurrentFormatVersion)
+        if (version is < OldestFormatVersion or > ConcessionFormatVersion)
         {
             throw new ReplayValidationException(
-                $"Unsupported replay format version {version} (expected {OldestFormatVersion} to {CurrentFormatVersion}).");
+                $"Unsupported replay format version {version} (expected {OldestFormatVersion} to {ConcessionFormatVersion}).");
         }
     }
 
@@ -306,6 +307,13 @@ public sealed record ReplayData(
         if (replay.FormatVersion < 3 &&
             replay.TickCommands.Any(frame => frame.Commands.Any(cmd => cmd is IQueuedGroundCommand)))
             throw new ReplayValidationException("Queued ground commands require replay format version 3.");
+        bool hasConcession = replay.TickCommands.Any(frame => frame.Commands.Any(cmd => cmd is AcceptConcessionCommand));
+        if (hasConcession != (replay.FormatVersion == ConcessionFormatVersion))
+            throw new ReplayValidationException("Surrender commands require format 4, and format 4 requires a surrender command.");
+        if (hasConcession && replay.TickCommands.SelectMany(frame => frame.Commands).OfType<AcceptConcessionCommand>()
+            .Any(cmd => cmd.PlayerId == cmd.OpponentPlayerId || !replay.PlayerIds.Contains(cmd.PlayerId) ||
+                !replay.PlayerIds.Contains(cmd.OpponentPlayerId)))
+            throw new ReplayValidationException("Surrender command must name two distinct replay players.");
     }
 
     // Compare serialized command content, including list contents instead of array identity.
@@ -323,6 +331,12 @@ public sealed record ReplayData(
 
     private static CommandDto ToCommandDto(ISimCommand command) => command switch
     {
+        AcceptConcessionCommand c => new CommandDto
+        {
+            Type = "accept_concession",
+            PlayerId = c.PlayerId,
+            OpponentPlayerId = c.OpponentPlayerId
+        },
         QueueBuildCommand c => new CommandDto
         {
             Type = "queue_build",
@@ -444,6 +458,7 @@ public sealed record ReplayData(
 
         return dto.Type switch
         {
+            "accept_concession" => new AcceptConcessionCommand(playerId, RequireInt(dto.OpponentPlayerId, path, "opponentPlayerId")),
             "queue_build" => new QueueBuildCommand(playerId, RequireString(dto.DefId, path, "defId")),
             "cancel_build" => new CancelBuildCommand(playerId, RequireString(dto.DefId, path, "defId")),
             "place_building" => new PlaceBuildingCommand(
@@ -560,6 +575,7 @@ public sealed record ReplayData(
         public int? TargetEntityId { get; set; }
         public int? BuildingId { get; set; }
         public int? EntityId { get; set; }
+        public int? OpponentPlayerId { get; set; }
         public TileDto? Tile { get; set; }
     }
 }

@@ -177,6 +177,87 @@ public partial class MatchCoachingSmoke : Node
         }
     }
 
+    private const string ConcessionFixture = """
+        {"id":"concession_fixture","name":"Concession fixture","description":"Isolated test map","width":96,"height":96,
+        "starts":[{"playerId":1,"conyard":[4,4],"placements":[
+        {"kind":"unit","id":"heavy_tank","tile":[19,20]},{"kind":"unit","id":"heavy_tank","tile":[19,21]},
+        {"kind":"unit","id":"heavy_tank","tile":[19,22]},{"kind":"unit","id":"heavy_tank","tile":[19,23]},
+        {"kind":"unit","id":"heavy_tank","tile":[18,20]},{"kind":"unit","id":"heavy_tank","tile":[18,21]}]},
+        {"playerId":2,"conyard":[22,20],"placements":[{"kind":"building","id":"power_plant","tile":[89,89]}]}],
+        "ore":[],"blocked":[],"opaque":[]}
+        """;
+
+    private async Task ClickOffer(Button button)
+    {
+        Check(button.IsVisibleInTree() && GetViewport().GetVisibleRect().Encloses(button.GetGlobalRect().Grow(-.5f)),
+            "offer button reachable: " + button.Name);
+        var p = button.GetGlobalRect().GetCenter();
+        GetViewport().PushInput(new InputEventMouseMotion { Position = p, GlobalPosition = p }, true);
+        await Frames(2);
+        GetViewport().PushInput(new InputEventMouseButton { Position = p, GlobalPosition = p, Pressed = true,
+            ButtonIndex = MouseButton.Left }, true);
+        await Frames(1);
+        GetViewport().PushInput(new InputEventMouseButton { Position = p, GlobalPosition = p, Pressed = false,
+            ButtonIndex = MouseButton.Left }, true);
+        await Frames(2);
+    }
+
+    private async Task VerifyConcession(Vector2I size, UiTextSize mode, bool accept)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "bb-d32-fixture-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(dir, "maps"));
+        SimDriver? sim = null;
+        try
+        {
+            foreach (var file in new[] { "rules.json", "ai.json" })
+                File.Copy(Path.Combine(Data,file), Path.Combine(dir,file));
+            File.WriteAllText(Path.Combine(dir,"maps","concession_fixture.json"), ConcessionFixture);
+            var session = MatchSaveSession.Create(dir, "concession_fixture", "easy", 606);
+            session.Submit(new AttackMoveCommand(1, session.World.Units.Where(u=>u.OwnerId==1).Select(u=>u.Id).ToArray(), new Int2(21,20)));
+            for(int i=0;i<2400 && !session.ConcessionOffered;i++) session.Step();
+            Check(session.ConcessionOffered, "actual legal yard attack produced a surrender offer");
+            SkirmishLaunch.SelectRestored(session);
+            sim = GD.Load<PackedScene>(SkirmishLaunch.MatchScene).Instantiate<SimDriver>();
+            GetTree().Root.AddChild(sim);
+            sim.SetProcess(false);
+            sim.Audio.SetPaused(true);
+            await Frames(5);
+            var offer = sim.GetNode<ConcessionOfferOverlay>("ConcessionOfferOverlay");
+            Check(offer.Visible, "live offer visible");
+            if (accept) await Capture("concession-offer", size, mode);
+            ulong before = session.World.ComputeStateHash();
+            await ClickOffer(ButtonAt(offer, accept ? "AcceptConcession" : "DeclineConcession"));
+            Check(!offer.Visible && session.World.ComputeStateHash() == before, "offer choice does not mutate completed tick");
+            if (!accept)
+            {
+                Check(session.World.CommandQueue.Count == 0, "decline records nothing");
+                session.Submit(new AttackMoveCommand(1, session.World.Units.Where(u=>u.OwnerId==1).Select(u=>u.Id).ToArray(), new Int2(88,88)));
+                for(int i=0;i<6000 && session.World.Match.Phase != MatchPhase.Ended;i++) session.Step();
+                Check(session.World.Match.WinnerPlayerId == 1 && session.World.Match.ConcededPlayerId is null,
+                    "decline continues to the real last building without another offer");
+                return;
+            }
+            sim._Process(1.0 / sim.Rules.Sim.TickRateHz);
+            await Frames(5);
+            Check(sim.CurrentSnapshot.Match.WinnerPlayerId == 1 && sim.CurrentSnapshot.Match.ConcededPlayerId == 2,
+                "accepted command produces actual victory in the next tick");
+            var result = sim.GetNode<MatchOverlay>("MatchOverlay");
+            var reason = LabelAt(result, "ConcessionReason");
+            Check(result.Visible && reason.Visible && reason.Text == "The opponent surrendered.", "normal victory with one reason line");
+            var frame = (ScrollContainer)result.FindChild("PageScrollFrame", true, false)!;
+            Check(frame.GetGlobalRect().Encloses(reason.GetGlobalRect().Grow(-.5f)), "reason fits result");
+            await Capture("concession-victory", size, mode);
+            var playback = session.WatchCompletedMatch();
+            while (playback.Step()) {}
+            Check(playback.World.ComputeStateHash() == session.World.ComputeStateHash(), "watch reproduces accepted outcome");
+        }
+        finally
+        {
+            if (sim is not null) { sim.QueueFree(); await Frames(5); }
+            Directory.Delete(dir, true);
+        }
+    }
+
     private async void Run()
     {
         try
@@ -196,6 +277,9 @@ public partial class MatchCoachingSmoke : Node
                     await VerifyResult(size, mode, win: false);
                     await VerifyResult(size, mode, win: true);
                     await VerifyResult(size, mode, win: false, missionLoss: true);
+                    await VerifyConcession(size, mode, accept: true);
+                    if (size.X == 1280 && mode == UiTextSize.Normal)
+                        await VerifyConcession(size, mode, accept: false);
                 }
             }
             await SmokeSceneCleanup.Finish(this);

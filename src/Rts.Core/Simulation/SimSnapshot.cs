@@ -43,7 +43,8 @@ public sealed record PlayerSnapshot(
 public sealed record MatchSnapshot(
     MatchPhase Phase,
     int? WinnerPlayerId,
-    int? EndedAtTick);
+    int? EndedAtTick,
+    int? ConcededPlayerId = null);
 
 public sealed record BuildingSnapshot(
     int Id,

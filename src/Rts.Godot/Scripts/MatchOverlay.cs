@@ -15,6 +15,7 @@ public partial class MatchOverlay : CanvasLayer
     private SimDriver _sim = null!;
     private Label _title = null!;
     private Label _durationLabel = null!;
+    private Label _concessionReason = null!;
     private Label _economyLabel = null!;
     private Label _adviceLabel = null!;
     private Label _missionLossReason = null!;
@@ -74,6 +75,10 @@ public partial class MatchOverlay : CanvasLayer
         _durationLabel.AddThemeFontSizeOverride("font_size", 16);
         _durationLabel.Modulate = new Color(0.78f, 0.88f, 0.92f);
         column.AddChild(_durationLabel);
+
+        _concessionReason = new Label { Name = "ConcessionReason", Text = "The opponent surrendered.",
+            HorizontalAlignment = HorizontalAlignment.Center, Visible = false };
+        column.AddChild(_concessionReason);
 
         _missionLossReason = new Label
         {
@@ -295,6 +300,7 @@ public partial class MatchOverlay : CanvasLayer
                     : $"  |  Best {FormatTicks(ticks, tickRate)}"
                 : "  |  Best —";
         }
+        _concessionReason.Visible = snap.Match.ConcededPlayerId is not null && snap.Match.WinnerPlayerId == SimDriver.LocalPlayerId;
         PopulateMissionLoss(snap);
 
         foreach (Node child in _statsGrid.GetChildren())
