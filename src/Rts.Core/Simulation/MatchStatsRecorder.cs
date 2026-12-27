@@ -12,7 +12,11 @@ public sealed record PlayerMatchStats(
     int BuildingsBuilt,
     int BuildingsLost,
     int OreUnitsGathered,
-    int OreCreditsGathered);
+    int OreCreditsGathered,
+    int AverageUnspentCash,
+    int LowPowerTicks,
+    int HighCashTicks,
+    int EconomySampleTicks);
 
 /// <summary>
 /// Summary of the largest combat clash observed during a match, using integer-only coordinates and ticks.
@@ -67,6 +71,10 @@ public sealed class MatchStatsRecorder
         public int BuildingsLost;
         public int OreUnitsGathered;
         public int OreCreditsGathered;
+        public long CashSum;
+        public int LowPowerTicks;
+        public int HighCashTicks;
+        public int EconomySampleTicks;
 
         public MutablePlayerCounters(int playerId) => PlayerId = playerId;
 
@@ -77,7 +85,11 @@ public sealed class MatchStatsRecorder
             BuildingsBuilt,
             BuildingsLost,
             OreUnitsGathered,
-            OreCreditsGathered);
+            OreCreditsGathered,
+            EconomySampleTicks == 0 ? 0 : (int)(CashSum / EconomySampleTicks),
+            LowPowerTicks,
+            HighCashTicks,
+            EconomySampleTicks);
     }
 
     private sealed class MutableFightCluster
@@ -166,6 +178,21 @@ public sealed class MatchStatsRecorder
         if (world.CurrentTick <= _lastRecordedTick)
         {
             return;
+        }
+        // One post-Step sample per observed tick, including the terminal tick;
+        // never add economy time after the match has ended. No interpolation
+        // for an observer that deliberately skips ticks.
+        if (!_matchEnded)
+        {
+            for (int i = 0; i < world.Players.Count; i++)
+            {
+                var player = world.Players[i];
+                var counters = GetOrCreateCounters(player.PlayerId);
+                counters.CashSum += player.Credits;
+                counters.EconomySampleTicks++;
+                if (player.IsLowPower) counters.LowPowerTicks++;
+                if (player.Credits > MatchEconomyAdvice.HighCashThreshold) counters.HighCashTicks++;
+            }
         }
         _lastRecordedTick = world.CurrentTick;
         _matchEnded = world.Match.Phase == MatchPhase.Ended;

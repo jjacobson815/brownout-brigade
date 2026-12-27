@@ -13,6 +13,8 @@ public partial class ReplaySpectatorSmoke : Node
 {
     private static readonly BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
     private static string Slot => ProjectSettings.GlobalizePath("user://match.save");
+    private static string BestTime => ProjectSettings.GlobalizePath("user://best-match-times.json");
+    private static byte[] BestBytes() => File.Exists(BestTime) ? File.ReadAllBytes(BestTime) : [];
     private static string Settings => ProjectSettings.GlobalizePath("user://settings.cfg");
     private static string Data => SkirmishLaunch.DataDirectory();
     private static SimWorld World(SimDriver sim) =>
@@ -109,6 +111,7 @@ public partial class ReplaySpectatorSmoke : Node
         var settings = File.ReadAllBytes(Settings);
         var save = File.ReadAllBytes(Slot);
         var progress = MissionProgress.Load();
+        var best = BestBytes();
         Check(live.Match.Phase == MatchPhase.Ended && finalTick > 100, "genuine completed recorded match");
         int finalPending = live.CommandQueue.Count;
         original.SubmitCommand(new QueueBuildCommand(1, "power_plant"));
@@ -236,10 +239,19 @@ public partial class ReplaySpectatorSmoke : Node
         Check(World(sim).CurrentTick == finalTick && World(sim).ComputeStateHash() == finalHash,
             "finished spectator never advances beyond recorded result");
         Check(save.SequenceEqual(File.ReadAllBytes(Slot)) && settings.SequenceEqual(File.ReadAllBytes(Settings)) &&
-            progress.SetEquals(MissionProgress.Load()) && live.ComputeStateHash() == finalHash,
+            progress.SetEquals(MissionProgress.Load()) && best.SequenceEqual(BestBytes()) && live.ComputeStateHash() == finalHash,
             "playback leaves saved slot, settings, progress and original result untouched");
         await Frames(3);
         if (capture) await Capture("replay-finished", size, mode);
+        // In the isolated winning fixture, simulate the local record being
+        // removed during replay. Returning must not create a new record,
+        // which a tie-only check would otherwise fail to detect.
+        bool removedBest = live.Match.WinnerPlayerId == 1 && File.Exists(BestTime);
+        if (removedBest)
+        {
+            File.Delete(BestTime);
+            best = [];
+        }
         await Click(Button(overlay, "ReplayBack"));
         var returned = await Scene(replay: false, previous: sim);
         Check(returned.IsReturningResult && ReferenceEquals(live, World(returned)) &&
@@ -250,7 +262,9 @@ public partial class ReplaySpectatorSmoke : Node
         await Frames(3);
         Check(World(returned).CurrentTick == finalTick && World(returned).ComputeStateHash() == finalHash &&
             save.SequenceEqual(File.ReadAllBytes(Slot)) && settings.SequenceEqual(File.ReadAllBytes(Settings)) &&
-            progress.SetEquals(MissionProgress.Load()), "returned result remains frozen and files untouched");
+            progress.SetEquals(MissionProgress.Load()) && best.SequenceEqual(BestBytes()), "returned result remains frozen and files untouched");
+        if (removedBest)
+            Check(!File.Exists(BestTime), "returned winning result never creates a missing best-time file");
         if (capture)
         {
             await Reveal(Button(returned, "WatchReplay"));
