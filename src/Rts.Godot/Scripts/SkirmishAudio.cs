@@ -12,13 +12,16 @@ public partial class SkirmishAudio : Node
     private static readonly string[] Names =
     [
         "rifle", "rocket", "cannon", "flak", "bomb", "building_destroyed", "building_placed",
-        "unit_ready", "order", "low_power", "base_attack", "victory", "defeat"
+        "unit_ready", "order", "low_power", "base_attack", "victory", "defeat",
+        "building_ready", "not_enough_cash", "power_restored", "mission_goal_changed", "miner_attack"
     ];
 
     private readonly AudioStreamPlayer[] _voices = new AudioStreamPlayer[MaxVoices];
     private readonly AudioStream[] _streams = new AudioStream[Names.Length];
     private readonly SoundRepeatGate _gate = new();
     private bool _paused;
+    private bool _ducked;
+    private readonly bool[] _warningVoice = new bool[MaxVoices];
 
     public float Volume { get; private set; } = 0.65f;
     public bool Muted { get; private set; }
@@ -49,22 +52,39 @@ public partial class SkirmishAudio : Node
             SkirmishSound.Flak or SkirmishSound.Bomb or SkirmishSound.BuildingDestroyed;
         int first = combat ? 0 : CombatVoices;
         int limit = combat ? CombatVoices : MaxVoices;
-        AudioStreamPlayer? free = null;
+        int slot = -1;
         for (int i = first; i < limit; i++)
-            if (!_voices[i].Playing) { free = _voices[i]; break; }
+            if (!_voices[i].Playing) { slot = i; break; }
 
-        if (free is null && sound is SkirmishSound.Victory or SkirmishSound.Defeat)
+        if (slot < 0 && sound is SkirmishSound.Victory or SkirmishSound.Defeat)
         {
             // Outcome is more important than an ordinary UI cue.
-            free = _voices[MaxVoices - 1];
-            free.Stop();
+            slot = MaxVoices - 1;
+            _voices[slot].Stop();
         }
-        if (free is null) return false;
+        if (slot < 0) return false;
 
-        free.Stream = _streams[(int)sound];
-        free.Play();
+        _warningVoice[slot] = sound is SkirmishSound.BaseAttack or SkirmishSound.LowPower or
+            SkirmishSound.MinerAttack or SkirmishSound.NotEnoughCash;
+        var voice = _voices[slot];
+        voice.Stream = _streams[(int)sound];
+        voice.Play();
+        UpdateDucking();
         _gate.Record(sound, tick);
         return true;
+    }
+
+    public override void _Process(double delta) => UpdateDucking();
+
+    private void UpdateDucking()
+    {
+        bool warning = false;
+        for (int i = CombatVoices; i < MaxVoices; i++)
+            if (_warningVoice[i] && _voices[i] is not null && _voices[i].Playing)
+                warning = true;
+        if (warning == _ducked) return;
+        _ducked = warning;
+        ApplyVolume();
     }
 
     public override void _ExitTree()
@@ -102,14 +122,21 @@ public partial class SkirmishAudio : Node
     {
         foreach (var voice in _voices)
             if (voice is not null) voice.Stop();
+        Array.Clear(_warningVoice);
+        UpdateDucking();
     }
 
     private void ApplyVolume()
     {
         // Leave headroom for several voices playing simultaneously.
         float gain = Muted ? 0f : Volume * .24f;
-        foreach (var voice in _voices)
-            if (voice is not null) voice.VolumeDb = gain > 0 ? Mathf.LinearToDb(gain) : -80f;
+        for (int i = 0; i < MaxVoices; i++)
+        {
+            if (_voices[i] is not { } voice) continue;
+            // Keep warnings at the configured gain; only combat drops 6 dB.
+            float voiceGain = i < CombatVoices && _ducked ? gain * .5f : gain;
+            voice.VolumeDb = voiceGain > 0 ? Mathf.LinearToDb(voiceGain) : -80f;
+        }
     }
 
     public static (float Volume, bool Muted) ReadSettings()

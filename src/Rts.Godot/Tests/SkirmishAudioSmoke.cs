@@ -1,5 +1,6 @@
 using Godot;
 using Rts.Core.Math;
+using Rts.Core.Missions;
 using Rts.Core.Rules;
 using Rts.Core.Simulation;
 using Rts.Core.Units;
@@ -103,6 +104,125 @@ public partial class SkirmishAudioSmoke : Node
         Check(maskedShot, "actual fog-masked event witnessed");
     }
 
+    private static SkirmishSound NewCue(string name)
+    {
+        Check(Enum.TryParse<SkirmishSound>(name, out var cue), "cue exists " + name);
+        return cue;
+    }
+
+    private static void MissingCueChecks()
+    {
+        var ready = NewCue("BuildingReady");
+        var cash = NewCue("NotEnoughCash");
+        var restored = NewCue("PowerRestored");
+        var changed = NewCue("MissionGoalChanged");
+        var minerHit = NewCue("MinerAttack");
+        var rules = RulesDatabase.LoadFromFile(Path.Combine(SkirmishLaunch.DataDirectory(), "rules.json"));
+        var world = new SimWorld(rules, seed: 2026, mapWidth: 48, mapHeight: 48, 1, 2);
+        var yard = world.SpawnBuildingDirect(1, "conyard", new Int2(2, 2));
+        world.SpawnBuildingDirect(2, "conyard", new Int2(40, 40));
+        var miner = world.SpawnUnitDirect(1, "harvester", new Int2(7, 3));
+        world.EnqueueCommand(new QueueBuildCommand(1, "power_plant"));
+        var old = world.CreateSnapshotForPlayer(1);
+        bool readyWitness = false;
+        for (int i = 0; i < 400; i++)
+        {
+            world.Step();
+            var next = world.CreateSnapshotForPlayer(1);
+            var cues = Cues(old, next);
+            if (next.GetPlayer(1)!.BuildingQueue.IsReady)
+            {
+                Check(cues.Count(c => c == ready) == 1, "actual own construction READY transition");
+                world.Step();
+                Check(!Cues(next, world.CreateSnapshotForPlayer(1)).Contains(ready), "held READY is silent");
+                readyWitness = true;
+                break;
+            }
+            Check(!cues.Contains(ready), "unfinished construction silent");
+            old = next;
+        }
+        Check(readyWitness, "actual construction completed");
+
+        // As in IdleStatusSmoke, seed the fixture wallet, not the queue's
+        // state: the real simulation must establish the credit shortage.
+        world.SpawnBuildingDirect(1, "barracks", new Int2(7, 7));
+        typeof(PlayerState).GetProperty(nameof(PlayerState.Credits))!.SetValue(world.GetPlayer(1), 0);
+        var beforeShortage = world.CreateSnapshotForPlayer(1);
+        world.EnqueueCommand(new QueueBuildCommand(1, "infantry"));
+        world.Step();
+        var afterShortage = world.CreateSnapshotForPlayer(1);
+        Check(afterShortage.GetPlayer(1)!.InfantryQueue.IsPausedNoCredits &&
+            Cues(beforeShortage, afterShortage).Contains(cash), "actual drip-spend queue stalls and cues");
+        Check(afterShortage.GetPlayer(1)!.IsLowPower, "actual fixture is low on power");
+        world.SpawnBuildingDirect(1, "power_plant", new Int2(12, 8));
+        world.Step();
+        var recovered = world.CreateSnapshotForPlayer(1);
+        Check(!recovered.GetPlayer(1)!.IsLowPower && Cues(afterShortage, recovered).Contains(restored),
+            "actual restored power transition cues");
+        var known = world.CreateSnapshotForPlayer(1) with
+        { RecentAttacks = [], RecentExplosions = [], RecentDestructions = [] };
+        var player = known.GetPlayer(1)! with
+        { InfantryQueue = known.GetPlayer(1)!.InfantryQueue with { ActiveDefId = null, IsPausedNoCredits = false } };
+        known = known with { Players = known.Players.Select(p => p.PlayerId == 1 ? player : p).ToArray() };
+        SimSnapshot WithPlayer(PlayerSnapshot p, SimSnapshot? prev = null) =>
+            (prev ?? known) with { CurrentTick = (prev ?? known).CurrentTick + 1,
+                Players = (prev ?? known).Players.Select(x => x.PlayerId == 1 ? p : x).ToArray() };
+        var paused = player.InfantryQueue with { ActiveDefId = "infantry", IsPausedNoCredits = true };
+        var noCash = WithPlayer(player with { InfantryQueue = paused });
+        Check(Cues(known, noCash).Count(c => c == cash) == 1, "own production newly paused for cash");
+        Check(!Cues(noCash, WithPlayer(noCash.GetPlayer(1)!, noCash)).Contains(cash), "held NO $ is silent");
+        var reopened = WithPlayer(noCash.GetPlayer(1)! with { InfantryQueue = paused with { IsPausedNoCredits = false } }, noCash);
+        Check(Cues(reopened, WithPlayer(noCash.GetPlayer(1)!, reopened)).Contains(cash), "renewed cash shortage alerts");
+        var defenses = WithPlayer(player with { DefenseQueue = player.DefenseQueue with { ActiveDefId = "pillbox", IsReady = true } });
+        Check(Cues(known, defenses).Contains(ready), "own defense READY also alerts");
+        var low = WithPlayer(player with { IsLowPower = true });
+        Check(Cues(known, low).Contains(SkirmishSound.LowPower), "own low power transition");
+        Check(Cues(low, WithPlayer(player with { IsLowPower = false }, low)).Contains(restored), "own power restored transition");
+        Check(!Cues(known, WithPlayer(player with { IsLowPower = false })).Contains(restored), "normal power does not repeat");
+        var goal = new MissionGoalSnapshot("build_power", "Build a Power Plant", MissionGoalRole.Win, MissionGoalStatus.Pending, 0, 1);
+        var mission = known with { Mission = new MissionSnapshot("first_shift", "First Shift", "", known.CurrentTick, [goal]) };
+        var progress = mission with { CurrentTick = mission.CurrentTick + 1, Mission = mission.Mission! with { Goals = [goal with { CurrentValue = 1 }] } };
+        Check(!Cues(mission, progress).Contains(changed), "numeric progress alone is silent");
+        var completed = progress with { CurrentTick = progress.CurrentTick + 1, Mission = progress.Mission! with { Goals = [goal with { Status = MissionGoalStatus.Completed, CurrentValue = 1 }] } };
+        Check(Cues(progress, completed).Contains(changed), "viewer-safe mission status changes");
+        Check(!Cues(completed, completed with { CurrentTick = completed.CurrentTick + 1 }).Contains(changed), "unchanged goal silent");
+        var failed = progress with { CurrentTick = progress.CurrentTick + 1, Mission = progress.Mission! with { Goals = [goal with { Status = MissionGoalStatus.Failed }] } };
+        Check(Cues(progress, failed).Contains(changed), "failed objective also alerts");
+        var hidden = new AttackEventSnapshot(0, 0, default, miner.Pos, 1, 1, "flak", 0, IsFromHidden: true);
+        var hit = known with { CurrentTick = known.CurrentTick + 1,
+            Units = known.Units.Select(u => u.Id == miner.Id ? u with { Hp = u.Hp - 1 } : u).ToArray(), RecentAttacks = [hidden] };
+        Check(Cues(known, hit).SequenceEqual(new[] { minerHit }), "own miner hit has distinct cue and no hidden weapon");
+        var tracker = new AttackAlertTracker(rules, 1);
+        tracker.Observe(known, hit);
+        Check(tracker.CurrentText(hit.CurrentTick)?.Contains("Ore Miner under attack") == true, "existing visible miner alert counterpart");
+        var lost = known.Units.Single(u => u.Id == miner.Id);
+        var lethal = known with { CurrentTick = known.CurrentTick + 1, Units = known.Units.Where(u => u.Id != miner.Id).ToArray(),
+            RecentDestructions = [new DestructionEventSnapshot(lost.Id, 1, lost.DefId, false, lost.Pos, lost.Pos.ToTile(known.MilliPerTile), 0, default, default)] };
+        Check(Cues(known, lethal).SequenceEqual(new[] { minerHit }), "known lethal miner loss also alerts");
+        var enemy = lost with { Id = 9999, OwnerId = 2 };
+        var enemyBefore = known with { Units = known.Units.Append(enemy).ToArray() };
+        var enemyAfter = enemyBefore with { CurrentTick = known.CurrentTick + 1, Units = enemyBefore.Units.Select(u => u.Id == enemy.Id ? u with { Hp = u.Hp - 1 } : u).ToArray() };
+        Check(!Cues(enemyBefore, enemyAfter).Contains(minerHit), "enemy miner damage silent");
+        var foreign = player with { PlayerId = 2 };
+        var foreignBefore = known with { Players = [player, foreign] };
+        var foreignAfter = foreignBefore with { CurrentTick = foreignBefore.CurrentTick + 1,
+            Players = [player, foreign with { IsLowPower = true, BuildingQueue = foreign.BuildingQueue with { IsReady = true, ActiveDefId = "refinery" },
+                InfantryQueue = paused }] };
+        Check(Cues(foreignBefore, foreignAfter).Length == 0, "foreign READY, cash and power transitions are silent");
+        Check(Cues(known, hit with { ViewerPlayerId = null }).Length == 0 &&
+              Cues(known with { Visibility = null }, hit).Length == 0, "invalid local view rejected");
+        Check(!Cues(known, known with { CurrentTick = known.CurrentTick + 1, Units = known.Units.Where(u => u.Id != miner.Id).ToArray() }).Contains(minerHit), "removal without known destruction silent");
+        foreach (var pair in new[] { (ready, 40), (cash, 30), (restored, 100), (changed, 40), (minerHit, 200),
+            (SkirmishSound.BaseAttack, 160), (SkirmishSound.LowPower, 300) })
+        {
+            var gate = new SoundRepeatGate();
+            gate.Record(pair.Item1, 0);
+            Check(SoundRepeatGate.Cooldown(pair.Item1) >= pair.Item2 &&
+                  !gate.CanPlay(pair.Item1, pair.Item2 - 1) && gate.CanPlay(pair.Item1, SoundRepeatGate.Cooldown(pair.Item1)),
+                  "G51 minimum repeat interval " + pair.Item1);
+        }
+    }
+
     private async Task Frames(int n = 2)
     {
         for (int i = 0; i < n; i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
@@ -116,6 +236,58 @@ public partial class SkirmishAudioSmoke : Node
             await Frames(1);
         }
         throw new InvalidOperationException("actual match failed to open");
+    }
+
+    private async Task NewPlaybackChecks()
+    {
+        var audio = new SkirmishAudio();
+        AddChild(audio);
+        audio.SetMuted(false);
+        audio.SetVolume(.65f);
+        var combat = audio.GetNode<AudioStreamPlayer>("Voice0");
+        var secondCombat = audio.GetNode<AudioStreamPlayer>("Voice1");
+        var ui = audio.GetNode<AudioStreamPlayer>("Voice6");
+        var otherUi = audio.GetNode<AudioStreamPlayer>("Voice7");
+        float ordinaryDb = combat.VolumeDb;
+        Check(audio.TryPlay(SkirmishSound.Rifle, 100), "combat before warning plays");
+        Check(audio.TryPlay(NewCue("MinerAttack"), 100), "actual miner warning resource plays");
+        Check(combat.Playing && Mathf.IsEqualApprox(combat.VolumeDb, ordinaryDb + Mathf.LinearToDb(.5f)) &&
+              Mathf.IsEqualApprox(ui.VolumeDb, ordinaryDb), "existing combat ducked 6 dB, warning unchanged");
+        Check(audio.TryPlay(SkirmishSound.Cannon, 100) && Mathf.IsEqualApprox(secondCombat.VolumeDb, combat.VolumeDb),
+            "new combat also ducked during warning");
+        Check(audio.TryPlay(NewCue("NotEnoughCash"), 100), "second warning plays");
+        ui.Stop();
+        audio._Process(0);
+        Check(Mathf.IsEqualApprox(combat.VolumeDb, ordinaryDb + Mathf.LinearToDb(.5f)), "duck remains until last warning ends");
+        otherUi.Stop();
+        audio._Process(0);
+        Check(Mathf.IsEqualApprox(combat.VolumeDb, ordinaryDb), "combat gain restored after last warning");
+        audio.SetPaused(true);
+        audio.SetPaused(false);
+        foreach (var (name, seconds) in new[] { ("BuildingReady", .6), ("NotEnoughCash", .3), ("PowerRestored", .6),
+            ("MissionGoalChanged", .8), ("MinerAttack", .9) })
+        {
+            var cue = NewCue(name);
+            Check(audio.TryPlay(cue, 1000), "actual resource plays " + name);
+            Check(ui.Stream is { } stream && stream.GetLength() > 0 && stream.GetLength() <= seconds,
+                "actual resource within G51 length " + name);
+            Check(!audio.TryPlay(cue, 1000 + SoundRepeatGate.Cooldown(cue) - 1), "actual playback rejects early repeat " + name);
+            audio.SetPaused(true);
+            audio.SetPaused(false);
+            Check(audio.TryPlay(cue, 1000 + SoundRepeatGate.Cooldown(cue)), "actual playback permits boundary " + name);
+            audio.SetPaused(true);
+            audio.SetPaused(false);
+        }
+        audio.SetMuted(true);
+        Check(audio.ActiveVoiceCount == 0 && Enum.GetValues<SkirmishSound>().All(c => !audio.TryPlay(c, 2000)),
+            "mute covers every old and new cue");
+        audio.SetMuted(false);
+        audio.SetVolume(0);
+        Check(Enum.GetValues<SkirmishSound>().All(c => !audio.TryPlay(c, 2000)), "zero volume covers every old and new cue");
+        audio.SetVolume(.65f);
+        audio.QueueFree();
+        await Frames(30);
+        Check(!IsInstanceValid(audio), "isolated playback test freed");
     }
 
     private async Task ExerciseMatch()
@@ -213,6 +385,7 @@ public partial class SkirmishAudioSmoke : Node
         try
         {
             SnapshotChecks();
+            MissingCueChecks();
             foreach (SkirmishSound sound in Enum.GetValues<SkirmishSound>())
             {
                 var gate = new SoundRepeatGate();
@@ -223,6 +396,7 @@ public partial class SkirmishAudioSmoke : Node
             }
 
             // Release the completed async match exercise's local references before final cleanup.
+            await NewPlaybackChecks();
             await ExerciseMatch();
             var tree = GetTree();
             var menu = tree.CurrentScene ?? throw new InvalidOperationException("Final menu missing");
