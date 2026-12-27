@@ -226,7 +226,10 @@ The Sound volume slider and Mute switch are remembered in the local
 `python art/build_sounds.py`. Sound cues use only the local player's filtered
 snapshot (a masked shooter is silent), plus acknowledgements of local input.
 The playback pool has six combat voices and two UI voices, with per-event
-tick cooldowns. Pausing stops all active audio instead of queuing it.
+tick cooldowns. Warnings duck combat by 6 dB only while a warning voice is
+playing. Simultaneous cues still obey the two-UI-voice limit; extra cues are
+dropped rather than queued. Pausing stops all active audio instead of queuing it.
+Cooldowns use unpaused normal-rate presentation time, not the match-speed multiplier.
 
 | Event | File in Assets/Sounds |
 |---|---|
@@ -235,5 +238,10 @@ tick cooldowns. Pausing stops all active audio instead of queuing it.
 | Known destroyed building | building_destroyed.wav |
 | New own building / unit | building_placed.wav / unit_ready.wav |
 | Local order submitted | order.wav |
-| Low power transition / own base damaged | low_power.wav / base_attack.wav |
+| Low power transition / own base damaged (15 s / 8 s) | low_power.wav / base_attack.wav |
+| Own structure newly READY to place (2 s; card and tab say READY) | building_ready.wav |
+| Own production newly paused for lack of credits (1.5 s; card and tab say NO $) | not_enough_cash.wav |
+| Own power restored (5 s; warning clears and power bar returns to normal) | power_restored.wav |
+| Mission goal completed or failed (2 s; objective list/result shows status) | mission_goal_changed.wav |
+| Known own ore miner damaged or destroyed (10 s; existing amber victim alert and minimap ping) | miner_attack.wav |
 | Match victory / defeat | victory.wav / defeat.wav |
