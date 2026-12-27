@@ -269,6 +269,26 @@ jobs:
           if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL|WARNING:.*leak' "$RUNNER_TEMP/match-hud-smoke.log"; then exit 1; fi
           test "$(find "$BB_D35_SCREENSHOTS" -name '*.png' | wc -l)" -eq 12
           (cd "$BB_D35_SCREENSHOTS" && sha256sum *.png > image-sha256.txt)
+      - name: Run match coaching and best-time smoke with real rendering
+        run: |
+          set -euo pipefail
+          godot="$(ls ~/godot/*/Godot_v*_linux.x86_64)"
+          export BB_D37_SCREENSHOTS="$RUNNER_TEMP/bb-d37-screenshots"
+          mkdir -p "$BB_D37_SCREENSHOTS" "$RUNNER_TEMP/bb-d37-settings"
+          BB_D37_ISOLATED_SETTINGS=1 XDG_DATA_HOME="$RUNNER_TEMP/bb-d37-settings" timeout 240 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path src/Rts.Godot --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 res://Tests/MatchCoachingSmoke.tscn 2>&1 | tee "$RUNNER_TEMP/match-coaching-smoke.log"
+          grep -F "BB-D37 MATCH COACHING SMOKE OK" "$RUNNER_TEMP/match-coaching-smoke.log"
+          if grep -E '^(SCRIPT |USER )?ERROR|Exception|^FAIL|WARNING:.*leak' "$RUNNER_TEMP/match-coaching-smoke.log"; then exit 1; fi
+          test "$(find "$BB_D37_SCREENSHOTS" -name '*.png' | wc -l)" -eq 12
+          (cd "$BB_D37_SCREENSHOTS" && sha256sum *.png > image-sha256.txt)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: BB-D37-match-coaching
+          path: |
+            ${{ runner.temp }}/bb-d37-screenshots
+            ${{ runner.temp }}/match-coaching-smoke.log
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@v7
         if: always()
         with:

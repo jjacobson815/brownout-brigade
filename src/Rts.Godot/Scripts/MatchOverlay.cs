@@ -15,6 +15,8 @@ public partial class MatchOverlay : CanvasLayer
     private SimDriver _sim = null!;
     private Label _title = null!;
     private Label _durationLabel = null!;
+    private Label _economyLabel = null!;
+    private Label _adviceLabel = null!;
     private Label _missionLossReason = null!;
     private Label _missionLossTip = null!;
     private string? _missionHint;
@@ -55,20 +57,20 @@ public partial class MatchOverlay : CanvasLayer
             BorderWidthBottom = 1,
             ContentMarginLeft = 32,
             ContentMarginRight = 32,
-            ContentMarginTop = 26,
-            ContentMarginBottom = 26
+            ContentMarginTop = 14,
+            ContentMarginBottom = 14
         });
-        TextSizePreferences.AddScrollablePanel(center, panel, new Vector2(800, 650));
+        TextSizePreferences.AddScrollablePanel(center, panel, new Vector2(800, 680));
 
         var column = new VBoxContainer();
-        column.AddThemeConstantOverride("separation", 14);
+        column.AddThemeConstantOverride("separation", 5);
         panel.AddChild(column);
 
         _title = new Label { HorizontalAlignment = HorizontalAlignment.Center };
-        _title.AddThemeFontSizeOverride("font_size", 48);
+        _title.AddThemeFontSizeOverride("font_size", 38);
         column.AddChild(_title);
 
-        _durationLabel = new Label { HorizontalAlignment = HorizontalAlignment.Center };
+        _durationLabel = new Label { Name = "MatchDuration", HorizontalAlignment = HorizontalAlignment.Center };
         _durationLabel.AddThemeFontSizeOverride("font_size", 16);
         _durationLabel.Modulate = new Color(0.78f, 0.88f, 0.92f);
         column.AddChild(_durationLabel);
@@ -97,7 +99,7 @@ public partial class MatchOverlay : CanvasLayer
 
         _statsGrid = new GridContainer { Columns = 3 };
         _statsGrid.AddThemeConstantOverride("h_separation", 28);
-        _statsGrid.AddThemeConstantOverride("v_separation", 8);
+        _statsGrid.AddThemeConstantOverride("v_separation", 3);
         column.AddChild(_statsGrid);
 
         _biggestFightLabel = new Label
@@ -109,6 +111,16 @@ public partial class MatchOverlay : CanvasLayer
         _biggestFightLabel.AddThemeFontSizeOverride("font_size", 15);
         _biggestFightLabel.Modulate = new Color(0.95f, 0.85f, 0.45f);
         column.AddChild(_biggestFightLabel);
+
+        _economyLabel = new Label { Name = "MatchEconomy", HorizontalAlignment = HorizontalAlignment.Center };
+        _economyLabel.AddThemeFontSizeOverride("font_size", 16);
+        column.AddChild(_economyLabel);
+        _adviceLabel = new Label { Name = "MatchAdvice", Visible = false,
+            HorizontalAlignment = HorizontalAlignment.Center, AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            CustomMinimumSize = new Vector2(460, 0) };
+        _adviceLabel.AddThemeFontSizeOverride("font_size", 15);
+        _adviceLabel.Modulate = new Color(0.82f, 0.91f, 0.94f);
+        column.AddChild(_adviceLabel);
 
         var watchRow = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         _watch = new Button { Name = "WatchReplay", Text = "Watch replay", CustomMinimumSize = new Vector2(200, 46), Visible = false };
@@ -271,6 +283,18 @@ public partial class MatchOverlay : CanvasLayer
         int tickRate = System.Math.Max(1, _sim.Rules.Sim.TickRateHz);
         int endTick = snap.Match.EndedAtTick ?? snap.CurrentTick;
         _durationLabel.Text = $"Match time {FormatTicks(endTick, tickRate)}";
+        if (snap.Match.Phase == MatchPhase.Ended)
+        {
+            // PopulateResults is evaluated once per terminal result. A returned
+            // result may read the best but can never write one.
+            var best = BestMatchTimes.Observe(_sim.MatchChoice, endTick,
+                snap.Match.WinnerPlayerId == SimDriver.LocalPlayerId &&
+                !_sim.IsReturningResult && !_sim.IsWatchingReplay);
+            _durationLabel.Text += best.Ticks is int ticks
+                ? best.NewBest ? $"  |  New best time {FormatTicks(ticks, tickRate)}"
+                    : $"  |  Best {FormatTicks(ticks, tickRate)}"
+                : "  |  Best —";
+        }
         PopulateMissionLoss(snap);
 
         foreach (Node child in _statsGrid.GetChildren())
@@ -284,6 +308,10 @@ public partial class MatchOverlay : CanvasLayer
         PlayerMatchStats? enemy = report.MatchEnded
             ? report.Players.FirstOrDefault(p => p.PlayerId != SimDriver.LocalPlayerId)
             : null;
+
+        _economyLabel.Text = $"Average unspent cash: ${Number(you?.AverageUnspentCash ?? 0)}   |   Low-power time: {FormatTicks(you?.LowPowerTicks ?? 0, tickRate)}";
+        _adviceLabel.Text = you is null ? string.Empty : MatchEconomyAdvice.For(you, tickRate) ?? string.Empty;
+        _adviceLabel.Visible = _adviceLabel.Text.Length > 0;
 
         _statsGrid.Columns = enemy is not null ? 3 : 2;
         AddCell("", true, HorizontalAlignment.Left);

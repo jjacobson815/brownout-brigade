@@ -115,6 +115,13 @@ continues the match, Restart starts a fresh world, and Quit exits. For automated
 The seed printed in SKIRMISH READY lets you replay the same starting randomness; an explicit
 seed is retained on restart.
 
+Results show average unspent cash and time with too little power, plus the
+local best winning time for this map and difficulty (or mission). A faster
+win sets a new best; losses and watching or returning from a replay never
+set one. If power was low for at least 30 seconds, the result recommends more
+power; otherwise, if cash exceeded $3,000 for most recorded ticks, it suggests
+building more production. These are observations, not a score.
+
 After a match ends, **Watch replay** on its results screen plays the last recorded
 match from its beginning with the whole map revealed, including previously hidden
 units and ore. It is read-only: use the replay sidebar to pause/resume, select
